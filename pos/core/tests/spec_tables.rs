@@ -394,7 +394,7 @@ fn parcel_regions() -> String {
     out
 }
 
-// ---- 付録 受け入れシナリオ一覧 ----
+// ---- 付録 シナリオ一覧 ----
 
 fn scenarios(spec: &str) -> String {
     let src = read(&root().join("tests/scenarios.rs"));

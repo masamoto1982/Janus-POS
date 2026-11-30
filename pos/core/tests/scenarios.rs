@@ -5885,7 +5885,7 @@ fn ff_can_be_bought_on_the_floor_whatever_the_call_setting() {
     .is_err());
 }
 
-/// 仕様 3：店はレジ・Bell とも 10 台まで作れる（実機のソリューションが想定する構成）。超える指定は 10 台に切り詰める
+/// 仕様 3：店はレジ・Bell とも 10 台まで作れる（現場で思い描いている店の大きさ）。超える指定は 10 台に切り詰める
 #[test]
 fn store_supports_up_to_ten_registers_and_bells() {
     use janus_pos_core::store::{BellKind, MAX_BELLS, MAX_REGISTERS};

@@ -504,7 +504,9 @@ const DICT: Record<string, string> = {
   // 廃棄登録・FF鮮度管理（買い物の明細画面を流用）
   "廃棄する商品をスキャンするか、下のボタンで登録してください": "Scan the items to waste, or register them with the buttons below",
   "作り置きはありません": "Nothing pre-made",
-  "作り置きした FF を下のボタンで登録し、お会計を押してください": "Register the pre-made FF with the buttons below, then press Checkout",
+  "作り置きした FF を下のボタンで登録し、作成を押してください": "Register the pre-made FF with the buttons below, then press Make",
+  廃棄: "Waste",
+  作成: "Make",
   作り置き: "Pre-made",
   売り切れ: "Sold out",
   登録を取り消す: "Cancel the entries",

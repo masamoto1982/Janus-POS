@@ -783,7 +783,8 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 /* エマージェンシーモード中は、点滅するところをすべてレジカウンター側ヘッダーと同じ色・同じ拍に揃える（user 2026-11-14）：
    点いているあいだは赤 --sos-head＋白文字、消えているあいだはその段のふだんの色 */
 /* 呼び出しの応答待ちの最下段（両画面）は、ヘッダー2つ分と帯を足した高さ（user 2026-11-27）。その分だけ三段目が低くなる */
-.screen .screen-items:has(> .call-row.call-wait) { height: calc(var(--head-h) * 2 + var(--band-h)); }
+/* 非常事態モードの最下段（両画面）も同じ高さ（user 2026-12-01：古い設計が残っていた） */
+.screen .screen-items:has(> .call-row.call-wait), .screen.sos .screen-items:has(> .call-row.calling) { height: calc(var(--head-h) * 2 + var(--band-h)); }
 .screen.sos .screen-items:has(> .call-row.calling) { background: color-mix(in oklch, var(--sos-head) calc(var(--blink-on) * 100%), var(--tier-deep)); }
 .screen.sos .call-row.calling :is(.big, p.small) { color: color-mix(in oklch, var(--sos-head-ink) calc(var(--blink-on) * 100%), var(--msg-strong)); }
 /* セルフ操作モードの最下段：ボタン群の上に「カウンター内の商品はスタッフが対応いたします（一部商品除く）」を添え、案内とボタン群をまとめて縦の中央に置く（user 2026-11-16） */
@@ -1002,6 +1003,11 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 :root .counter-screen.calling { --screen-bg: var(--alert-bg); --tier-deep: var(--alert-deep); }
 /* 非常事態モード中は両画面ともモードの色（ピンク・ミント）もグレーアウトも出さず、黄の段にする。
    ヘッダー・最下段は消えているあいだもこの黄なので、黄と赤（--sos-head）で点滅する（user 2026-11-14） */
+/* 店舗メニュー・店舗処理モードのあいだは両画面とも、非常事態モードの段の塗り分けから点滅の赤（--sos-head）を除いた二色にする（user 2026-12-01）：
+   ヘッダー（非常事態モードで赤と行き来する濃い黄 --call-soft）・二段目・四段目は濃い黄、三段目は薄い黄。点滅はしない（Claude の判断：
+   非常事態モードの点滅は通報を促す警報で、赤を除くと点滅の相手がいなくなる。店舗メニューはスタッフのふだんの作業なので鳴らし続けない）。
+   呼び出しが重なればヘッダー・最下段は呼び出しの点滅が優先する */
+:root .screen.store.store.store { --screen-bg: var(--alert-bg); --tier-deep: var(--alert-deep); --head-bg: var(--call-soft); }
 :root .screen.sos.sos.sos { --screen-bg: var(--alert-bg); --tier-deep: var(--alert-deep); }
 /* 商品が登録された行を一瞬だけ染めるエフェクトも、濃いめの段と同じモードの色 */
 :root .screen:is(.mode-staff, .mode-self) { --flash: var(--tier-deep); }

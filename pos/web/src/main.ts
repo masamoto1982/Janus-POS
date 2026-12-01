@@ -555,6 +555,8 @@ function render(): void {
       el?.classList.toggle("head-blink", r.lamp || r.emergency);
       el?.classList.toggle("lamp", r.lamp && !r.emergency);
       el?.classList.toggle("sos", r.emergency);
+      // 店舗メニュー・店舗処理モードのあいだは両画面とも黄の段（非常事態モードの塗り分けから点滅の赤を除いたもの、user 2026-12-01）
+      el?.classList.toggle("store", r.menu !== null && !r.emergency);
       app.querySelector(`[data-swipe-to="${r.id}:${side}"]`)?.classList.toggle("operable", operable);
       const wrap = el?.parentElement;
       wrap?.classList.toggle("inactive", locked);

@@ -570,10 +570,12 @@ function render(): void {
       const selfNav = r.mode === "self_operated" && (items.includes("self-nav") || items.includes("nav-body"));
       setRegion(`foot-${r.id}-${side}`, goods || selfNav ? navFoot(r, snap, ffUi(r.id).tab) : "", lang);
       if (side === "counter") counterGoods = goods;
-      // 売り場側の最下段の高さ＝レジカウンター側の四段目＋五段目（user 2026-11-26）。
-      // 第一待ち受けと、店舗メニュー中の売り場側（休止中）のサイネージも、第二待ち受けの四段目＋五段目と同じ高さ（user 2026-11-26）
-      const tallSignage = (first || r.paused || (r.menu !== null && side === "floor")) && items.includes('class="signage"');
-      el?.classList.toggle("items-tall", (side === "floor" && counterGoods) || tallSignage);
+      // 最下段の高さ＝第二待ち受けの四段目＋五段目（user 2026-11-26）。サイネージ（スタッフ操作モードの売り場側・第一待ち受け・休止中）は
+      // いつもこの高さ（user 2026-12-01：レジカウンター側に四段目がないお支払い中などで低くなっていた）。
+      // 四段目を置かない FF鮮度管理のレジカウンター側も、FF のタブの段をこの高さにする（user 2026-12-01）
+      const tallSignage = items.includes('class="signage"');
+      const tallFresh = side === "counter" && r.purpose === "ff_make" && items.includes("ff-tabs");
+      el?.classList.toggle("items-tall", (side === "floor" && counterGoods) || tallSignage || tallFresh);
       const pad = padEntry.get(`${r.id}:${side}`);
       if (pad && pad.target !== "inlet" && !el?.querySelector(`[data-padopen="${r.id}:${side}:${pad.target}:${pad.line ?? ""}"]`)) padEntry.delete(`${r.id}:${side}`);
       if (side === "counter" && !["refund", "emergency", "expense"].includes(r.menu?.screen ?? "")) {

@@ -1358,7 +1358,7 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
 }
 
 /** 廃棄登録・FF鮮度管理の明細画面（買い物の明細画面の流用、user 2026-12-01）。商品の登録・数量の「−」「＋」・テンキー・削除・
- *  帯の「取消し」（取引を取り消す＝明細を空にする／商品を取り消す）は販売時と同じ。「お会計」で廃棄・作り置きの登録が成立し、
+ *  帯の「取消し」（取引を取り消す＝明細を空にする／商品を取り消す）は販売時と同じ。「廃棄」「作成」で廃棄・作り置きの登録が成立し、
  *  明細が空になって同じ画面に留まる。フラグ（年確・販売期限切れなど販売の決まり）は出さない。明細が空のあいだは左下の「バック」で店舗メニューに戻る */
 function stockScreen(r: RegisterView, snap?: Snapshot): string {
   const v = r.counter;
@@ -1369,7 +1369,8 @@ function stockScreen(r: RegisterView, snap?: Snapshot): string {
   const top = regTop(
     v.total,
     itemCount(v.lines),
-    btn("お会計", { type: "checkout", register: reg, side }, a("checkout"), "primary"),
+    // 帯の右のボタンは、廃棄登録では「廃棄」、FF鮮度管理では「作成」（user 2026-12-01、販売の「お会計」と取り違えない）
+    btn(r.purpose === "waste" ? "廃棄" : "作成", { type: "checkout", register: reg, side }, a("checkout"), "primary"),
     undefined,
     cancelAsk.has(reg) ? "" : cancelBtn(r, side, a("void_transaction")),
     "",
@@ -1527,7 +1528,7 @@ const STOCK_LABEL: Record<string, string> = { waste: "廃棄登録", ff_make: "F
 /** FF鮮度管理の作り置きの一覧（明細が空のあいだ明細の場所に出す）：品目｜作り置き数｜販売期限（時刻と残り時間）。
  *  残りの数は出さない（FF の在庫数は画面に出さない）。販売期限の切れた回は、廃棄登録で片付くまで「期限切れ」で残る */
 function batchTable(batches: FfBatchView[], now: number): string {
-  if (!batches.length) return `<p class="muted empty">作り置きはありません<br>作り置きした FF を下のボタンで登録し、お会計を押してください</p>`;
+  if (!batches.length) return `<p class="muted empty">作り置きはありません<br>作り置きした FF を下のボタンで登録し、作成を押してください</p>`;
   const clock = (at: number) => {
     const d = new Date(Date.now() + at - now);
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

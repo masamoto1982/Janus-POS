@@ -124,6 +124,55 @@ pub enum MenuScreen {
     FfFresh,
 }
 
+/// 仕様 8：明細画面で何を登録しているか。店舗メニューの「廃棄登録」「FF鮮度管理」は買い物の明細画面を流用し、
+/// 商品を登録して「お会計」を押すと、お支払いの代わりに廃棄・作り置きの登録が成立する（user 2026-12-01）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TxnPurpose {
+    /// お買い物
+    #[default]
+    Sale,
+    /// 廃棄登録：販売時と同じ操作で商品を登録し、お会計で廃棄が成立する
+    Waste,
+    /// FF鮮度管理：作り置きした FF を登録し、お会計の時点から販売期限を数える
+    FfMake,
+}
+
+impl TxnPurpose {
+    fn of(screen: MenuScreen) -> Self {
+        match screen {
+            MenuScreen::Waste => TxnPurpose::Waste,
+            MenuScreen::FfFresh => TxnPurpose::FfMake,
+            _ => TxnPurpose::Sale,
+        }
+    }
+}
+
+/// 作り置きの FF の一回分（FF鮮度管理で登録した一行）。販売期限は登録した時点から数える
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FfBatch {
+    pub code: &'static str,
+    /// 作り置き数
+    pub made: u32,
+    /// 作り置き数から、売れた数・廃棄した数を差し引いた残り
+    pub left: u32,
+    pub made_at: u64,
+    pub sell_by: u64,
+}
+
+impl FfBatch {
+    fn expired(&self, now: u64) -> bool {
+        self.sell_by <= now
+    }
+}
+
+const WASTE_GOODS_ONLY: &str =
+    "廃棄登録できるのは商品だけです\n公共料金・宅配便・チケット・クーポン・ポイントカードは登録できません";
+const FRESH_FF_ONLY: &str = "FF鮮度管理は、下の FF ボタンで作り置きを登録します";
+const FRESH_NOT_TARGET: &str = "は鮮度管理の対象外です（作り置きのない FF）";
+const STOCK_LEAVE: &str = "登録した商品を取り消してから戻ってください";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Menu {
@@ -966,6 +1015,8 @@ struct Txn {
     emoney_partial_ok: bool,
     /// 販売個数の上限を超えて登録しようとした商品（明細に個数制限のフラグを出す。お会計は止めない）
     limit_hit: Vec<&'static str>,
+    /// 何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
+    purpose: TxnPurpose,
 }
 
 /// クーポンの適用先（値引き額、税率、明細の番号）
@@ -1568,6 +1619,10 @@ impl Register {
                 self.txn.age_method = None;
             }
         }
+        // 廃棄登録・FF鮮度管理は店舗メニューの中だけ。メニューが閉じたら（ログアウト・無操作など）登録しかけた明細ごと捨てる
+        if self.menu.is_none() && self.txn.purpose != TxnPurpose::Sale {
+            self.txn = Txn::default();
+        }
         self.mode = if self.staff.is_some() {
             Mode::StaffOperated
         } else {
@@ -1717,6 +1772,8 @@ impl Register {
 
     fn context(&self, rules: &AgeRules) -> Context {
         let t = &self.txn;
+        // 廃棄登録・FF鮮度管理には、年齢確認・販売期限切れの回収など販売の決まりを効かせない
+        let sale = t.purpose == TxnPurpose::Sale;
         Context {
             mode: self.mode,
             phase: if t.paying {
@@ -1728,7 +1785,7 @@ impl Register {
             has_lines: !t.lines.is_empty(),
             age_choice_pending: t.age_choice_pending(),
             id_pending: t.id_pending(),
-            age_unchecked: t.age_unchecked(rules),
+            age_unchecked: sale && t.age_unchecked(rules),
             age_early: t.age_early,
             handover_waiting: t.handover_waiting(),
             has_handover: t
@@ -1741,7 +1798,7 @@ impl Register {
             bill_unchecked: t.bill_unchecked(),
             has_stamps: t.has_stamps(),
             stamp_pending: t.stamp_pending(),
-            expired: t.lines.iter().any(Line::is_expired),
+            expired: sale && t.lines.iter().any(Line::is_expired),
             bill_handover: self.bill_handover.is_some() || self.parcel_handover.is_some(),
             receipt_stamp: self.receipt_stamp.is_some(),
             ticket_handover: self.tickets_issued && !self.ticket_handover.is_empty(),
@@ -1782,7 +1839,9 @@ pub struct Store {
     age_rules: AgeRules,
     tax: TaxSettings,
     auth: Authenticator,
-    ff_stock: Vec<(&'static str, u32)>,
+    /// 作り置きの FF（FF鮮度管理で登録した回ごと、古い順）。在庫の段階は、販売期限内の回の
+    /// 作り置き数から売れた数・廃棄した数を差し引いた残りで決める
+    ff_batches: Vec<FfBatch>,
     audit: Vec<AuditEntry>,
     bell_loss: u8,
     signal: BellSignal,
@@ -2000,7 +2059,20 @@ impl Store {
             age_rules: AgeRules::default(),
             tax: TaxSettings::default(),
             auth: Authenticator::default(),
-            ff_stock: INITIAL_FF_STOCK.to_vec(),
+            // 最初の在庫は、起動した時点で作り置きした回として持つ（販売期限もそこから数える）
+            ff_batches: INITIAL_FF_STOCK
+                .iter()
+                .filter(|&&(_, n)| n > 0)
+                .filter_map(|&(code, n)| {
+                    Some(FfBatch {
+                        code,
+                        made: n,
+                        left: n,
+                        made_at: 0,
+                        sell_by: catalog::ff_sell_by_ms(code)?,
+                    })
+                })
+                .collect(),
             audit: vec![],
             bell_loss: 0,
             signal: BellSignal::default(),
@@ -2183,6 +2255,15 @@ impl Store {
         let Some(r) = self.registers.iter_mut().find(|r| r.id == register) else {
             return 0;
         };
+        // 廃棄登録・FF鮮度管理の取消しは明細を空にするだけで、店舗メニューの同じ画面に留まる（担当もログアウトしない）
+        let purpose = r.txn.purpose;
+        if purpose != TxnPurpose::Sale && r.menu.is_some() {
+            r.txn = Txn {
+                purpose,
+                ..Txn::default()
+            };
+            return 0;
+        }
         r.menu = None;
         r.end_txn();
         let txn = std::mem::take(&mut r.txn);
@@ -3387,6 +3468,10 @@ impl Store {
                 self.check_active(register, Action::VoidTransaction)?;
                 let now = self.now;
                 let r = self.reg_mut(register)?;
+                if r.txn.purpose != TxnPurpose::Sale {
+                    self.void_txn(register, now);
+                    return done("登録を取り消しました");
+                }
                 r.menu = None;
                 let back = self.void_txn(register, now);
                 if back > 0 {
@@ -3662,6 +3747,13 @@ impl Store {
 
     /// 販売個数の上限。超える分は登録しない（ブラウザのアラートではなく、操作した側の登録画面の中央に一瞬だけ理由を重ねる）
     fn check_limit(&mut self, register: u8, code: &str, add: u32) -> Result<(), String> {
+        // 個数制限は販売の決まりなので、廃棄登録・FF鮮度管理には効かせない
+        if self
+            .reg(register)
+            .is_some_and(|r| r.txn.purpose != TxnPurpose::Sale)
+        {
+            return Ok(());
+        }
         let limit = self.age_rules.limit_for(code);
         let have = self.reg(register).map_or(0, |r| r.txn.qty_of(code));
         let r = self.reg_mut(register)?;
@@ -3825,20 +3917,17 @@ impl Store {
         if qty > old && r.txn.item_count() - old + qty > MAX_ITEMS {
             return Err(ITEMS_FULL.into());
         }
+        // 廃棄登録・FF鮮度管理の明細は、お会計で登録が成立するまで在庫を動かさない
+        let sale = r.txn.purpose == TxnPurpose::Sale;
         if qty > old {
             self.check_limit(register, code, qty - old)?;
         }
-        if matches!(kind, LineKind::Ff { .. }) && !catalog::is_made_to_order(code) {
+        if sale && matches!(kind, LineKind::Ff { .. }) && !catalog::is_made_to_order(code) {
             if qty > old {
-                let stock = self
-                    .ff_stock
-                    .iter_mut()
-                    .find(|(c, _)| *c == code)
-                    .ok_or("在庫がありません")?;
-                if stock.1 < qty - old {
+                if self.ff_left(code) < qty - old {
                     return Err(format!("{name}{FF_OUT}"));
                 }
-                stock.1 -= qty - old;
+                self.take_ff(code, qty - old);
             } else if !received {
                 self.restock(code, old - qty);
             }
@@ -3906,10 +3995,184 @@ impl Store {
         Some(format!("チケット {n}枚をお渡ししました"))
     }
 
-    fn restock(&mut self, code: &str, qty: u32) {
-        if let Some(e) = self.ff_stock.iter_mut().find(|(c, _)| *c == code) {
-            e.1 += qty;
+    /// 廃棄登録・FF鮮度管理で読んだバーコード。廃棄登録は商品だけを明細に加える（販売期限切れも、年齢制限・個数制限も
+    /// 販売の決まりなので問わない）。FF鮮度管理は FF ボタンで登録するので、バーコードは受け付けない
+    fn scan_stock(
+        &mut self,
+        register: u8,
+        purpose: TxnPurpose,
+        scanned: Scanned,
+    ) -> Result<Outcome, String> {
+        if purpose == TxnPurpose::FfMake {
+            return Err(FRESH_FF_ONLY.into());
         }
+        let Scanned::Product(p) = scanned else {
+            return Err(match scanned {
+                Scanned::Unknown => "登録されていないバーコードです".into(),
+                _ => WASTE_GOODS_ONLY.into(),
+            });
+        };
+        if p.utility_bill || p.tickets > 0 || p.needs_staff {
+            return Err(WASTE_GOODS_ONLY.into());
+        }
+        let tax = self.tax_for(p.code);
+        let r = self.reg_mut(register)?;
+        if r.txn.item_count() >= MAX_ITEMS {
+            return Err(ITEMS_FULL.into());
+        }
+        r.txn.push(p, 1, LineKind::Item, tax);
+        done(format!("{}を廃棄登録の明細に加えました", p.name))
+    }
+
+    /// 廃棄登録・FF鮮度管理で FF ボタンを押した。在庫の段階にかかわらず登録でき（欠品の品も廃棄・作り置きする）、
+    /// お渡しの照合はない（SelfServe と同じくフラグなし）。FF鮮度管理は作り置きのない FF（ドリンク・コールド）を受け付けない
+    fn register_stock_ff(
+        &mut self,
+        register: u8,
+        purpose: TxnPurpose,
+        code: &str,
+        qty: u32,
+    ) -> Result<Outcome, String> {
+        let p = catalog::find(code)
+            .filter(|p| p.category == Category::FastFood)
+            .ok_or("FF の商品が見つかりません")?;
+        if purpose == TxnPurpose::FfMake && catalog::ff_sell_by_ms(code).is_none() {
+            return Err(format!("{}{FRESH_NOT_TARGET}", p.name));
+        }
+        let qty = qty.max(1);
+        let tax = self.tax_for(p.code);
+        let r = self.reg_mut(register)?;
+        if r.txn.item_count() + qty > MAX_ITEMS {
+            return Err(ITEMS_FULL.into());
+        }
+        r.txn.push(
+            p,
+            qty,
+            LineKind::Ff {
+                state: FfState::SelfServe,
+            },
+            tax,
+        );
+        done(format!("{} ×{qty} を登録しました", p.name))
+    }
+
+    /// 廃棄登録・FF鮮度管理の「お会計」：お支払いの代わりに登録を成立させる。廃棄は FF の在庫から差し引き、
+    /// 作り置きは一行ごとに販売期限を数え始める。記録は担当者名つきで残し（ジャーナル）、明細を空にして同じ画面に留まる
+    fn settle_stock(&mut self, register: u8, purpose: TxnPurpose) -> Result<Outcome, String> {
+        let now = self.now;
+        let r = self.reg_mut(register)?;
+        let staff = r.staff.map_or("", |s| s.account.name);
+        let txn = std::mem::take(&mut r.txn);
+        r.txn.purpose = purpose;
+        let count = txn.item_count();
+        let amount = txn.total();
+        let summary = txn
+            .lines
+            .iter()
+            .map(|l| format!("{}×{}", l.name, l.qty))
+            .collect::<Vec<_>>()
+            .join("・");
+        for l in &txn.lines {
+            if l.category != Category::FastFood {
+                continue;
+            }
+            match purpose {
+                TxnPurpose::Waste => self.waste_ff(l.code, l.qty),
+                TxnPurpose::FfMake => {
+                    if let Some(ms) = catalog::ff_sell_by_ms(l.code) {
+                        self.ff_batches.push(FfBatch {
+                            code: l.code,
+                            made: l.qty,
+                            left: l.qty,
+                            made_at: now,
+                            sell_by: now + ms,
+                        });
+                    }
+                }
+                TxnPurpose::Sale => {}
+            }
+        }
+        self.prune_ff();
+        let operation = if purpose == TxnPurpose::Waste {
+            "廃棄登録"
+        } else {
+            "FF鮮度管理"
+        };
+        self.audit.push(AuditEntry {
+            at: now,
+            register,
+            staff,
+            operation,
+            amount,
+            result: summary,
+        });
+        done(if purpose == TxnPurpose::Waste {
+            format!("{count}点の廃棄を登録しました")
+        } else {
+            format!("{count}点の作り置きを登録しました\n販売期限のカウントを始めました")
+        })
+    }
+
+    /// 販売期限内の作り置きの残り（売れる数）
+    fn ff_left(&self, code: &str) -> u32 {
+        let now = self.now;
+        self.ff_batches
+            .iter()
+            .filter(|b| b.code == code && !b.expired(now))
+            .map(|b| b.left)
+            .sum()
+    }
+
+    /// 売れた FF を、販売期限内の古い回から差し引く（足りない分＝予約注文は差し引かない）
+    fn take_ff(&mut self, code: &str, qty: u32) {
+        let now = self.now;
+        let mut rest = qty;
+        for b in self
+            .ff_batches
+            .iter_mut()
+            .filter(|b| b.code == code && !b.expired(now))
+        {
+            let n = rest.min(b.left);
+            b.left -= n;
+            rest -= n;
+        }
+    }
+
+    /// 取り消した FF を、販売期限内の一番新しい回に戻す（期限が切れていれば戻さない）
+    fn restock(&mut self, code: &str, qty: u32) {
+        let now = self.now;
+        if let Some(b) = self
+            .ff_batches
+            .iter_mut()
+            .rev()
+            .find(|b| b.code == code && !b.expired(now))
+        {
+            b.left = (b.left + qty).min(b.made);
+        }
+    }
+
+    /// 廃棄した FF を差し引く：販売期限の切れた回から先に、次に販売期限内の古い回から
+    fn waste_ff(&mut self, code: &str, qty: u32) {
+        let now = self.now;
+        let mut rest = qty;
+        for pass in [true, false] {
+            for b in self
+                .ff_batches
+                .iter_mut()
+                .filter(|b| b.code == code && b.expired(now) == pass)
+            {
+                let n = rest.min(b.left);
+                b.left -= n;
+                rest -= n;
+            }
+        }
+        self.prune_ff();
+    }
+
+    /// 販売期限が切れて残りのない回は片付ける
+    fn prune_ff(&mut self) {
+        let now = self.now;
+        self.ff_batches.retain(|b| b.left > 0 || !b.expired(now));
     }
 
     fn scan(&mut self, register: u8, side: Side, code: &str) -> Result<Outcome, String> {
@@ -3981,6 +4244,12 @@ impl Store {
             });
         }
         self.check(register, side, Action::Scan)?;
+        let purpose = self
+            .reg(register)
+            .map_or(TxnPurpose::Sale, |r| r.txn.purpose);
+        if purpose != TxnPurpose::Sale {
+            return self.scan_stock(register, purpose, scanned);
+        }
         // チケットのお渡しが済むまで、そのレジは取引を終えられない（発券待ちのあいだも同じ）
         if self
             .reg(register)
@@ -4499,6 +4768,12 @@ impl Store {
         force: bool,
     ) -> Result<Outcome, String> {
         self.check(register, side, Action::RegisterFf)?;
+        let purpose = self
+            .reg(register)
+            .map_or(TxnPurpose::Sale, |r| r.txn.purpose);
+        if purpose != TxnPurpose::Sale {
+            return self.register_stock_ff(register, purpose, code, qty);
+        }
         // セルフ操作モードの売り場側でも、どの FF のタブの品も登録できる。設定の「呼出し」は、タブを選んだ時点で
         // 呼び出しを立てるかどうかだけを決める（user 2026-11-26：呼び出しの設定でもお客様が登録できる、たばこと同じ）
         let self_op = self
@@ -4536,16 +4811,11 @@ impl Store {
         self.check_limit(register, code, qty)?;
         let mut reserved = false;
         if !catalog::is_made_to_order(code) {
-            let stock = self
-                .ff_stock
-                .iter_mut()
-                .find(|(c, _)| *c == code)
-                .ok_or("在庫がありません")?;
-            reserved = stock.1 < qty;
+            reserved = self.ff_left(code) < qty;
             if reserved && !force {
                 return Err(format!("{}{FF_OUT}", p.name));
             }
-            stock.1 = stock.1.saturating_sub(qty);
+            self.take_ff(code, qty);
         }
         let tax = self.tax_for(p.code);
         let now = self.now;
@@ -4622,6 +4892,12 @@ impl Store {
 
     fn checkout(&mut self, register: u8, side: Side) -> Result<Outcome, String> {
         self.check(register, side, Action::Checkout)?;
+        let purpose = self
+            .reg(register)
+            .map_or(TxnPurpose::Sale, |r| r.txn.purpose);
+        if purpose != TxnPurpose::Sale {
+            return self.settle_stock(register, purpose);
+        }
         let rules = &self.age_rules;
         let r = self
             .registers
@@ -5044,15 +5320,23 @@ impl Store {
         if r.staff_state() != StaffState::Ready {
             return Err("店舗メニューはログインしたスタッフだけが使えます".into());
         }
+        let r = self.reg_mut(register)?;
+        // 廃棄登録・FF鮮度管理の画面を離れるときは、登録しかけた明細がないこと（取消しで取り消す）
+        if r.txn.purpose != TxnPurpose::Sale {
+            if r.busy() {
+                return Err(STOCK_LEAVE.into());
+            }
+            r.txn = Txn::default();
+        }
         let Some(screen) = screen else {
-            self.reg_mut(register)?.menu = None;
+            r.menu = None;
             return Ok(Outcome::default());
         };
-        let r = self.reg_mut(register)?;
         // 保留した取引があるあいだも取引中
         if !r.idle() || r.on_hold.is_some() {
             return Err("取引中は店舗メニューを開けません".into());
         }
+        r.txn.purpose = TxnPurpose::of(screen);
         let to = exchange_to
             .or(r.menu.map(|m| m.exchange_to))
             .unwrap_or(1_000);
@@ -5185,6 +5469,21 @@ impl Store {
             },
             audit: self.audit.clone(),
             ff_stock: self.ff_menu(),
+            ff_batches: self
+                .ff_batches
+                .iter()
+                .filter_map(|b| {
+                    Some(FfBatchView {
+                        code: b.code,
+                        name: catalog::find(b.code)?.name,
+                        made: b.made,
+                        made_at: b.made_at,
+                        sell_by: b.sell_by,
+                        expired: b.expired(now),
+                        sold_out: b.left == 0,
+                    })
+                })
+                .collect(),
             floor_nav: catalog::NAV
                 .iter()
                 .map(|b| NavButtonView {
@@ -5262,7 +5561,7 @@ impl Store {
                 let level = if catalog::is_made_to_order(code) {
                     StockLevel::MadeToOrder
                 } else {
-                    StockLevel::of(self.ff_stock.iter().find(|(c, _)| *c == code)?.1)
+                    StockLevel::of(self.ff_left(code))
                 };
                 Some(FfMenuItem {
                     code: p.code,
@@ -5334,21 +5633,22 @@ impl Store {
             .map(|m| m.id.clone())
             .collect();
 
+        let sale = t.purpose == TxnPurpose::Sale;
         let lines: Vec<CounterLine> = t
             .lines
             .iter()
             .map(|l| CounterLine {
                 line: l.clone(),
                 amount: l.amount(),
-                age: l.age(&self.age_rules),
+                age: l.age(&self.age_rules).filter(|_| sale),
                 age_checked: t.line_age_checked(
                     l.age(&self.age_rules),
                     self.age_rules.legal_age_for(l.code, l.category).is_some(),
                 ),
-                limit: self.age_rules.limit_for(l.code),
+                limit: self.age_rules.limit_for(l.code).filter(|_| sale),
                 limit_hit: t.limit_hit.contains(&l.code),
                 fresh: l.is_fresh(),
-                expired: l.is_expired(),
+                expired: sale && l.is_expired(),
                 dates: catalog::find(l.code).and_then(|p| p.dates),
                 tickets: l.tickets(),
             })
@@ -5407,6 +5707,7 @@ impl Store {
             outlet: r.outlet.total(),
             outlet_detail: r.outlet.0.clone(),
             menu: r.menu,
+            purpose: t.purpose,
             paused: r.paused,
             idle_voids: !r.idle() || r.on_hold.is_some(),
             held: r.on_hold.is_some(),
@@ -5723,6 +6024,8 @@ pub struct RegisterView {
     pub outlet: u32,
     pub outlet_detail: Vec<(u32, u32)>,
     pub menu: Option<Menu>,
+    /// 明細画面で何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
+    pub purpose: TxnPurpose,
     pub paused: bool,
     pub idle_revert_in: Option<u64>,
     pub idle_voids: bool,
@@ -5850,6 +6153,21 @@ pub struct FfMenuItem {
     pub tab_label: &'static str,
 }
 
+/// 作り置きの FF の一回分（FF鮮度管理の一覧）。残りの数は画面に出さないので、売り切れたかどうかだけ持つ
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FfBatchView {
+    pub code: &'static str,
+    pub name: &'static str,
+    /// 作り置き数
+    pub made: u32,
+    pub made_at: u64,
+    /// 販売期限（シミュレーターの時刻）
+    pub sell_by: u64,
+    pub expired: bool,
+    pub sold_out: bool,
+}
+
 /// 四段目のボタン（セルフ操作モードの売り場側で押すと呼び出しになるかつき）
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -5942,6 +6260,8 @@ pub struct Snapshot {
     pub age_rules: AgeRulesView,
     pub audit: Vec<AuditEntry>,
     pub ff_stock: Vec<FfMenuItem>,
+    /// FF鮮度管理で登録した作り置き（古い順）。販売期限の切れた回は、廃棄して残りがなくなるまで残る
+    pub ff_batches: Vec<FfBatchView>,
     pub floor_nav: Vec<NavButtonView>,
     pub bell_loss: u8,
     pub accounts: Vec<AccountView>,

@@ -558,6 +558,24 @@ pub fn is_made_to_order(code: &str) -> bool {
     FF_MADE_TO_ORDER.contains(&code)
 }
 
+/// 1 分（ミリ秒）
+const MINUTE_MS: u64 = 60_000;
+
+/// 仕様 8：作り置きの FF の販売期限（作り置きを登録してからの時間）。現場ではフライヤー 6 時間・中華まん 7 時間・
+/// おでん 8 時間だが、シミュレーターは確かめやすいよう「時間」を「分」に読み替える（user 2026-12-01）。
+/// ドリンク・コールドは作り置きがないので鮮度管理の対象外（None）
+pub fn ff_sell_by_ms(code: &str) -> Option<u64> {
+    if is_made_to_order(code) {
+        return None;
+    }
+    match ff_tab(code)? {
+        FfTab::Fried => Some(6 * MINUTE_MS),
+        FfTab::Bun => Some(7 * MINUTE_MS),
+        FfTab::Oden => Some(8 * MINUTE_MS),
+        FfTab::Drink | FfTab::Cold => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scanned {
     Product(&'static Product),

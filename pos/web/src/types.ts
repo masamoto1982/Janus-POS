@@ -140,6 +140,19 @@ export type EmoneyKind = "menu" | "charge" | "inquiry";
 
 export type EmoneyView = { kind: EmoneyKind, inserted: number, balance: number | null, };
 
+/**
+ * 作り置きの FF の一回分（FF鮮度管理の一覧）。残りの数は画面に出さないので、売り切れたかどうかだけ持つ
+ */
+export type FfBatchView = { code: string, name: string, 
+/**
+ * 作り置き数
+ */
+made: number, made_at: number, 
+/**
+ * 販売期限（シミュレーターの時刻）
+ */
+sell_by: number, expired: boolean, sold_out: boolean, };
+
 export type FfMenuItem = { code: string, name: string, price: number, level: StockLevel, tab: FfTab, tab_label: string, };
 
 export type FfState = "waiting" | "received" | "self_serve";
@@ -275,7 +288,11 @@ emergency_log: EmergencyLog | null, active_side: Side | null, lamp: boolean, cal
 /**
  * まだ応答のない呼び出し（セルフ操作モード）。種類を問わず、最下段に呼び出し中の案内を出す
  */
-waiting_calls: Array<CallKind>, mode: Mode, mode_label: string, outlet: number, outlet_detail: Array<[number, number]>, menu: Menu | null, paused: boolean, idle_revert_in: number | null, idle_voids: boolean, 
+waiting_calls: Array<CallKind>, mode: Mode, mode_label: string, outlet: number, outlet_detail: Array<[number, number]>, menu: Menu | null, 
+/**
+ * 明細画面で何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
+ */
+purpose: TxnPurpose, paused: boolean, idle_revert_in: number | null, idle_voids: boolean, 
 /**
  * 保留中の取引がある
  */
@@ -326,7 +343,11 @@ export type ShortChoice = "cancel" | "cash" | "cash_confirmed" | "charge" | "sta
 
 export type Side = "counter" | "floor";
 
-export type Snapshot = { now: number, registers: Array<RegisterView>, bells: Array<BellView>, bell_links: Array<BellLink>, signal: BellSignal, calls: Array<Call>, call_history: Array<ResolvedCall>, age_rules: AgeRulesView, audit: Array<AuditEntry>, ff_stock: Array<FfMenuItem>, floor_nav: Array<NavButtonView>, bell_loss: number, accounts: Array<AccountView>, catalog: Array<CatalogItem>, tax: TaxView, categories: Array<[Category, string]>, emoney_balance: number, };
+export type Snapshot = { now: number, registers: Array<RegisterView>, bells: Array<BellView>, bell_links: Array<BellLink>, signal: BellSignal, calls: Array<Call>, call_history: Array<ResolvedCall>, age_rules: AgeRulesView, audit: Array<AuditEntry>, ff_stock: Array<FfMenuItem>, 
+/**
+ * FF鮮度管理で登録した作り置き（古い順）。販売期限の切れた回は、廃棄して残りがなくなるまで残る
+ */
+ff_batches: Array<FfBatchView>, floor_nav: Array<NavButtonView>, bell_loss: number, accounts: Array<AccountView>, catalog: Array<CatalogItem>, tax: TaxView, categories: Array<[Category, string]>, emoney_balance: number, };
 
 export type StaffState = "absent" | "ready";
 
@@ -344,5 +365,11 @@ export type TaxView = { classes: Array<TaxClassView>, invoice_no: string, roundi
  * 決済後に発券するチケット。申込券の明細ごとの発券枚数（＝申込数）
  */
 export type TicketRow = { line_id: number, code: string, name: string, issued: number, };
+
+/**
+ * 仕様 8：明細画面で何を登録しているか。店舗メニューの「廃棄登録」「FF鮮度管理」は買い物の明細画面を流用し、
+ * 商品を登録して「お会計」を押すと、お支払いの代わりに廃棄・作り置きの登録が成立する（user 2026-12-01）
+ */
+export type TxnPurpose = "sale" | "waste" | "ff_make";
 
 export type Unavailable = { method: PaymentMethod, reason: string, };

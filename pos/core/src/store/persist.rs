@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AgeMethod, AuditEntry, EmoneyTask, Line, LineKind, Menu, OnHold, Passed, Receipt, ReceiptStamp,
-    Register, StaffSession, Store, TicketRow, Txn,
+    AgeMethod, AuditEntry, EmoneyTask, FfBatch, Line, LineKind, Menu, OnHold, Passed, Receipt,
+    ReceiptStamp, Register, StaffSession, Store, TicketRow, Txn, TxnPurpose,
 };
 use crate::age_rules::{AgeRule, AgeRules, RuleChange};
 use crate::auth::{self, Authenticator, Guard};
@@ -18,7 +18,7 @@ use crate::rng::Rng;
 use crate::tax::{Rounding, TaxClass, TaxSettings};
 
 /// 保存の形式。既定の販売規則（年齢制限・個数制限）や商品を変えたら上げ、古い保存を捨てて新しい既定値で始める
-pub const SCHEMA: u32 = 7;
+pub const SCHEMA: u32 = 8;
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -46,7 +46,7 @@ struct Saved {
     age_rules: SavedAgeRules,
     tax: SavedTax,
     auth: [Guard; 2],
-    ff_stock: Vec<(String, u32)>,
+    ff_batches: Vec<SavedBatch>,
     audit: Vec<SavedAudit>,
     receipts: u32,
     emoney_balance: u32,
@@ -56,6 +56,16 @@ struct Saved {
     /// チケットの発券の列（先頭のレジだけが発券済み）
     #[serde(default)]
     ticket_queue: Vec<u8>,
+}
+
+/// 作り置きの FF の一回分
+#[derive(Serialize, Deserialize)]
+struct SavedBatch {
+    code: String,
+    made: u32,
+    left: u32,
+    made_at: u64,
+    sell_by: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -235,6 +245,8 @@ struct SavedTxn {
     emoney_short: bool,
     emoney_partial: bool,
     emoney_partial_ok: bool,
+    #[serde(default)]
+    purpose: TxnPurpose,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -389,6 +401,7 @@ impl SavedTxn {
             emoney_short: t.emoney_short,
             emoney_partial: t.emoney_partial,
             emoney_partial_ok: t.emoney_partial_ok,
+            purpose: t.purpose,
         }
     }
 
@@ -441,6 +454,7 @@ impl SavedTxn {
             emoney_partial: self.emoney_partial,
             emoney_partial_ok: self.emoney_partial_ok,
             limit_hit: vec![],
+            purpose: self.purpose,
         })
     }
 }
@@ -663,7 +677,17 @@ impl Store {
                 next_id: self.tax.next_id,
             },
             auth: [self.auth.owner.clone(), self.auth.store.clone()],
-            ff_stock: named(&self.ff_stock),
+            ff_batches: self
+                .ff_batches
+                .iter()
+                .map(|b| SavedBatch {
+                    code: b.code.to_string(),
+                    made: b.made,
+                    left: b.left,
+                    made_at: b.made_at,
+                    sell_by: b.sell_by,
+                })
+                .collect(),
             audit: self
                 .audit
                 .iter()
@@ -698,10 +722,18 @@ impl Store {
         if registers.is_empty() || s.bells.is_empty() {
             return Err("レジか BellSignal がありません".into());
         }
-        let ff_stock = s
-            .ff_stock
+        let ff_batches = s
+            .ff_batches
             .into_iter()
-            .map(|(code, n)| product(&code).map(|p| (p.code, n)))
+            .map(|b| {
+                product(&b.code).map(|p| FfBatch {
+                    code: p.code,
+                    made: b.made,
+                    left: b.left,
+                    made_at: b.made_at,
+                    sell_by: b.sell_by,
+                })
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let bells = s
             .bells
@@ -779,7 +811,7 @@ impl Store {
                 owner: s.auth[0].clone(),
                 store: s.auth[1].clone(),
             },
-            ff_stock,
+            ff_batches,
             audit: s
                 .audit
                 .into_iter()

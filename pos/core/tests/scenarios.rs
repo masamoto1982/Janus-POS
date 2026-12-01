@@ -5827,7 +5827,10 @@ fn ff_can_be_bought_on_the_floor_whatever_the_call_setting() {
     let snap = s.snapshot();
     let nav = |k: &str| snap.floor_nav.iter().find(|b| b.key == k).unwrap();
     assert!(!nav("ff").call && !nav("tobacco").call && nav("voucher").call && !nav("other").call);
-    assert!(nav("other").tabs.iter().all(|t| t.call == (t.key != "other_flower")));
+    assert!(nav("other")
+        .tabs
+        .iter()
+        .all(|t| t.call == (t.key != "other_flower")));
     assert!(nav("ff").tabs.iter().all(|t| t.call == (t.key != "drink")));
     assert!(nav("tobacco").tabs.iter().all(|t| !t.call));
     assert!(
@@ -6254,4 +6257,248 @@ fn tobacco_can_be_scanned_directly_and_held_lines_removed() {
     let v = reg(&s, 1);
     assert_eq!(v.counter.lines.len(), 1);
     assert!(allowed(&v, Side::Counter, Action::Checkout));
+}
+
+fn ff_level(s: &Store, code: &str) -> janus_pos_core::store::StockLevel {
+    s.snapshot()
+        .ff_stock
+        .iter()
+        .find(|f| f.code == code)
+        .unwrap()
+        .level
+}
+
+fn open_menu_screen(s: &mut Store, r: u8, screen: &str) {
+    ok(s, json!({"type":"open_menu","register":r,"screen":screen}));
+}
+
+/// 仕様 13：廃棄登録は明細画面で商品を登録し、お会計で廃棄が成立する
+#[test]
+fn waste_is_registered_like_a_sale_and_settled_by_checkout() {
+    use janus_pos_core::store::{StockLevel, TxnPurpose};
+    let mut s = Store::new(1, 1, 1);
+    login(&mut s, 1);
+    open_menu_screen(&mut s, 1, "waste");
+    let v = reg(&s, 1);
+    assert_eq!(v.purpose, TxnPurpose::Waste);
+    assert!(v.menu.is_some());
+    // 販売期限切れのおにぎりも、年齢制限のビールも、販売の決まりを問わずに登録できる（フラグも出ない）
+    scan(&mut s, 1, "counter", ONIGIRI);
+    scan(&mut s, 1, "counter", BEER);
+    scan(&mut s, 1, "counter", BEER);
+    let v = reg(&s, 1);
+    assert_eq!(v.counter.lines.len(), 2);
+    assert!(v
+        .counter
+        .lines
+        .iter()
+        .all(|l| !l.expired && l.age.is_none()));
+    // 数量の修正：テンキー（数量の入力）・削除
+    let beer = v
+        .counter
+        .lines
+        .iter()
+        .find(|l| l.line.code == BEER)
+        .unwrap()
+        .line
+        .id;
+    ok(
+        &mut s,
+        json!({"type":"set_qty","register":1,"side":"counter","line_id":beer,"qty":1}),
+    );
+    // FF は在庫の段階にかかわらず登録でき、お渡しの照合はない
+    assert_eq!(ff_level(&s, "FF62"), StockLevel::Low);
+    for _ in 0..3 {
+        ok(
+            &mut s,
+            json!({"type":"register_ff","register":1,"code":"FF62","qty":1}),
+        );
+    }
+    let v = reg(&s, 1);
+    let ff = v
+        .counter
+        .lines
+        .iter()
+        .find(|l| l.line.code == "FF62")
+        .unwrap();
+    assert_eq!(ff.line.qty, 3);
+    assert_eq!(
+        ff.line.kind,
+        LineKind::Ff {
+            state: FfState::SelfServe
+        }
+    );
+    // 登録しただけでは在庫は動かない
+    assert_eq!(ff_level(&s, "FF62"), StockLevel::Low);
+    // クーポン・公共料金は廃棄できない
+    assert!(run(
+        &mut s,
+        json!({"type":"scan","register":1,"side":"counter","code":BILL})
+    )
+    .is_err());
+    // 明細があるうちはメニューに戻れない
+    assert!(run(
+        &mut s,
+        json!({"type":"open_menu","register":1,"screen":"top"})
+    )
+    .is_err());
+    let msg = run(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(msg.contains("5点の廃棄"), "{msg}");
+    let v = reg(&s, 1);
+    assert!(v.counter.lines.is_empty());
+    assert_eq!(v.counter.phase, Phase::Registering);
+    assert_eq!(v.purpose, TxnPurpose::Waste);
+    assert!(v.menu.is_some(), "廃棄登録の画面に留まる");
+    assert_eq!(v.mode, Mode::StaffOperated, "担当はログアウトしない");
+    // 廃棄した分だけ在庫が減る（3 個の希薄 → 無し）
+    assert_eq!(ff_level(&s, "FF62"), StockLevel::Out);
+    let snap = s.snapshot();
+    let log = snap.audit.last().unwrap();
+    assert_eq!(log.operation, "廃棄登録");
+    assert!(log.result.contains("おにぎり"), "{}", log.result);
+    // 明細がなければメニューに戻れ、お買い物に戻る
+    open_menu_screen(&mut s, 1, "top");
+    assert_eq!(reg(&s, 1).purpose, TxnPurpose::Sale);
+}
+
+/// 仕様 13：廃棄登録の取消しは明細を空にするだけで、画面に留まる
+#[test]
+fn voiding_waste_keeps_the_waste_screen() {
+    use janus_pos_core::store::TxnPurpose;
+    let mut s = Store::new(1, 1, 1);
+    login(&mut s, 1);
+    open_menu_screen(&mut s, 1, "waste");
+    scan(&mut s, 1, "counter", BREAD);
+    ok(&mut s, json!({"type":"void_transaction","register":1}));
+    let v = reg(&s, 1);
+    assert!(v.counter.lines.is_empty());
+    assert_eq!(v.purpose, TxnPurpose::Waste);
+    assert!(v.menu.is_some());
+    assert_eq!(v.mode, Mode::StaffOperated);
+    // ログアウトしたら（メニューが閉じたら）お買い物に戻り、明細も捨てる
+    scan(&mut s, 1, "counter", BREAD);
+    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    let v = reg(&s, 1);
+    assert_eq!(v.purpose, TxnPurpose::Sale);
+    assert!(v.counter.lines.is_empty());
+}
+
+/// 仕様 13：FF鮮度管理は FF ボタンで作り置きを登録し、お会計から販売期限を数える
+#[test]
+fn ff_freshness_starts_the_sell_by_countdown_at_checkout() {
+    use janus_pos_core::store::{StockLevel, TxnPurpose};
+    let mut s = Store::new(1, 1, 1);
+    login(&mut s, 1);
+    open_menu_screen(&mut s, 1, "ff_fresh");
+    assert_eq!(reg(&s, 1).purpose, TxnPurpose::FfMake);
+    // ドリンク・コールドは対象外、バーコードも受け付けない
+    let e = run(
+        &mut s,
+        json!({"type":"register_ff","register":1,"code":"FF31","qty":1}),
+    )
+    .unwrap_err();
+    assert!(e.contains("対象外"), "{e}");
+    assert!(run(
+        &mut s,
+        json!({"type":"scan","register":1,"side":"counter","code":BREAD})
+    )
+    .is_err());
+    // 欠品の大学芋（フライヤー）を 12 個、肉まん（中華まん）・じゃがいも（おでん）を 1 個
+    assert_eq!(ff_level(&s, "FF23"), StockLevel::Out);
+    ok(
+        &mut s,
+        json!({"type":"register_ff","register":1,"code":"FF23","qty":1}),
+    );
+    let id = reg(&s, 1).counter.lines[0].line.id;
+    ok(
+        &mut s,
+        json!({"type":"set_qty","register":1,"side":"counter","line_id":id,"qty":12}),
+    );
+    assert_eq!(
+        ff_level(&s, "FF23"),
+        StockLevel::Out,
+        "お会計まで在庫は増えない"
+    );
+    let t0 = s.now();
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    assert_eq!(ff_level(&s, "FF23"), StockLevel::Plenty);
+    let snap = s.snapshot();
+    let b = snap.ff_batches.iter().find(|b| b.code == "FF23").unwrap();
+    assert_eq!(b.made, 12);
+    // デモの販売期限：フライヤー 6 分
+    assert_eq!(b.sell_by - t0, 6 * 60_000);
+    assert!(!b.expired);
+    // 売れると減る：作り置き 12 − 売れた 3 = 9 で希薄
+    open_menu_screen(&mut s, 1, "top");
+    ok(
+        &mut s,
+        json!({"type":"open_menu","register":1,"screen":null}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"register_ff","register":1,"code":"FF23","qty":3}),
+    );
+    assert_eq!(ff_level(&s, "FF23"), StockLevel::Low);
+    ok(&mut s, json!({"type":"void_transaction","register":1}));
+    assert_eq!(ff_level(&s, "FF23"), StockLevel::Plenty, "取り消すと戻る");
+    // 販売期限が過ぎると売れる数に数えない（無し）
+    advance(&mut s, 6 * 60_000);
+    assert_eq!(ff_level(&s, "FF23"), StockLevel::Out);
+    assert!(s
+        .snapshot()
+        .ff_batches
+        .iter()
+        .any(|b| b.code == "FF23" && b.expired));
+}
+
+/// 仕様 13：販売期限の切れた作り置きは、廃棄登録で片付く
+#[test]
+fn expired_batches_are_cleared_by_waste_first() {
+    use janus_pos_core::store::StockLevel;
+    let mut s = Store::new(1, 1, 1);
+    login(&mut s, 1);
+    // 起動時の在庫はフライヤー 6 分・中華まん 7 分・おでん 8 分で切れる
+    advance(&mut s, 6 * 60_000);
+    assert_eq!(ff_level(&s, "FF01"), StockLevel::Out);
+    assert_eq!(ff_level(&s, "FF05"), StockLevel::Plenty);
+    // 作り置きを足してから、期限切れの 12 個を廃棄する
+    login(&mut s, 1);
+    open_menu_screen(&mut s, 1, "ff_fresh");
+    ok(
+        &mut s,
+        json!({"type":"register_ff","register":1,"code":"FF01","qty":5}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    assert_eq!(ff_level(&s, "FF01"), StockLevel::Low);
+    open_menu_screen(&mut s, 1, "waste");
+    ok(
+        &mut s,
+        json!({"type":"register_ff","register":1,"code":"FF01","qty":12}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    // 期限切れの回から先に差し引くので、新しい作り置きは残る
+    assert_eq!(ff_level(&s, "FF01"), StockLevel::Low);
+    let snap = s.snapshot();
+    assert!(!snap
+        .ff_batches
+        .iter()
+        .any(|b| b.code == "FF01" && b.expired));
+    assert!(snap
+        .ff_batches
+        .iter()
+        .any(|b| b.code == "FF01" && b.made == 5));
 }

@@ -16,6 +16,7 @@ import type {
   PaymentMethod,
   FloorView,
   FfState,
+  FfBatchView,
   NavButtonView,
   NavTabView,
   MenuScreen,
@@ -1166,6 +1167,8 @@ function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number 
   const reg = r.id;
   const staff = r.mode === "staff_operated";
   const stage = staff ? (cancelAsk.get(reg)?.stage ?? "choose") : "void";
+  // 廃棄登録・FF鮮度管理の取消しは、取引ではなく登録（明細）を取り消す
+  const whole = stockEntry(r) ? "登録" : "取引";
   const acts = r.mode === "staff_operated" ? r.counter.actions : r.floor.actions;
   if (r.mode === "staff_operated" && side === "floor") return pairNote(stage === "void" ? "取引の取り消しを確認しています" : "スタッフが取り消しの操作をしています");
   const backTo = (to: CancelStage | "") => `<div class="back-foot"><button type="button" class="md ghost back-btn" data-cancel-ask="${reg}:${side}:${to}">バック</button></div>`;
@@ -1174,7 +1177,7 @@ function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number 
     const itemBtn = `<button type="button" class="primary"${item.allowed ? ` data-cancel-ask="${reg}:${side}:item"` : ` disabled title="${esc(item.reason ?? "")}"`}>商品を取り消す</button>`;
     return `<div class="point-screen cancel-screen">
       ${msg("取り消すものを選んでください")}
-      <div class="point-choices pair"><button type="button" class="ghost" data-cancel-ask="${reg}:${side}:void">取引を取り消す</button>${itemBtn}</div>
+      <div class="point-choices pair"><button type="button" class="ghost" data-cancel-ask="${reg}:${side}:void">${whole}を取り消す</button>${itemBtn}</div>
     </div>${backTo("")}`;
   }
   // FF はスキャンできないので、最下段に FF タブを出し、押した FF を取り消す（itemsPanel、user 2026-11-21）
@@ -1191,7 +1194,7 @@ function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number 
     .map((s) => `<br>${s}`)
     .join("");
   return `<div class="point-screen void-screen">
-      ${msg(staff ? "取引を取り消しますか？" : "取引を中止しますか？", `登録した ${itemCount(view.lines)}点（合計 ${yen(view.total)}）をすべて取り消します${back}`)}
+      ${msg(staff ? `${whole}を取り消しますか？` : "取引を中止しますか？", `登録した ${itemCount(view.lines)}点（合計 ${yen(view.total)}）をすべて取り消します${back}`)}
       <div class="point-choices">${btn("はい", { type: "void_transaction", register: reg }, st, "primary")}</div>
     </div>${backTo(staff ? "choose" : "")}`;
 }
@@ -1219,11 +1222,14 @@ function staffOperatedWelcome(r: RegisterView, side: Side): string {
     </div>`;
 }
 
-export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "counter"): string {
-  if (r.menu) return side === "counter" ? storeMenu(r) : pausedScreen();
+export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "counter", snap?: Snapshot): string {
+  // 廃棄登録・FF鮮度管理はレジカウンター側に買い物の明細画面を流用し、売り場側は店舗メニュー中と同じ休止中
+  const stock = stockEntry(r);
+  if (r.menu && !(stock && side === "counter")) return side === "counter" ? storeMenu(r) : pausedScreen();
   const v = r.counter;
   const reg = r.id;
   const a = (n: Action) => find(v.actions, n);
+  if (stock) return stockScreen(r, snap);
   if (r.bill_handover && !v.lines.length) return confirm(billHandover(reg, side, r.bill_handover, a("hand_over_bills"), r.last_receipt?.change_total ?? 0));
   if (r.parcel_handover && !v.lines.length) return confirm(parcelHandover(reg, side, r.parcel_handover, a("hand_over_bills")));
   if (r.ticket_handover.length && !v.lines.length) return confirm(ticketHandover(reg, side, r.ticket_handover, r.tickets_issued, r.tickets_received, r.tickets_handed, side === "counter" ? find(r.counter.actions, "hand_tickets") : find(r.floor.actions, "receive_tickets")));
@@ -1351,6 +1357,51 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
 `;
 }
 
+/** 廃棄登録・FF鮮度管理の明細画面（買い物の明細画面の流用、user 2026-12-01）。商品の登録・数量の「−」「＋」・テンキー・削除・
+ *  帯の「取消し」（取引を取り消す＝明細を空にする／商品を取り消す）は販売時と同じ。「お会計」で廃棄・作り置きの登録が成立し、
+ *  明細が空になって同じ画面に留まる。フラグ（年確・販売期限切れなど販売の決まり）は出さない。明細が空のあいだは左下の「バック」で店舗メニューに戻る */
+function stockScreen(r: RegisterView, snap?: Snapshot): string {
+  const v = r.counter;
+  const reg = r.id;
+  const side: Side = "counter";
+  const a = (n: Action) => find(v.actions, n);
+  const label = STOCK_LABEL[r.purpose] ?? "";
+  const top = regTop(
+    v.total,
+    itemCount(v.lines),
+    btn("お会計", { type: "checkout", register: reg, side }, a("checkout"), "primary"),
+    undefined,
+    cancelAsk.has(reg) ? "" : cancelBtn(r, side, a("void_transaction")),
+    "",
+    "",
+    true,
+    cancelLabel(r),
+    true,
+  );
+  if (cancelAsk.has(reg)) return `${top}${confirm(cancelScreen(r, side, v))}`;
+  const zero = zeroScreen(reg, side, v.lines, a("remove_line"));
+  if (zero) return `${top}${confirm(zero)}`;
+  const rows = newestFirst(v.lines.map((l): Row => [l.touched, counterLine(reg, l, v, side)]));
+  const empty =
+    r.purpose === "ff_make"
+      ? batchTable(snap?.ff_batches ?? [], snap?.now ?? 0)
+      : `<p class="muted empty">廃棄する商品をスキャンするか、下のボタンで登録してください</p>`;
+  const back = v.lines.length ? "" : `<div class="lines-foot"><span class="foot-l">${backBtn({ type: "open_menu", register: reg, screen: "top" })}</span><span class="foot-c"></span><span class="foot-r"></span></div>`;
+  return `${top}
+    ${idleTop(r, side)}
+    <div class="staff-head">
+      <span><b>${esc(label)}</b>　スタッフ：<b>${esc(v.staff)}</b></span>
+      ${taxNote(v)}
+    </div>
+    ${
+      v.lines.length
+        ? `<table class="lines cols3">${LINE_COLS}<thead><tr><th>品目</th><th>数量</th><th class="num">小計</th></tr></thead><tbody>${rows}</tbody></table>`
+        : empty
+    }
+    ${back}
+`;
+}
+
 function pointCheck(reg: number, side: Side, st: Gate): string {
   const reading = scanGuide.get(`${reg}:${side}`) === "point";
   return `<div class="point-screen">
@@ -1453,9 +1504,9 @@ export function tenderSum(total: number, inserted: number): string {
 const bandSlot = (label: string) => `<button type="button" class="band-slot" aria-hidden="true" tabindex="-1" disabled>${label}</button>`;
 
 /** slots＝この面が取消し・お会計を持つ（操作できる側）。持つ面では、ボタンが消えても席を残す */
-export function regTop(total: number, count: number, action: string, points?: PointsView, voidHtml = "", infoHtml = "", tender = "", slots = false, voidLabel = "取消し"): string {
-  // ポイントカードだけ読んだときも、取消しと読んだポイントを出す
-  if (count === 0 && (points?.balance ?? null) === null) return "";
+export function regTop(total: number, count: number, action: string, points?: PointsView, voidHtml = "", infoHtml = "", tender = "", slots = false, voidLabel = "取消し", always = false): string {
+  // ポイントカードだけ読んだときも、取消しと読んだポイントを出す。always＝明細が空でも帯を置く（廃棄登録・FF鮮度管理）
+  if (count === 0 && (points?.balance ?? null) === null && !always) return "";
   if (slots && !voidHtml) voidHtml = bandSlot(voidLabel);
   if (slots && !action) action = bandSlot("お会計");
   const point = tender || pointInfo(points);
@@ -1468,6 +1519,30 @@ export function itemCount(lines: { qty: number }[]): number {
   return lines.reduce((n, l) => n + l.qty, 0);
 }
 
+/** 廃棄登録・FF鮮度管理の明細画面を出しているか（店舗メニューの中で、買い物の明細画面を流用する、user 2026-12-01） */
+export const stockEntry = (r: RegisterView): boolean => r.menu !== null && r.purpose !== "sale";
+
+const STOCK_LABEL: Record<string, string> = { waste: "廃棄登録", ff_make: "FF鮮度管理" };
+
+/** FF鮮度管理の作り置きの一覧（明細が空のあいだ明細の場所に出す）：品目｜作り置き数｜販売期限（時刻と残り時間）。
+ *  残りの数は出さない（FF の在庫数は画面に出さない）。販売期限の切れた回は、廃棄登録で片付くまで「期限切れ」で残る */
+function batchTable(batches: FfBatchView[], now: number): string {
+  if (!batches.length) return `<p class="muted empty">作り置きはありません<br>作り置きした FF を下のボタンで登録し、お会計を押してください</p>`;
+  const clock = (at: number) => {
+    const d = new Date(Date.now() + at - now);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  const left = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
+  const rows = [...batches]
+    .sort((a, b) => a.sell_by - b.sell_by)
+    .map((b) => {
+      const state = b.expired ? `<span class="flag">期限切れ</span>` : b.sold_out ? `<span class="muted">売り切れ</span>` : `<span class="muted">あと${left(b.sell_by - now)}</span>`;
+      return `<tr class="${b.expired ? "flagged" : ""}"><td>${esc(b.name)}</td><td class="num">${b.made}</td><td class="num">${clock(b.sell_by)} ${state}</td></tr>`;
+    })
+    .join("");
+  return `<table class="lines cols3 batch-table">${LINE_COLS}<thead><tr><th>作り置き</th><th>数量</th><th class="num">販売期限</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): string {
   // レジ休止も、店舗メニュー中の売り場側と同じサイネージ付きの「休止中」（user 2026-11-26）。レジカウンター側だけ添え字を再開の手順にする
   if (r.paused) return pausedScreen(side === "counter" ? "スタッフバーコードを読むと再開します" : undefined);
@@ -1477,7 +1552,7 @@ export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): strin
   if (r.mode === "self_operated" && side === "counter" && !r.menu && r.counter.calls.length) return callScreen(r);
   if (r.mode === "self_operated" && side === "floor" && r.bell_dead && r.counter.calls.length) return bellDeadScreen();
   if (!r.menu && (r.emoney || r.emoney_short !== null || r.emoney_partial !== null)) return confirm(emoneyScreen(r, side));
-  return r.mode === "staff_operated" ? staffOperatedScreen(r, side) : selfOperatedScreen(r, side);
+  return r.mode === "staff_operated" ? staffOperatedScreen(r, side, snap) : selfOperatedScreen(r, side);
 }
 
 function emoneyScreen(r: RegisterView, side: Side): string {
@@ -1684,6 +1759,8 @@ export const FF_TABS = [
   ["oden", "おでん"],
 ] as const;
 export const FF_PER_PAGE = 4;
+/** 作り置きのある FF のタブ（FF鮮度管理の対象。ドリンク・コールドは作り置きがない） */
+export const FRESH_TABS: readonly string[] = ["fried", "bun", "oden"];
 export type FfUi = { tab: string; page: number };
 
 /** スタッフ操作モードの売り場側の最下段（セルフ操作モードの FF・金券・たばこ・その他の段と同じ位置・高さ）に流すサイネージ。
@@ -1758,11 +1835,22 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
   // スタッフ操作モードの「取り消す商品をスキャンしてください」の場面では、最下段に FF タブを出す。
   // FF はスキャンできないので、取り消したい FF のボタンを押すと取り消しが成立する（user 2026-11-21）
   const asked = cancelAsk.get(reg);
-  if (r.mode === "staff_operated" && side === "counter" && asked?.stage === "item" && !r.paused && !r.menu) {
-    const goods = goodsAt(snap, ui.tab);
+  const stock = stockEntry(r);
+  // FF鮮度管理は作り置きのある FF のタブだけ（ドリンク・コールドは鮮度管理の対象外、四段目も置かない）
+  const ffTabs = r.purpose === "ff_make" ? FF_TABS.filter(([k]) => FRESH_TABS.includes(k)) : FF_TABS;
+  if (r.mode === "staff_operated" && side === "counter" && asked?.stage === "item" && !r.paused && (!r.menu || stock)) {
+    const goods = r.purpose === "ff_make" ? undefined : goodsAt(snap, ui.tab);
     if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.button, goods.tab, ui.page, "counter", find(r.counter.actions, "remove_line"), r.counter.lines, true)}`;
-    const tab = FF_TABS.some(([k]) => k === ui.tab) ? ui.tab : FF_TABS[0][0];
-    return `${ffTabRow(reg, FF_TABS, tab)}${ffPage(reg, side, snap, tab, ui.page, find(r.counter.actions, "remove_line"), r.counter.lines, true)}`;
+    const tab = ffTabs.some(([k]) => k === ui.tab) ? ui.tab : ffTabs[0][0];
+    return `${ffTabRow(reg, ffTabs, tab)}${ffPage(reg, side, snap, tab, ui.page, find(r.counter.actions, "remove_line"), r.counter.lines, true)}`;
+  }
+  // 廃棄登録は販売時と同じ四段目・五段目（FF・金券・たばこ・その他）、FF鮮度管理は FF のタブだけ。FF は在庫の段階にかかわらず押せる
+  if (stock && side === "counter" && !r.paused && !cancelAsk.has(reg)) {
+    const goods = r.purpose === "ff_make" ? undefined : goodsAt(snap, ui.tab);
+    if (goods?.button.key === "tobacco") return `<p class="call-note nav-body">商品のバーコードをスキャンしてください</p>`;
+    if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.button, goods.tab, ui.page, "counter", find(r.counter.actions, "scan"), r.counter.lines)}`;
+    const tab = ffTabs.some(([k]) => k === ui.tab) ? ui.tab : ffTabs[0][0];
+    return `${ffTabRow(reg, ffTabs, tab)}${ffPage(reg, side, snap, tab, ui.page, find(r.counter.actions, "register_ff"), r.counter.lines, false, true)}`;
   }
   if (r.paused || r.menu || r.emoney || r.emoney_short !== null || r.emoney_partial !== null || cancelAsk.has(reg)) return "";
   if (first) return signage(now);
@@ -1917,7 +2005,8 @@ const withBadge = (button: string, badge: string) => (badge ? button.replace(/<\
 const ffBadge = (n: number) => (n > 0 ? `<span class="ff-badge" aria-label="${n}点登録済み">${n}</span>` : "");
 
 /** cancel＝商品取消しの場面：押すと登録せず、その FF を1点取り消す（欠品の品も取り消せる） */
-function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: number, can: Gate, lines: readonly { name: string; kind: string; qty: number }[] = [], cancel = false): string {
+/** stock＝廃棄登録・FF鮮度管理：欠品の品も押して登録する（長押しの予約注文ではない）。押せるのでグレーにしない */
+function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: number, can: Gate, lines: readonly { name: string; kind: string; qty: number }[] = [], cancel = false, stock = false): string {
   const items = snap.ff_stock.filter((f) => f.tab === tab);
   // 売り場側の明細には商品コードがないので、FF の名前で数える（FF の名前は重ならない）
   const ordered = (name: string) => lines.reduce((n, l) => n + (l.kind === "ff" && l.name === name ? l.qty : 0), 0);
@@ -1929,6 +2018,7 @@ function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: 
       const badge = ffBadge(ordered(f.name));
       if (cancel) return withBadge(btn(ffLabel(f.code, f.name), { type: "cancel_item", register: reg, side, code: f.code }, can, `ff-item ${f.level === "out" ? "low" : f.level}`), badge);
       const cmd: Command = { type: "register_ff", register: reg, side, code: f.code, qty: 1 };
+      if (stock) return withBadge(btn(ffLabel(f.code, f.name), cmd, can, `ff-item ${f.level === "out" ? "low" : f.level}`), badge);
       if (f.level !== "out" || !can.allowed) return withBadge(btn(ffLabel(f.code, f.name), cmd, can, `ff-item ${f.level}`), badge);
       return `<button type="button" class="ff-item out" aria-disabled="true" data-ffforce="${esc(JSON.stringify({ ...cmd, force: true }))}" title="欠品：長押しで予約注文として登録します">${twoLine(ffLabel(f.code, f.name))}${badge}</button>`;
     })
@@ -1985,10 +2075,12 @@ export function storeMenu(r: RegisterView): string {
         </div>
         ${backFootRow(go(null))}</div>`;
     case "journal":
-    case "waste":
-    case "ff_fresh":
       return screen(`${head(MENU_LABEL[m.screen])}
         <p class="muted">準備中です（今後つくりこみます）</p>`);
+    // 廃棄登録・FF鮮度管理は買い物の明細画面を流用する（staffOperatedScreen、user 2026-12-01）
+    case "waste":
+    case "ff_fresh":
+      return "";
     case "refund":
     case "emergency":
     case "expense": {

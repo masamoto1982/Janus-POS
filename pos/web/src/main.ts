@@ -562,7 +562,8 @@ function render(): void {
       setRegion(`head-${r.id}-${side}`, screenHead(r, new Date(), side), lang);
       setRegion(`items-${r.id}-${side}`, items, lang);
       // スタッフ操作モードのレジカウンター側は、FF タブを出しているあいだ常に「FF」「金券」「拡張用」「拡張用」の段を置く（user 2026-11-25・26）
-      const goods = r.mode === "staff_operated" && side === "counter" && (items.includes("ff-tabs") || items.includes("nav-body"));
+      // FF鮮度管理（作り置きのある FF のタブだけ）は四段目を置かない
+      const goods = r.mode === "staff_operated" && side === "counter" && r.purpose !== "ff_make" && (items.includes("ff-tabs") || items.includes("nav-body"));
       // セルフ操作モードは両画面に同じ四段目（売り場側のナビゲーション、user 2026-11-26）。呼び出し中など五段目を差し替えている場面では出さない
       const selfNav = r.mode === "self_operated" && (items.includes("self-nav") || items.includes("nav-body"));
       setRegion(`foot-${r.id}-${side}`, goods || selfNav ? navFoot(r, snap, ffUi(r.id).tab) : "", lang);

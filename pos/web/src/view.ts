@@ -1388,10 +1388,11 @@ function stockScreen(r: RegisterView, snap?: Snapshot): string {
       ? batchTable(reg, snap?.ff_batches ?? [], snap?.now ?? 0)
       : `<p class="muted empty">廃棄する商品をスキャンするか、下のボタンで登録してください</p>`;
   const back = v.lines.length ? "" : `<div class="lines-foot"><span class="foot-l">${backBtn({ type: "open_menu", register: reg, screen: "top" })}</span><span class="foot-c"></span><span class="foot-r"></span></div>`;
+  // 項目の名前は三段目の最上部の中央（無操作の残り時間の席。店舗メニューは無操作の対象外、user 2026-12-02）
   return `${top}
-    ${idleTop(r, side)}
+    <div class="idle-top"><b class="stock-title">${esc(label)}</b></div>
     <div class="staff-head">
-      <span><b>${esc(label)}</b>　スタッフ：<b>${esc(v.staff)}</b></span>
+      <span>スタッフ：<b>${esc(v.staff)}</b></span>
       ${taxNote(v)}
     </div>
     ${

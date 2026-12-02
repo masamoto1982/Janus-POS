@@ -6555,3 +6555,28 @@ fn sell_by_flag_opens_waste_with_the_expired_ff() {
         .any(|b| b.code == "FF01" && b.expired));
     assert_eq!(ff_level(&s, "FF01"), StockLevel::Low);
 }
+
+/// 仕様 12.2：店舗メニューを開いているあいだは無操作の仕組みの対象外（残り時間を出さず、5 分たっても閉じない）
+#[test]
+fn store_menu_is_exempt_from_idle_timeout() {
+    use janus_pos_core::store::IDLE_REVERT_MS;
+    let mut s = Store::new(1, 1, 1);
+    login(&mut s, 1);
+    open_menu_screen(&mut s, 1, "waste");
+    scan(&mut s, 1, "counter", BREAD);
+    assert!(reg(&s, 1).idle_revert_in.is_none());
+    advance(&mut s, IDLE_REVERT_MS * 2);
+    let v = reg(&s, 1);
+    assert_eq!(v.mode, Mode::StaffOperated);
+    assert!(v.menu.is_some());
+    assert_eq!(v.counter.lines.len(), 1);
+    assert!(v.idle_revert_in.is_none());
+    // 一覧でも同じ
+    ok(&mut s, json!({"type":"void_transaction","register":1}));
+    open_menu_screen(&mut s, 1, "top");
+    advance(&mut s, IDLE_REVERT_MS * 2);
+    assert!(reg(&s, 1).menu.is_some());
+    // 閉じると数え始める
+    ok(&mut s, json!({"type":"open_menu","register":1,"screen":null}));
+    assert_eq!(reg(&s, 1).idle_revert_in, Some(IDLE_REVERT_MS));
+}

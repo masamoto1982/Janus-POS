@@ -2474,11 +2474,12 @@ impl Store {
         res
     }
 
-    /// 出金ボックスにお金があるか呼び出しがあるあいだ、無操作のカウントダウンを止める（B-5）。コマンドと tick のたびに行う
+    /// 出金ボックスにお金があるか呼び出しがあるあいだ、無操作のカウントダウンを止める（B-5）。コマンドと tick のたびに行う。
+    /// 店舗メニューを開いているあいだ（店舗処理モード）は無操作の仕組みの対象外（仕様 12.2、user 2026-12-02）
     fn hold_idle_countdowns(&mut self) {
         let now = self.now;
         for r in &mut self.registers {
-            let held = r.outlet.total() > 0 || self.calls.open.iter().any(|c| c.register == r.id);
+            let held = r.outlet.total() > 0 || r.menu.is_some() || self.calls.open.iter().any(|c| c.register == r.id);
             r.hold_idle_countdown(held, now);
         }
     }
@@ -5743,7 +5744,7 @@ impl Store {
             paused: r.paused,
             idle_voids: !r.idle() || r.on_hold.is_some(),
             held: r.on_hold.is_some(),
-            idle_revert_in: (r.mode != Mode::SelfOperated || !r.idle())
+            idle_revert_in: ((r.mode != Mode::SelfOperated || !r.idle()) && r.menu.is_none())
                 .then(|| r.idle_revert_in(self.now, IDLE_REVERT_MS)),
             change_left: r
                 .outlet_since

@@ -544,6 +544,9 @@ pub enum Command {
         kind: CashInKind,
         amount: u32,
     },
+    /// FF鮮度管理の作り置きの一覧で「販売期限」フラグを押す：廃棄登録の画面に移り、
+    /// その FF の販売期限切れの残りを廃棄の明細に入れる（あとは「廃棄」を押すだけ）
+    WasteExpiredFf { register: u8, code: String },
     /// 店舗メニューを開く・項目を選ぶ・閉じる
     OpenMenu {
         register: u8,
@@ -693,6 +696,7 @@ impl Command {
             | C::CashOut { register, .. }
             | C::CashIn { register, .. }
             | C::OpenMenu { register, .. }
+            | C::WasteExpiredFf { register, .. }
             | C::Insert { register, .. }
             | C::TakeOutlet { register, .. }
             | C::Claim { register, .. } => Some(*register),
@@ -733,7 +737,7 @@ impl Command {
             } => None,
             C::FfButton { .. } | C::CallStaff { .. } => Some(Side::Floor),
             C::CashOut { .. } | C::CashIn { .. } => Some(Side::Counter),
-            C::OpenMenu { .. } => Some(Side::Counter),
+            C::OpenMenu { .. } | C::WasteExpiredFf { .. } => Some(Side::Counter),
             C::CompleteService { .. }
             | C::ParcelLength { .. }
             | C::ParcelSize { .. }
@@ -3539,6 +3543,7 @@ impl Store {
                 screen,
                 exchange_to,
             } => self.open_menu(register, screen, exchange_to),
+            C::WasteExpiredFf { register, code } => self.waste_expired_ff(register, &code),
             C::Insert { register, amount } => self.insert(register, amount),
             C::TakeOutlet { register } => {
                 let now = self.now;
@@ -4167,6 +4172,33 @@ impl Store {
             }
         }
         self.prune_ff();
+    }
+
+    /// 販売期限の切れた作り置きの残り（廃棄する数）
+    fn ff_expired_left(&self, code: &str) -> u32 {
+        let now = self.now;
+        self.ff_batches
+            .iter()
+            .filter(|b| b.code == code && b.expired(now))
+            .map(|b| b.left)
+            .sum()
+    }
+
+    /// 仕様 13：FF鮮度管理の「販売期限」フラグ。廃棄登録の画面に移り、その FF の販売期限切れの残りを廃棄の明細に入れる。
+    /// 「廃棄」を押せば期限切れの回から差し引かれて一覧から消える（user 2026-12-01）
+    fn waste_expired_ff(&mut self, register: u8, code: &str) -> Result<Outcome, String> {
+        let on_fresh = self
+            .reg(register)
+            .is_some_and(|r| r.menu.is_some_and(|m| m.screen == MenuScreen::FfFresh));
+        if !on_fresh {
+            return Err("販売期限のフラグは FF鮮度管理の画面で使います".into());
+        }
+        let qty = self.ff_expired_left(code);
+        if qty == 0 {
+            return Err("販売期限の切れた作り置きはありません".into());
+        }
+        self.open_menu(register, Some(MenuScreen::Waste), None)?;
+        self.register_stock_ff(register, TxnPurpose::Waste, code, qty.min(MAX_ITEMS))
     }
 
     /// 販売期限が切れて残りのない回は片付ける

@@ -1385,7 +1385,7 @@ function stockScreen(r: RegisterView, snap?: Snapshot): string {
   const rows = newestFirst(v.lines.map((l): Row => [l.touched, counterLine(reg, l, v, side)]));
   const empty =
     r.purpose === "ff_make"
-      ? batchTable(snap?.ff_batches ?? [], snap?.now ?? 0)
+      ? batchTable(reg, snap?.ff_batches ?? [], snap?.now ?? 0)
       : `<p class="muted empty">廃棄する商品をスキャンするか、下のボタンで登録してください</p>`;
   const back = v.lines.length ? "" : `<div class="lines-foot"><span class="foot-l">${backBtn({ type: "open_menu", register: reg, screen: "top" })}</span><span class="foot-c"></span><span class="foot-r"></span></div>`;
   return `${top}
@@ -1526,8 +1526,10 @@ export const stockEntry = (r: RegisterView): boolean => r.menu !== null && r.pur
 const STOCK_LABEL: Record<string, string> = { waste: "廃棄登録", ff_make: "FF鮮度管理" };
 
 /** FF鮮度管理の作り置きの一覧（明細が空のあいだ明細の場所に出す）：品目｜作り置き数｜販売期限（時刻と残り時間）。
- *  残りの数は出さない（FF の在庫数は画面に出さない）。販売期限の切れた回は、廃棄登録で片付くまで「期限切れ」で残る */
-function batchTable(batches: FfBatchView[], now: number): string {
+ *  寿命の短い回ほど上（販売期限の近い順、user 2026-12-01）。残りの数は出さない（FF の在庫数は画面に出さない）。
+ *  販売期限の切れた回は行を淡いオレンジにして「販売期限」のフラグを出す。押すと廃棄登録の画面に移り、その FF の期限切れの残りが
+ *  明細に入った状態になる（そのまま「廃棄」で片付く、user 2026-12-01） */
+function batchTable(reg: number, batches: FfBatchView[], now: number): string {
   if (!batches.length) return `<p class="muted empty">作り置きはありません<br>作り置きした FF を下のボタンで登録し、作成を押してください</p>`;
   const clock = (at: number) => {
     const d = new Date(Date.now() + at - now);
@@ -1537,7 +1539,10 @@ function batchTable(batches: FfBatchView[], now: number): string {
   const rows = [...batches]
     .sort((a, b) => a.sell_by - b.sell_by)
     .map((b) => {
-      const state = b.expired ? `<span class="flag">期限切れ</span>` : b.sold_out ? `<span class="muted">売り切れ</span>` : `<span class="muted">あと${left(b.sell_by - now)}</span>`;
+      const flag: Command = { type: "waste_expired_ff", register: reg, code: b.code };
+      const state = b.expired
+        ? `<button type="button" class="flag" data-cmd="${esc(JSON.stringify(flag))}" title="押して廃棄登録へ">販売期限</button>`
+        : b.sold_out ? `<span class="muted">売り切れ</span>` : `<span class="muted">あと${left(b.sell_by - now)}</span>`;
       return `<tr class="${b.expired ? "flagged" : ""}"><td>${esc(b.name)}</td><td class="num">${b.made}</td><td class="num">${clock(b.sell_by)} ${state}</td></tr>`;
     })
     .join("");

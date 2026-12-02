@@ -6502,3 +6502,56 @@ fn expired_batches_are_cleared_by_waste_first() {
         .iter()
         .any(|b| b.code == "FF01" && b.made == 5));
 }
+
+/// 仕様 13：FF鮮度管理の「販売期限」フラグを押すと、廃棄登録の画面に移り、期限切れの残りが廃棄の明細に入っている
+#[test]
+fn sell_by_flag_opens_waste_with_the_expired_ff() {
+    use janus_pos_core::store::{MenuScreen, StockLevel, TxnPurpose};
+    let mut s = Store::new(1, 1, 1);
+    login(&mut s, 1);
+    // 起動時の在庫はフライヤー 6 分で切れる。中華まん（7 分）はまだ期限内
+    advance(&mut s, 6 * 60_000);
+    login(&mut s, 1);
+    open_menu_screen(&mut s, 1, "ff_fresh");
+    assert!(run(
+        &mut s,
+        json!({"type":"waste_expired_ff","register":1,"code":"FF05"})
+    )
+    .is_err());
+    // 新しい作り置き 5 個を足しておく
+    ok(
+        &mut s,
+        json!({"type":"register_ff","register":1,"code":"FF01","qty":5}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    let expired: u32 = 12;
+    assert!(s
+        .snapshot()
+        .ff_batches
+        .iter()
+        .any(|b| b.code == "FF01" && b.expired));
+    ok(
+        &mut s,
+        json!({"type":"waste_expired_ff","register":1,"code":"FF01"}),
+    );
+    let r = reg(&s, 1);
+    assert_eq!(r.purpose, TxnPurpose::Waste);
+    assert_eq!(r.menu.map(|m| m.screen), Some(MenuScreen::Waste));
+    assert_eq!(r.counter.lines.len(), 1);
+    assert_eq!(r.counter.lines[0].line.code, "FF01");
+    assert_eq!(r.counter.lines[0].line.qty, expired);
+    // そのまま「廃棄」：期限切れの回が片付き、新しい作り置きは残る
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    let snap = s.snapshot();
+    assert!(!snap
+        .ff_batches
+        .iter()
+        .any(|b| b.code == "FF01" && b.expired));
+    assert_eq!(ff_level(&s, "FF01"), StockLevel::Low);
+}

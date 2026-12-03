@@ -1526,9 +1526,10 @@ export const stockEntry = (r: RegisterView): boolean => r.menu !== null && r.pur
 
 const STOCK_LABEL: Record<string, string> = { waste: "廃棄登録", ff_make: "FF鮮度管理" };
 
-/** FF鮮度管理の作り置きの一覧（明細が空のあいだ明細の場所に出す）：品目｜作り置き数｜販売期限（時刻と残り時間）。
+/** FF鮮度管理の作り置きの一覧（明細が空のあいだ明細の場所に出す）：品目｜作り置き数｜販売期限（時刻だけ、残り時間は出さない user 2026-12-03）。
  *  寿命の短い回ほど上（販売期限の近い順、user 2026-12-01）。残りの数は出さない（FF の在庫数は画面に出さない）。
- *  販売期限の切れた回は行を淡いオレンジにして「販売期限」のフラグを出す。押すと廃棄登録の画面に移り、その FF の期限切れの残りが
+ *  販売期限の切れた回は行を淡いオレンジにして「販売期限」のフラグを品目の右隣に出す（年確・お渡し前のフラグと同じ位置、user 2026-12-03）。
+ *  売り切れの回は品目の右隣に「売り切れ」と添える。押すと廃棄登録の画面に移り、その FF の期限切れの残りが
  *  明細に入った状態になる（そのまま「廃棄」で片付く、user 2026-12-01） */
 function batchTable(reg: number, batches: FfBatchView[], now: number): string {
   if (!batches.length) return `<p class="muted empty">作り置きはありません<br>作り置きした FF を下のボタンで登録し、作成を押してください</p>`;
@@ -1536,18 +1537,17 @@ function batchTable(reg: number, batches: FfBatchView[], now: number): string {
     const d = new Date(Date.now() + at - now);
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   };
-  const left = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
   const rows = [...batches]
     .sort((a, b) => a.sell_by - b.sell_by)
     .map((b) => {
       const flag: Command = { type: "waste_expired_ff", register: reg, code: b.code };
       const state = b.expired
         ? `<button type="button" class="flag" data-cmd="${esc(JSON.stringify(flag))}" title="押して廃棄登録へ">販売期限</button>`
-        : b.sold_out ? `<span class="muted">売り切れ</span>` : `<span class="muted">あと${left(b.sell_by - now)}</span>`;
-      return `<tr class="${b.expired ? "flagged" : ""}"><td>${esc(b.name)}</td><td class="num">${b.made}</td><td class="num">${clock(b.sell_by)} ${state}</td></tr>`;
+        : b.sold_out ? `<span class="muted">売り切れ</span>` : "";
+      return `<tr class="${b.expired ? "flagged" : ""}"><td>${esc(b.name)} ${state}</td><td class="num">${b.made}</td><td class="num">${clock(b.sell_by)}</td></tr>`;
     })
     .join("");
-  return `<table class="lines cols3 batch-table">${LINE_COLS}<thead><tr><th>作り置き</th><th>数量</th><th class="num">販売期限</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table class="lines cols3 batch-table">${LINE_COLS}<thead><tr><th>品目</th><th>数量</th><th class="num">販売期限</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): string {

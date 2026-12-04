@@ -56,6 +56,7 @@ import {
   REJECT_SHOW_MS,
   rejectFlash,
   shownOnScreen,
+  allFfExpired,
 } from "./view";
 
 declare global {
@@ -192,10 +193,7 @@ function start(): void {
   app.addEventListener("keydown", touchRegister, true);
   app.querySelector("[data-how-to]")?.addEventListener("click", openSplash);
   app.querySelector("[data-reset]")?.addEventListener("click", () => {
-    if (!confirm("保存されている状態を消して、最初からやり直しますか")) return;
-    discarding = true;
-    forget();
-    location.reload();
+    if (confirm("保存されている状態を消して、最初からやり直しますか")) resetSim();
   });
   wireSwipe();
   wireMainScroll();
@@ -648,6 +646,29 @@ function render(): void {
 const ffTabs = new Map<number, FfUi>();
 const ffUi = (reg: number): FfUi => ffTabs.get(reg) ?? { tab: FF_TABS[0][0], page: 0 };
 
+/** 保存されている状態を消して、最初からやり直す（「初期化」） */
+function resetSim(): void {
+  discarding = true;
+  forget();
+  location.reload();
+}
+
+/** 仕様 8：販売期限のある FF の作り置きがすべて期限切れになったら、一度だけ初期化を促す（user 2026-12-04）。
+ *  キャンセルしたら、期限内の作り置きができて再びすべて切れるまで聞き直さない */
+let ffExpiryAsked = false;
+function promptResetOnFfExpiry(): void {
+  if (!allFfExpired(snap.ff_batches)) {
+    ffExpiryAsked = false;
+    return;
+  }
+  if (ffExpiryAsked) return;
+  ffExpiryAsked = true;
+  // 描き終えてから聞く（confirm は画面を止めるので、期限切れの画面を出してから）
+  setTimeout(() => {
+    if (confirm("販売期限のある FF がすべて期限切れになりました\n初期化して最初からやり直しますか")) resetSim();
+  }, 0);
+}
+
 function frame(): void {
   sim.tick(performance.now() - t0);
   snap = JSON.parse(sim.snapshot()) as Snapshot;
@@ -657,6 +678,7 @@ function frame(): void {
     snap.registers.some((r) => r.emergency),
   );
   render();
+  promptResetOnFfExpiry();
   if (performance.now() - lastSave >= SAVE_EVERY_MS) save();
   app.querySelectorAll<HTMLElement>("[data-hold]").forEach((b) => b.classList.toggle("pressing", b.dataset.hold === held?.cmd));
 }

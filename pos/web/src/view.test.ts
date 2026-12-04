@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { RegisterView } from "./types";
-import { isWelcome, billHandover, billPayCard, billVerifyScreen, btn, stampVerifyScreen, callScreen, esc, itemCount, pausedScreen, regTop, sideOf, signage, SIGNAGE, SIGNAGE_MS, tenderSum, rejectFlash, shownOnScreen } from "./view";
+import { allFfExpired, isWelcome, billHandover, billPayCard, billVerifyScreen, btn, stampVerifyScreen, callScreen, esc, itemCount, pausedScreen, regTop, sideOf, signage, SIGNAGE, SIGNAGE_MS, tenderSum, rejectFlash, shownOnScreen } from "./view";
 import { trCore } from "./i18n";
 
 describe("view helpers", () => {
+  it("asks to reset only when every pre-made FF is past its sell-by", () => {
+    const b = (expired: boolean) => ({ code: "FF01", name: "チキン", made: 1, made_at: 0, sell_by: 0, expired, sold_out: false });
+    expect(allFfExpired([])).toBe(false);
+    expect(allFfExpired([b(true), b(false)])).toBe(false);
+    expect(allFfExpired([b(true), b(true)])).toBe(true);
+  });
+
   it("keeps the signage out of the language switch", () => {
     expect(signage(0)).toContain("data-i18n-skip");
   });

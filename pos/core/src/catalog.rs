@@ -561,19 +561,40 @@ pub fn is_made_to_order(code: &str) -> bool {
 /// 1 分（ミリ秒）
 const MINUTE_MS: u64 = 60_000;
 
-/// 仕様 8：作り置きの FF の販売期限（作り置きを登録してからの時間）。現場ではフライヤー 6 時間・中華まん 7 時間・
-/// おでん 8 時間だが、シミュレーターは確かめやすいよう「時間」を「分」に読み替える（user 2026-12-01）。
-/// ドリンク・コールドは作り置きがないので鮮度管理の対象外（None）
+/// 仕様 8：作り置きの FF の販売期限（作り置きを登録してからの分）。シミュレーターは商品ごとに 4〜30 分にばらけさせ、
+/// 短い品から順に一つずつ切れていくようにする（user 2026-12-04：分類ごとに一律だと 8 分でほとんどのデモが成立しなくなる）。
+/// ドリンク・コールドは作り置きがないので鮮度管理の対象外（載せない）
+pub const FF_SELL_BY_MIN: &[(&str, u64)] = &[
+    // フライヤー
+    ("FF04", 4),  // ポテト
+    ("FF21", 8),  // えびフライ
+    ("FF01", 10), // チキン
+    ("FF22", 12), // 白身フライ
+    ("FF02", 14), // 辛口チキン
+    ("FF03", 20), // フランク
+    ("FF24", 24), // ドーナツ
+    ("FF23", 30), // 大学芋
+    // 中華まん
+    ("FF61", 9),  // ピザまん
+    ("FF63", 15), // カレーまん
+    ("FF05", 18), // 肉まん
+    ("FF62", 26), // あんまん
+    // おでん
+    ("FF71", 6),  // じゃがいも
+    ("FF77", 7),  // キャベツ巻
+    ("FF76", 11), // えび巻き
+    ("FF78", 13), // いか巻き
+    ("FF74", 16), // 煮卵
+    ("FF72", 22), // たこ
+    ("FF79", 25), // しいたけ
+    ("FF73", 28), // こんにゃく
+];
+
 pub fn ff_sell_by_ms(code: &str) -> Option<u64> {
-    if is_made_to_order(code) {
-        return None;
-    }
-    match ff_tab(code)? {
-        FfTab::Fried => Some(6 * MINUTE_MS),
-        FfTab::Bun => Some(7 * MINUTE_MS),
-        FfTab::Oden => Some(8 * MINUTE_MS),
-        FfTab::Drink | FfTab::Cold => None,
-    }
+    FF_SELL_BY_MIN
+        .iter()
+        .find(|&&(c, _)| c == code)
+        .map(|&(_, min)| min * MINUTE_MS)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -663,6 +684,20 @@ pub fn classify(code: &str) -> Scanned {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 仕様 8：作り置きのある FF はどれも販売期限を持ち、作り置きのない FF は持たない。期限は商品ごとにばらける
+    #[test]
+    fn every_premade_ff_has_its_own_sell_by() {
+        for &(code, tab) in FF_MENU {
+            let premade = matches!(tab, FfTab::Fried | FfTab::Bun | FfTab::Oden);
+            assert_eq!(ff_sell_by_ms(code).is_some(), premade, "{code}");
+            assert_eq!(is_made_to_order(code), !premade, "{code}");
+        }
+        let mut mins: Vec<u64> = FF_SELL_BY_MIN.iter().map(|&(_, m)| m).collect();
+        mins.sort_unstable();
+        mins.dedup();
+        assert_eq!(mins.len(), FF_SELL_BY_MIN.len(), "同じ販売期限の FF がある");
+    }
 
     #[test]
     fn ff_tabs_fit_one_page_except_fryer_drinks_and_oden() {

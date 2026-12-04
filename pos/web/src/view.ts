@@ -1526,6 +1526,10 @@ export const stockEntry = (r: RegisterView): boolean => r.menu !== null && r.pur
 
 const STOCK_LABEL: Record<string, string> = { waste: "廃棄登録", ff_make: "FF鮮度管理" };
 
+/** 販売期限のある FF の作り置きがすべて期限切れ（デモがもう成立しないので初期化を促す、user 2026-12-04）。
+ *  作り置きが一つもない（廃棄で片付けた）ときは促さない */
+export const allFfExpired = (batches: FfBatchView[]): boolean => batches.length > 0 && batches.every((b) => b.expired);
+
 /** FF鮮度管理の作り置きの一覧（明細が空のあいだ明細の場所に出す）：品目｜作り置き数｜販売期限（時刻だけ、残り時間は出さない user 2026-12-03）。
  *  寿命の短い回ほど上（販売期限の近い順、user 2026-12-01）。残りの数は出さない（FF の在庫数は画面に出さない）。
  *  販売期限の切れた回は行を淡いオレンジにして「販売期限」のフラグを品目の右隣に出す（年確・お渡し前のフラグと同じ位置、user 2026-12-03）。

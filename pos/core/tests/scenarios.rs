@@ -3637,32 +3637,32 @@ fn staff_alone_is_responsible_for_ff_handover() {
     assert!(allowed(&reg(&s, 1), Side::Counter, Action::Checkout));
 }
 
-/// 仕様 6.5：自動釣銭機のレジは、足りた状態で 30 秒入れなければ投入おわり
+/// 仕様 6.5：足りた状態で 30 秒入れなければ投入おわり
 #[test]
 fn thirty_seconds_without_insert_means_done_inserting() {
     let mut s = Store::new(1, 2, 1);
     s.tick(1000);
-    login(&mut s, 2);
-    scan(&mut s, 2, "floor", BREAD);
+    login(&mut s, 1);
+    scan(&mut s, 1, "floor", BREAD);
     ok(
         &mut s,
-        json!({"type":"checkout","register":2,"side":"counter"}),
+        json!({"type":"checkout","register":1,"side":"counter"}),
     );
-    confirm_point(&mut s, 2);
-    assert_eq!(reg(&s, 2).counter.method, None, "method not chosen yet");
-    ok(&mut s, json!({"type":"insert","register":2,"amount":100}));
+    confirm_point(&mut s, 1);
+    assert_eq!(reg(&s, 1).counter.method, None, "method not chosen yet");
+    ok(&mut s, json!({"type":"insert","register":1,"amount":100}));
     assert_eq!(
-        reg(&s, 2).counter.method,
+        reg(&s, 1).counter.method,
         Some(PaymentMethod::Cash),
         "inserting skips the method choice"
     );
     s.tick(1000 + 31_000);
-    assert!(reg(&s, 2).last_receipt.is_none());
-    ok(&mut s, json!({"type":"insert","register":2,"amount":1000}));
+    assert!(reg(&s, 1).last_receipt.is_none());
+    ok(&mut s, json!({"type":"insert","register":1,"amount":1000}));
     s.tick(1000 + 31_000 + 29_999);
-    assert!(reg(&s, 2).last_receipt.is_none(), "still within 30 s");
+    assert!(reg(&s, 1).last_receipt.is_none(), "still within 30 s");
     s.tick(1000 + 31_000 + 30_000);
-    let v = reg(&s, 2);
+    let v = reg(&s, 1);
     assert!(v.last_receipt.is_some(), "settled automatically");
     assert_eq!(v.outlet, 1100 - 160);
 }
@@ -4180,30 +4180,30 @@ fn emergency_lasts_until_ended() {
     assert!(!v.emergency);
 }
 
-/// 仕様 6.5：自動釣銭機のレジは、二千円札を出金ボックスに返す
+/// 仕様 6.5：二千円札は出金ボックスに返す
 #[test]
 fn two_thousand_yen_bill_is_returned_to_the_outlet() {
     let mut s = Store::new(1, 2, 1);
-    login(&mut s, 2);
-    scan(&mut s, 2, "counter", BREAD);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", BREAD);
     ok(
         &mut s,
-        json!({"type":"checkout","register":2,"side":"counter"}),
+        json!({"type":"checkout","register":1,"side":"counter"}),
     );
-    confirm_point(&mut s, 2);
+    confirm_point(&mut s, 1);
     // 二千円札そのものは受け付けず、出金ボックスへ
     ok(
         &mut s,
-        json!({"type":"insert_cash","register":2,"denomination":2000,"count":1}),
+        json!({"type":"insert_cash","register":1,"denomination":2000,"count":1}),
     );
-    let v = reg(&s, 2);
+    let v = reg(&s, 1);
     assert_eq!(v.counter.inserted, 0);
     assert_eq!(v.outlet, 2000);
     assert_eq!(v.outlet_detail, vec![(2000, 1)]);
-    ok(&mut s, json!({"type":"take_outlet","register":2}));
+    ok(&mut s, json!({"type":"take_outlet","register":1}));
     // テンキーで 2000 と打つのは千円札 2 枚とみなす
-    ok(&mut s, json!({"type":"insert","register":2,"amount":2000}));
-    let v = reg(&s, 2);
+    ok(&mut s, json!({"type":"insert","register":1,"amount":2000}));
+    let v = reg(&s, 1);
     assert_eq!(v.counter.inserted, 2000);
     assert_eq!(v.outlet, 0);
 }
@@ -6601,94 +6601,4 @@ fn ff_sell_by_is_spread_per_item() {
     assert_eq!(ff_level(&s, "FF73"), StockLevel::Out);
     // 起動時の在庫がすべて切れる（画面はここで初期化を促す）
     assert!(s.snapshot().ff_batches.iter().all(|b| b.expired));
-}
-
-/// 仕様 3.5：レジ1はドロア。お預かりの金額を入れても無操作では確定せず、決定で確定してスタッフがお釣りを渡す
-#[test]
-fn drawer_register_settles_on_enter_and_staff_hands_the_change() {
-    use janus_pos_core::store::CashUnit;
-    let mut s = Store::new(1, 2, 1);
-    assert_eq!(reg(&s, 1).cash_unit, CashUnit::Drawer);
-    assert_eq!(reg(&s, 2).cash_unit, CashUnit::Changer);
-    s.tick(1000);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", BREAD);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    confirm_point(&mut s, 1);
-    let before = reg(&s, 1).counter.drawer_total;
-    // ドロアは人が受け取るので、二千円札もそのまま預かる
-    ok(
-        &mut s,
-        json!({"type":"insert_cash","register":1,"denomination":2000,"count":1}),
-    );
-    let v = reg(&s, 1);
-    assert_eq!(v.counter.inserted, 2000);
-    assert_eq!(v.outlet, 0);
-    assert_eq!(v.counter.settle_in_ms, None, "no idle countdown");
-    advance(&mut s, 60_000);
-    assert!(reg(&s, 1).last_receipt.is_none(), "never settles by itself");
-    ok(&mut s, json!({"type":"finish_insert","register":1}));
-    let v = reg(&s, 1);
-    assert!(v.last_receipt.is_some());
-    assert_eq!(v.outlet, 2000 - 160);
-    assert_eq!(v.counter.drawer_total, before + 160);
-    ok(&mut s, json!({"type":"take_outlet","register":1}));
-}
-
-/// 仕様 13：両替金庫（ドロアのレジ）から釣銭機へ補充し、釣銭機から両替金庫へ回収する
-#[test]
-fn safe_refills_and_collects_the_change_machine() {
-    let mut s = Store::new(1, 2, 1);
-    let count = |s: &Store, r: u8, d: u32| {
-        reg(s, r)
-            .counter
-            .drawer
-            .iter()
-            .find(|(x, _)| *x == d)
-            .map_or(0, |(_, n)| *n)
-    };
-    // 両替金庫には棒金と半端な硬貨がある
-    assert_eq!(count(&s, 1, 100), 137);
-    let changer = count(&s, 2, 100);
-    login(&mut s, 1);
-    let mv = |to_changer: bool, n: u32| {
-        json!({"type":"move_cash","register":1,"target":2,"denomination":100,"count":n,"to_changer":to_changer})
-    };
-    assert!(run(&mut s, mv(true, 37)).is_err(), "only from the store menu");
-    open_staff_menu(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"open_menu","register":1,"screen":"changer"}),
-    );
-    let v = reg(&s, 1);
-    assert_eq!(v.changers.len(), 1);
-    assert_eq!(v.changers[0].register, 2);
-    ok(&mut s, mv(true, 37));
-    assert_eq!(count(&s, 1, 100), 100);
-    assert_eq!(count(&s, 2, 100), changer + 37);
-    ok(&mut s, mv(false, 20));
-    assert_eq!(count(&s, 1, 100), 120);
-    assert_eq!(count(&s, 2, 100), changer + 17);
-    assert!(run(&mut s, mv(true, 1_000)).is_err(), "not enough in the safe");
-    assert_eq!(count(&s, 1, 100), 120, "nothing moved on failure");
-    assert!(
-        run(
-            &mut s,
-            json!({"type":"move_cash","register":1,"target":1,"denomination":100,"count":1,"to_changer":true})
-        )
-        .is_err(),
-        "the target must be a change machine"
-    );
-    // 一万円はお釣りに使わないので補充しないが、回収はする
-    let ten = |to_changer: bool| {
-        json!({"type":"move_cash","register":1,"target":2,"denomination":10000,"count":1,"to_changer":to_changer})
-    };
-    assert!(run(&mut s, ten(true)).is_err(), "no 10,000-yen refill");
-    let safe = count(&s, 1, 10_000);
-    ok(&mut s, ten(false));
-    assert_eq!(count(&s, 1, 10_000), safe + 1);
-    assert!(reg(&s, 2).changers.is_empty(), "only the drawer register lists them");
 }

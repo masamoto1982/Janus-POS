@@ -1,4 +1,7 @@
 import type {
+  Band,
+  PlanLine,
+  PrintedPlan,
   Action,
     ActionState,
   EmoneyKind,
@@ -897,6 +900,8 @@ const STORE_CONTACTS = [
   ["オーナー：", "090-0000-0000"],
   ["担当スーパーバイザー：", "090-0000-0001"],
 ] as const;
+/** 非常事態モードのレシートに印字する店舗住所（シミュレーターの架空の住所） */
+const STORE_ADDRESS = "〒000-0000 〇〇県〇〇市〇〇町1-2-3";
 
 /** シミュレーターの時刻（snap.now の時間軸）を壁時計の時刻にして「11月14日 13:52:10」 */
 function simClock(snap: Snapshot, t: number): string {
@@ -1225,7 +1230,7 @@ function staffOperatedWelcome(r: RegisterView, side: Side): string {
 export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "counter", snap?: Snapshot): string {
   // 廃棄登録・FF鮮度管理はレジカウンター側に買い物の明細画面を流用し、売り場側は店舗メニュー中と同じ休止中
   const stock = stockEntry(r);
-  if (r.menu && !(stock && side === "counter")) return side === "counter" ? storeMenu(r) : pausedScreen();
+  if (r.menu && !(stock && side === "counter")) return side === "counter" ? storeMenu(r, snap) : pausedScreen();
   const v = r.counter;
   const reg = r.id;
   const a = (n: Action) => find(v.actions, n);
@@ -2052,9 +2057,10 @@ const MENU_LABEL: Record<MenuScreen, string> = {
   journal: "ジャーナル確認",
   waste: "廃棄登録",
   ff_fresh: "FF鮮度管理",
+  exchange_plan: "釣銭管理",
 };
 
-const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "journal", "waste", "ff_fresh"];
+const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "exchange_plan", "journal", "waste", "ff_fresh"];
 
 export function storeMenuUsable(r: RegisterView): boolean {
   // 保留した取引があるあいだも取引中（user 2026-11-21：保留中にヘッダー中央で店舗メニューと呼び鈴が並んだ）
@@ -2066,7 +2072,7 @@ function inTransaction(r: RegisterView): boolean {
   return r.counter.lines.length > 0 || r.counter.coupons.length > 0 || r.counter.phase === "paying" || r.emoney !== null;
 }
 
-export function storeMenu(r: RegisterView): string {
+export function storeMenu(r: RegisterView, snap?: Snapshot): string {
   const v = r.counter;
   const reg = r.id;
   const m = r.menu!;
@@ -2122,7 +2128,121 @@ export function storeMenu(r: RegisterView): string {
         <p class="muted">両替する金額を<b>「入金」ボックス</b>に入れて Enter を押してください<br>同じ額を ${m.exchange_to.toLocaleString()}円 で<b>「出金」ボックス</b>に出します</p>
         <p class="muted">釣銭機の ${m.exchange_to.toLocaleString()}円：残り ${have(m.exchange_to)} 枚　在高 ${yen(v.drawer_total)}</p>`);
     }
+    case "exchange_plan":
+      return screen(exchangePlanScreen(r, snap));
   }
+}
+
+/** 金庫から用意できる金種（core exchange_plan::SAFE_DENOMS）：お札は札、硬貨は棒金 */
+const SAFE_DENOMS = [5000, 1000, 500, 100, 50, 10, 5, 1];
+
+const drawerOf = (r: RegisterView, d: number): number => r.counter.drawer.find(([x]) => x === d)?.[1] ?? 0;
+
+/** レシートを出力した旨の案内を出す時間 */
+const RECEIPT_NOTE_MS = 10_000;
+
+/** 仕様 13.1：釣銭管理。全レジ×金種の在高の一覧（目安の範囲内は緑、範囲外は赤の文字）、用意できない金種の指定、釣銭調整（両替の手順をレシートに出力） */
+function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
+  const reg = r.id;
+  // 釣銭調整を押したら、非常事態モードの解除と同じように、レシートを出力した旨の案内を 10 秒出す
+  const last = snap?.exchange_plan;
+  if (snap && last && last.register === reg && snap.now - last.at < RECEIPT_NOTE_MS) {
+    return msg("釣銭調整の手順をレシートに出力しました", last.plan.visits.length ? undefined : "どのレジの在高も目安の範囲にあります");
+  }
+  const regs = snap?.registers ?? [r];
+  const bands = snap?.cash_bands ?? [];
+  const printed = snap?.exchange_plan ?? null;
+  const off = printed?.plan.unavailable ?? [];
+  const cin = find(r.counter.actions, "cash_in");
+  const cell = (x: RegisterView, b: Band): string => {
+    const n = drawerOf(x, b.denomination);
+    const lv = n < b.low ? "low" : n > b.high ? "high" : "";
+    return `<td class="${lv ? "out" : "ok"}">${n}</td>`;
+  };
+  const table = `<table class="cash-table"><thead><tr><th>金種</th>${regs.map((x) => `<th>レジ${x.id}</th>`).join("")}<th class="muted">目安</th></tr></thead><tbody>${bands
+    .map((b) => `<tr><th>${b.denomination.toLocaleString()}円</th>${regs.map((x) => cell(x, b)).join("")}<td class="muted">${b.low}〜${b.high}</td></tr>`)
+    .join("")}</tbody></table>`;
+  const toggle = (d: number): Command => ({
+    type: "print_exchange_plan",
+    register: reg,
+    unavailable: off.includes(d) ? off.filter((x) => x !== d) : [...off, d],
+  });
+  const rods = SAFE_DENOMS.map((d) => btn(`${d.toLocaleString()}円`, toggle(d), cin, `seg small ${off.includes(d) ? "on" : ""}`)).join("");
+  return `<b class="big">${MENU_LABEL.exchange_plan}</b>
+    ${table}
+    <p class="muted">金庫に用意できない金種を選ぶと、段取りを出し直します</p>
+    <div class="row wrap center rod-row" data-law>${rods}</div>
+    <div class="menu-form plan-actions" data-law>${btn("釣銭調整", { type: "print_exchange_plan", register: reg, unavailable: off }, cin, "primary")}</div>`;
+}
+
+const yenOf = (d: number): string => `${d.toLocaleString()}円`;
+
+const RC_RULE = "────────────────";
+
+/** 仕様 15.10：レシートの頭（見出し・番号・時刻・レジ） */
+function receiptHead(snap: Snapshot, title: string, reg: number, at: number, no?: number): string[] {
+  return [title, `${no !== undefined ? `No.${no}　` : ""}${simClock(snap, at)}　レジ${reg}`, RC_RULE];
+}
+
+/** 仕様 13.1：釣銭調整のレシート（金庫からの用意 → レジを回る順の入れる・出す → 金庫へ戻す） */
+export function exchangeReceiptText(snap: Snapshot, p: PrintedPlan): string {
+  const plan = p.plan;
+  const peer = (l: PlanLine, dir: "from" | "to"): string =>
+    l.rod ? "棒金から" : l.register !== null ? (dir === "from" ? `レジ${l.register}から` : `レジ${l.register}へ`) : dir === "from" ? "金庫から" : "金庫へ";
+  const out: string[] = [...receiptHead(snap, "釣銭調整", p.register, p.at, p.no), `担当：スタッフ${p.staff}`];
+  let step = 0;
+  const head = (t: string): void => {
+    out.push("", `${++step}. ${t}`);
+  };
+  const acts = (label: string, ls: PlanLine[], dir: "from" | "to"): void =>
+    ls.forEach((l, i) => out.push(`  ${i === 0 ? label : "　　　"} ${yenOf(l.denomination)}×${l.count}（${peer(l, dir)}）`));
+  if (plan.rods.length || plan.bills.length) {
+    head("金庫から用意");
+    plan.rods.forEach(([d, n]) => out.push(`  ${yenOf(d)} 棒金 ${n}本（${n * 50}枚）`));
+    plan.bills.forEach(([d, n]) => out.push(`  ${yenOf(d)} ${n}枚`));
+  }
+  for (const v of plan.visits) {
+    head(`レジ${v.register}`);
+    acts("入れる", v.put_in, "from");
+    acts("出す　", v.take_out, "to");
+  }
+  if (plan.to_safe.length) {
+    head("金庫へ戻す");
+    plan.to_safe.forEach(([d, n]) => out.push(`  ${yenOf(d)} ${n}枚`));
+  }
+  const loose = plan.to_safe.filter(([d]) => d < 1000);
+  out.push(RC_RULE);
+  out.push(plan.visits.length ? (loose.length ? `端数：${loose.map(([d, n]) => `${yenOf(d)}×${n}`).join("、")}` : "端数：なし") : "どのレジの在高も目安の範囲にあります");
+  if (plan.unavailable.length) out.push(`用意できない：${plan.unavailable.map((d) => `${yenOf(d)}${d >= 1000 ? "札" : "棒金"}`).join("、")}`);
+  if (plan.unresolved.length) out.push(`目安に戻らない：${plan.unresolved.map(([reg, d]) => `レジ${reg} ${yenOf(d)}`).join("、")}`);
+  if (plan.pickup.length) out.push(`一万円札が多い：${plan.pickup.map((reg) => `レジ${reg}`).join("、")}（途中集金で）`);
+  return out.join("\n");
+}
+
+/** 仕様 15.10：お買い物のレシート */
+export function saleReceiptText(snap: Snapshot, reg: number, rc: Receipt): string {
+  const out = receiptHead(snap, "領収書", reg, rc.at, rc.no);
+  out.push(`お買上点数　${rc.items}点`, `合計　${yen(rc.total)}`, `${rc.method}　${yen(rc.paid)}`);
+  if (rc.change_total) out.push(`お釣り　${yen(rc.change_total)}`);
+  if (rc.point_balance !== null) {
+    if (rc.points_used) out.push(`ポイント利用　${pt(rc.points_used)}`);
+    out.push(`ポイント付与　${pt(rc.points)}`, `ポイント残高　${pt(rc.point_balance)}`);
+  }
+  return out.join("\n");
+}
+
+/** 仕様 11.4：非常事態モードの発動で出すレシート（緊急連絡先と店舗住所） */
+export function emergencyStartReceiptText(snap: Snapshot, reg: number): string {
+  const out = receiptHead(snap, "非常事態モード", reg, snap.now);
+  out.push("警察：110　消防救急：119", ...STORE_CONTACTS.map(([who, tel]) => `${who}${tel}`), `店舗住所：${STORE_ADDRESS}`);
+  return out.join("\n");
+}
+
+/** 仕様 11.4：非常事態モードの解除で出すレシート（発動時刻と解除時刻） */
+export function emergencyEndReceiptText(snap: Snapshot, reg: number, log: { started_at: number; ended_at: number }): string {
+  const out = receiptHead(snap, "非常事態モード解除", reg, log.ended_at);
+  out.push(`発動：${simClock(snap, log.started_at)}`, `解除：${simClock(snap, log.ended_at)}`);
+  return out.join("\n");
 }
 
 export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "floor"): string {

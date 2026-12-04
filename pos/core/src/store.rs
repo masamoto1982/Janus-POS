@@ -14,6 +14,7 @@ use crate::cash::{is_valid_denomination, Cash, Drawer};
 use crate::catalog::{
     self, Category, Coupon, FfTab, Product, Scanned, CATALOG, FF_MENU, INITIAL_FF_STOCK,
 };
+use crate::exchange_plan::{self, Band, ExchangePlan};
 use crate::parcel::{self, Parcel, Pickup};
 use crate::rng::Rng;
 use crate::tax::{self, Rounding, TaxKind, TaxSettings};
@@ -122,6 +123,8 @@ pub enum MenuScreen {
     Journal,
     Waste,
     FfFresh,
+    /// レジ間の両替の段取り（仕様 13.1）
+    ExchangePlan,
 }
 
 /// 仕様 8：明細画面で何を登録しているか。店舗メニューの「廃棄登録」「FF鮮度管理」は買い物の明細画面を流用し、
@@ -547,6 +550,13 @@ pub enum Command {
     /// FF鮮度管理の作り置きの一覧で「販売期限」フラグを押す：廃棄登録の画面に移り、
     /// その FF の販売期限切れの残りを廃棄の明細に入れる（あとは「廃棄」を押すだけ）
     WasteExpiredFf { register: u8, code: String },
+    /// 店舗メニュー：全レジの在高から両替の段取りを組み、レシートに出す（`unavailable` は金庫に用意できない金種）
+    PrintExchangePlan {
+        register: u8,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(as = "Option<Vec<u32>>", optional))]
+        unavailable: Vec<u32>,
+    },
     /// 店舗メニューを開く・項目を選ぶ・閉じる
     OpenMenu {
         register: u8,
@@ -695,6 +705,7 @@ impl Command {
             | C::Pause { register }
             | C::CashOut { register, .. }
             | C::CashIn { register, .. }
+            | C::PrintExchangePlan { register, .. }
             | C::OpenMenu { register, .. }
             | C::WasteExpiredFf { register, .. }
             | C::Insert { register, .. }
@@ -736,7 +747,9 @@ impl Command {
                 ..
             } => None,
             C::FfButton { .. } | C::CallStaff { .. } => Some(Side::Floor),
-            C::CashOut { .. } | C::CashIn { .. } => Some(Side::Counter),
+            C::CashOut { .. } | C::CashIn { .. } | C::PrintExchangePlan { .. } => {
+                Some(Side::Counter)
+            }
             C::OpenMenu { .. } | C::WasteExpiredFf { .. } => Some(Side::Counter),
             C::CompleteService { .. }
             | C::ParcelLength { .. }
@@ -1863,6 +1876,22 @@ pub struct Store {
     /// チケットの発券の列（先入れ先出し）。決済が済んだ順にレジ番号が並び、先頭のレジだけが発券する。
     /// 複数のレジで同時・僅差に申し込まれても、先のチケットの発券とお渡しが済むまで次は発券しない
     ticket_queue: VecDeque<u8>,
+    /// 最後にレシートに出した両替の段取り（保存しない：紙のレシートなので、作り直したら出し直す）
+    exchange: Option<PrintedPlan>,
+}
+
+/// レシートに出した両替の段取り
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PrintedPlan {
+    /// レシートの番号（出し直すたびに増える）
+    pub no: u32,
+    pub at: u64,
+    /// 出したレジ
+    pub register: u8,
+    /// 出したスタッフの番号
+    pub staff: &'static str,
+    pub plan: ExchangePlan,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2012,7 +2041,7 @@ impl Register {
             closing: false,
             on_hold: None,
             txn: Txn::default(),
-            drawer: Drawer::default(),
+            drawer: Drawer::for_register(id),
             last_receipt: None,
             bill_handover: None,
             parcel_handover: None,
@@ -2089,6 +2118,7 @@ impl Store {
             emoney_balance: EMONEY_INITIAL,
             point_balances: initial_point_balances(),
             ticket_queue: VecDeque::new(),
+            exchange: None,
         }
     }
 
@@ -2479,7 +2509,9 @@ impl Store {
     fn hold_idle_countdowns(&mut self) {
         let now = self.now;
         for r in &mut self.registers {
-            let held = r.outlet.total() > 0 || r.menu.is_some() || self.calls.open.iter().any(|c| c.register == r.id);
+            let held = r.outlet.total() > 0
+                || r.menu.is_some()
+                || self.calls.open.iter().any(|c| c.register == r.id);
             r.hold_idle_countdown(held, now);
         }
     }
@@ -3539,6 +3571,10 @@ impl Store {
                 kind,
                 amount,
             } => self.cash_in(register, kind, amount),
+            C::PrintExchangePlan {
+                register,
+                unavailable,
+            } => self.print_exchange_plan(register, unavailable),
             C::OpenMenu {
                 register,
                 screen,
@@ -5437,6 +5473,39 @@ impl Store {
         }
     }
 
+    fn print_exchange_plan(
+        &mut self,
+        register: u8,
+        unavailable: Vec<u32>,
+    ) -> Result<Outcome, String> {
+        self.check_active(register, Action::CashIn)?;
+        self.require_cash_menu(register)?;
+        let drawers: Vec<(u8, Cash)> = self
+            .registers
+            .iter()
+            .map(|r| (r.id, r.drawer.cash.clone()))
+            .collect();
+        let plan = exchange_plan::plan(&drawers, &unavailable);
+        let staff = self
+            .reg(register)
+            .and_then(|r| r.staff)
+            .map_or("?", |s| s.account.id);
+        let no = self.exchange.as_ref().map_or(1, |p| p.no + 1);
+        let empty = plan.is_empty();
+        self.exchange = Some(PrintedPlan {
+            no,
+            at: self.now,
+            register,
+            staff,
+            plan,
+        });
+        done(if empty {
+            "どのレジの在高も目安の範囲にあります\n両替は要りません".to_string()
+        } else {
+            "釣銭調整の手順をレシートに出力しました".to_string()
+        })
+    }
+
     fn cash_in(&mut self, register: u8, kind: CashInKind, amount: u32) -> Result<Outcome, String> {
         self.check_active(register, Action::CashIn)?;
         self.require_cash_menu(register)?;
@@ -5583,6 +5652,8 @@ impl Store {
             },
             categories: Category::ALL.iter().map(|c| (*c, c.label())).collect(),
             emoney_balance: self.emoney_balance,
+            exchange_plan: self.exchange.clone(),
+            cash_bands: exchange_plan::BANDS.to_vec(),
         }
     }
 
@@ -6302,4 +6373,8 @@ pub struct Snapshot {
     pub tax: TaxView,
     pub categories: Vec<(Category, &'static str)>,
     pub emoney_balance: u32,
+    /// 最後にレシートに出した両替の段取り
+    pub exchange_plan: Option<PrintedPlan>,
+    /// 釣銭機の在高の目安（ニアエンプティ・ニアフル）
+    pub cash_bands: Vec<Band>,
 }

@@ -6606,7 +6606,7 @@ fn ff_sell_by_is_spread_per_item() {
     assert!(s.snapshot().ff_batches.iter().all(|b| b.expired));
 }
 
-/// 仕様 13.1：両替の段取りをレシートに出し、レジごとに実行すると、どのレジの在高も目安の範囲に戻る
+/// 仕様 13.1：釣銭調整で両替の手順をレシートに出す。手順どおりに受け渡すと、どのレジの在高も目安の範囲に戻る
 #[test]
 fn exchange_plan_evens_out_registers() {
     let mut s = Store::new(1, 2, 1);
@@ -6624,6 +6624,7 @@ fn exchange_plan_evens_out_registers() {
     ok(&mut s, print);
     let snap = s.snapshot();
     let printed = snap.exchange_plan.expect("レシート");
+    assert_eq!(printed.register, 1);
     let plan = &printed.plan;
     assert!(!plan.visits.is_empty());
     assert!(plan.unresolved.is_empty(), "{plan:?}");
@@ -6640,44 +6641,37 @@ fn exchange_plan_evens_out_registers() {
     };
     assert!(gives(1, 100, 2), "{plan:?}");
     assert!(gives(2, 5, 1), "{plan:?}");
-    let totals: Vec<u32> = s
-        .snapshot()
-        .registers
-        .iter()
-        .map(|r| r.counter.drawer_total)
-        .collect();
-    ok(&mut s, json!({"type":"run_exchange_plan","register":1}));
-    assert!(
-        run(&mut s, json!({"type":"run_exchange_plan","register":1})).is_err(),
-        "一度だけ"
-    );
-    login(&mut s, 2);
-    open_staff_menu(&mut s, 2);
-    ok(&mut s, json!({"type":"run_exchange_plan","register":2}));
-    let snap = s.snapshot();
-    for (r, total) in snap.registers.iter().zip(&totals) {
-        // 両替なので、出金ボックスに出したお金と在高を足すと元の在高
-        assert_eq!(
-            r.counter.drawer_total + r.outlet,
-            *total + inserted(plan, r.id)
-        );
+    for r in &snap.registers {
+        // 両替なので、入れる額と出す額が等しい
+        let outs: u32 = plan
+            .visits
+            .iter()
+            .filter(|v| v.register == r.id)
+            .flat_map(|v| &v.take_out)
+            .map(|l| l.denomination * l.count)
+            .sum();
+        assert_eq!(inserted(plan, r.id), outs);
         for b in &snap.cash_bands {
-            let n = r
+            let have = r
                 .counter
                 .drawer
                 .iter()
                 .find(|(d, _)| *d == b.denomination)
-                .map_or(0, |e| e.1);
+                .map_or(0, |e| e.1) as i64;
+            let n = have
+                + plan
+                    .delta(r.id)
+                    .iter()
+                    .find(|(d, _)| *d == b.denomination)
+                    .map_or(0, |e| e.1);
             assert!(
-                n >= b.low && n <= b.high,
+                n >= b.low as i64 && n <= b.high as i64,
                 "レジ{} {}円 {n}枚",
                 r.id,
                 b.denomination
             );
         }
     }
-    let ops: Vec<_> = snap.audit.iter().map(|a| a.operation).collect();
-    assert_eq!(ops, vec!["レジ間両替", "レジ間両替"]);
 }
 
 fn inserted(plan: &janus_pos_core::exchange_plan::ExchangePlan, id: u8) -> u32 {

@@ -900,6 +900,8 @@ const STORE_CONTACTS = [
   ["オーナー：", "090-0000-0000"],
   ["担当スーパーバイザー：", "090-0000-0001"],
 ] as const;
+/** 非常事態モードのレシートに印字する店舗住所（シミュレーターの架空の住所） */
+const STORE_ADDRESS = "〒000-0000 〇〇県〇〇市〇〇町1-2-3";
 
 /** シミュレーターの時刻（snap.now の時間軸）を壁時計の時刻にして「11月14日 13:52:10」 */
 function simClock(snap: Snapshot, t: number): string {
@@ -2136,9 +2138,17 @@ const SAFE_DENOMS = [5000, 1000, 500, 100, 50, 10, 5, 1];
 
 const drawerOf = (r: RegisterView, d: number): number => r.counter.drawer.find(([x]) => x === d)?.[1] ?? 0;
 
-/** 仕様 13.1：両替の段取り。全レジ×金種の在高の一覧（ニアエンプティ・ニアフルに印）、用意できない棒金の指定、レシートへの出力、このレジの分の実行 */
+/** レシートを出力した旨の案内を出す時間 */
+const RECEIPT_NOTE_MS = 10_000;
+
+/** 仕様 13.1：釣銭管理。全レジ×金種の在高の一覧（目安の範囲内は緑、範囲外は赤の文字）、用意できない金種の指定、釣銭調整（両替の手順をレシートに出力） */
 function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
   const reg = r.id;
+  // 釣銭調整を押したら、非常事態モードの解除と同じように、レシートを出力した旨の案内を 10 秒出す
+  const last = snap?.exchange_plan;
+  if (snap && last && last.register === reg && snap.now - last.at < RECEIPT_NOTE_MS) {
+    return msg("釣銭調整のレシートを出力しました", last.plan.visits.length ? "両替の手順を記載しています" : "どのレジの在高も目安の範囲にあります");
+  }
   const regs = snap?.registers ?? [r];
   const bands = snap?.cash_bands ?? [];
   const printed = snap?.exchange_plan ?? null;
@@ -2147,7 +2157,7 @@ function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
   const cell = (x: RegisterView, b: Band): string => {
     const n = drawerOf(x, b.denomination);
     const lv = n < b.low ? "low" : n > b.high ? "high" : "";
-    return `<td class="${lv || "ok"}">${n}${lv ? `<small>${lv === "low" ? "少" : "多"}</small>` : ""}</td>`;
+    return `<td class="${lv ? "out" : "ok"}">${n}</td>`;
   };
   const table = `<table class="cash-table"><thead><tr><th>金種</th>${regs.map((x) => `<th>レジ${x.id}</th>`).join("")}<th class="muted">目安</th></tr></thead><tbody>${bands
     .map((b) => `<tr><th>${b.denomination.toLocaleString()}円</th>${regs.map((x) => cell(x, b)).join("")}<td class="muted">${b.low}〜${b.high}</td></tr>`)
@@ -2158,50 +2168,81 @@ function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
     unavailable: off.includes(d) ? off.filter((x) => x !== d) : [...off, d],
   });
   const rods = SAFE_DENOMS.map((d) => btn(`${d.toLocaleString()}円`, toggle(d), cin, `seg small ${off.includes(d) ? "on" : ""}`)).join("");
-  const mine = printed?.plan.visits.some((x) => x.register === reg) ?? false;
-  const done = printed?.done.includes(reg) ?? false;
-  const run = mine
-    ? btn(done ? `レジ${reg}は実行済み` : `レジ${reg}の両替を実行`, { type: "run_exchange_plan", register: reg }, done ? { allowed: false, reason: "このレジの両替は実行済みです" } : cin, "primary")
-    : "";
   return `<b class="big">${MENU_LABEL.exchange_plan}</b>
     ${table}
     <p class="muted">金庫に用意できない金種を選ぶと、段取りを出し直します</p>
     <div class="row wrap center rod-row" data-law>${rods}</div>
-    <div class="menu-form plan-actions" data-law>${btn("レシートに出力", { type: "print_exchange_plan", register: reg, unavailable: off }, cin, "primary")}${run}</div>`;
+    <div class="menu-form plan-actions" data-law>${btn("釣銭調整", { type: "print_exchange_plan", register: reg, unavailable: off }, cin, "primary")}</div>`;
 }
 
 const yenOf = (d: number): string => `${d.toLocaleString()}円`;
 
-/** 仕様 13.1：両替の段取りのレシート（金庫からの用意 → レジを回る順の入れる・出す → 金庫へ戻す） */
-export function exchangeReceipt(snap: Snapshot, p: PrintedPlan): string {
+const RC_RULE = "────────────────";
+
+/** 仕様 15.10：レシートの頭（見出し・番号・時刻・レジ） */
+function receiptHead(snap: Snapshot, title: string, reg: number, at: number, no?: number): string[] {
+  return [title, `${no !== undefined ? `No.${no}　` : ""}${simClock(snap, at)}　レジ${reg}`, RC_RULE];
+}
+
+/** 仕様 13.1：釣銭調整のレシート（金庫からの用意 → レジを回る順の入れる・出す → 金庫へ戻す） */
+export function exchangeReceiptText(snap: Snapshot, p: PrintedPlan): string {
   const plan = p.plan;
   const peer = (l: PlanLine, dir: "from" | "to"): string =>
     l.rod ? "棒金から" : l.register !== null ? (dir === "from" ? `レジ${l.register}から` : `レジ${l.register}へ`) : dir === "from" ? "金庫から" : "金庫へ";
-  const lines = (label: string, ls: PlanLine[], dir: "from" | "to"): string =>
-    ls.length
-      ? `<div class="rc-act"><span class="rc-verb">${label}</span><ul>${ls.map((l) => `<li><span>${yenOf(l.denomination)}×${l.count}</span><span>${peer(l, dir)}</span></li>`).join("")}</ul></div>`
-      : "";
-  const pairs = (ps: [number, number][], rod = false): string =>
-    `<ul>${ps.map(([d, n]) => `<li><span>${yenOf(d)}${rod ? " 棒金" : ""}</span><span>${rod ? `${n}本（${n * 50}枚）` : `${n}枚`}</span></li>`).join("")}</ul>`;
+  const out: string[] = [...receiptHead(snap, "釣銭調整", p.register, p.at, p.no), `担当：スタッフ${p.staff}`];
   let step = 0;
-  const head = (t: string): string => `<h4><span class="rc-no">${++step}</span>${t}</h4>`;
-  const prep = plan.rods.length || plan.bills.length ? `<section>${head("金庫から用意")}${plan.rods.length ? pairs(plan.rods, true) : ""}${plan.bills.length ? pairs(plan.bills) : ""}</section>` : "";
-  const visits = plan.visits
-    .map((v) => `<section>${head(`レジ${v.register}`)}${lines("入れる", v.put_in, "from")}${lines("出す", v.take_out, "to")}</section>`)
-    .join("");
+  const head = (t: string): void => {
+    out.push("", `${++step}. ${t}`);
+  };
+  const acts = (label: string, ls: PlanLine[], dir: "from" | "to"): void =>
+    ls.forEach((l, i) => out.push(`  ${i === 0 ? label : "　　　"} ${yenOf(l.denomination)}×${l.count}（${peer(l, dir)}）`));
+  if (plan.rods.length || plan.bills.length) {
+    head("金庫から用意");
+    plan.rods.forEach(([d, n]) => out.push(`  ${yenOf(d)} 棒金 ${n}本（${n * 50}枚）`));
+    plan.bills.forEach(([d, n]) => out.push(`  ${yenOf(d)} ${n}枚`));
+  }
+  for (const v of plan.visits) {
+    head(`レジ${v.register}`);
+    acts("入れる", v.put_in, "from");
+    acts("出す　", v.take_out, "to");
+  }
+  if (plan.to_safe.length) {
+    head("金庫へ戻す");
+    plan.to_safe.forEach(([d, n]) => out.push(`  ${yenOf(d)} ${n}枚`));
+  }
   const loose = plan.to_safe.filter(([d]) => d < 1000);
-  const back = plan.to_safe.length ? `<section>${head("金庫へ戻す")}${pairs(plan.to_safe)}</section>` : "";
-  const notes = [
-    plan.visits.length ? (loose.length ? `端数：${loose.map(([d, n]) => `${yenOf(d)}×${n}`).join("、")}` : "端数：なし") : "どのレジの在高も目安の範囲にあります",
-    ...(plan.unavailable.length ? [`用意できない：${plan.unavailable.map((d) => `${yenOf(d)}${d >= 1000 ? "札" : "棒金"}`).join("、")}`] : []),
-    ...(plan.unresolved.length ? [`目安に戻らない：${plan.unresolved.map(([reg, d]) => `レジ${reg} ${yenOf(d)}`).join("、")}`] : []),
-    ...(plan.pickup.length ? [`一万円札が多い：${plan.pickup.map((reg) => `レジ${reg}`).join("、")}（途中集金で）`] : []),
-  ];
-  return `<div class="receipt"><p class="rc-title">両替の段取り</p>
-    <p class="rc-meta"><span>No.${p.no}</span><span>${simClock(snap, p.at)}</span></p>
-    <p class="rc-meta"><span>レジ${p.register}</span><span>担当：スタッフ${esc(p.staff)}</span></p>
-    ${prep}${visits}${back}
-    <div class="rc-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div></div>`;
+  out.push(RC_RULE);
+  out.push(plan.visits.length ? (loose.length ? `端数：${loose.map(([d, n]) => `${yenOf(d)}×${n}`).join("、")}` : "端数：なし") : "どのレジの在高も目安の範囲にあります");
+  if (plan.unavailable.length) out.push(`用意できない：${plan.unavailable.map((d) => `${yenOf(d)}${d >= 1000 ? "札" : "棒金"}`).join("、")}`);
+  if (plan.unresolved.length) out.push(`目安に戻らない：${plan.unresolved.map(([reg, d]) => `レジ${reg} ${yenOf(d)}`).join("、")}`);
+  if (plan.pickup.length) out.push(`一万円札が多い：${plan.pickup.map((reg) => `レジ${reg}`).join("、")}（途中集金で）`);
+  return out.join("\n");
+}
+
+/** 仕様 15.10：お買い物のレシート */
+export function saleReceiptText(snap: Snapshot, reg: number, rc: Receipt): string {
+  const out = receiptHead(snap, "領収書", reg, rc.at, rc.no);
+  out.push(`お買上点数　${rc.items}点`, `合計　${yen(rc.total)}`, `${rc.method}　${yen(rc.paid)}`);
+  if (rc.change_total) out.push(`お釣り　${yen(rc.change_total)}`);
+  if (rc.point_balance !== null) {
+    if (rc.points_used) out.push(`ポイント利用　${pt(rc.points_used)}`);
+    out.push(`ポイント付与　${pt(rc.points)}`, `ポイント残高　${pt(rc.point_balance)}`);
+  }
+  return out.join("\n");
+}
+
+/** 仕様 11.4：非常事態モードの発動で出すレシート（緊急連絡先と店舗住所） */
+export function emergencyStartReceiptText(snap: Snapshot, reg: number): string {
+  const out = receiptHead(snap, "非常事態モード", reg, snap.now);
+  out.push("警察：110　消防救急：119", ...STORE_CONTACTS.map(([who, tel]) => `${who}${tel}`), `店舗住所：${STORE_ADDRESS}`);
+  return out.join("\n");
+}
+
+/** 仕様 11.4：非常事態モードの解除で出すレシート（発動時刻と解除時刻） */
+export function emergencyEndReceiptText(snap: Snapshot, reg: number, log: { started_at: number; ended_at: number }): string {
+  const out = receiptHead(snap, "非常事態モード解除", reg, log.ended_at);
+  out.push(`発動：${simClock(snap, log.started_at)}`, `解除：${simClock(snap, log.ended_at)}`);
+  return out.join("\n");
 }
 
 export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "floor"): string {

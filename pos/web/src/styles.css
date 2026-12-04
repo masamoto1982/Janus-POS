@@ -1144,30 +1144,13 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .ffv-wait { font-weight: 700; color: var(--msg-strong); white-space: nowrap; }
 .ffv-screen .lines.ffv tr.shelf-target td { font-weight: 700; }
 
-/* 仕様 13.1：両替の段取り。全レジ×金種の在高の一覧。目安の範囲内は肯定の緑、範囲外（少・多）は否定の赤（user 2026-12-05） */
+/* 仕様 13.1：釣銭管理。全レジ×金種の在高の一覧。目安の範囲内は肯定の緑、範囲外は否定の赤の文字（背景は塗らない、user 2026-12-05） */
 .cash-table { border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; line-height: 1.25; }
 .cash-table :is(th, td) { padding: 0 var(--s11, 8px); text-align: right; border-bottom: var(--s17, 1px) solid var(--border); }
 .cash-table thead th { text-align: center; font-weight: 700; }
-.cash-table td.ok { background: var(--green-2); }
-.cash-table td.low, .cash-table td.high { background: var(--red-2); font-weight: 700; }
-.cash-table td small { margin-left: 0.2em; font-size: 1em; color: var(--red-4); }
+.cash-table td.ok { color: var(--green-4); }
+.cash-table td.out { color: var(--red-4); font-weight: 700; }
 .cash-table .muted { font-weight: 400; }
 
-/* 両替の段取りのレシート：紙のレシートの見た目（白地・幅の狭い一列・点線の区切り） */
-.receipt-dlg { width: min(340px, calc(100vw - 32px)); }
-.receipt-dlg .dlg-head { justify-content: flex-end; }
-.receipt { background: var(--white); color: var(--ink); padding: 12px 14px; font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; box-shadow: 0 1px 4px color-mix(in oklch, var(--black) 20%, transparent); }
-.receipt p { margin: 0; }
-.receipt .rc-title { font-size: 18px; font-weight: 700; text-align: center; margin-bottom: 4px; }
-.receipt .rc-meta { display: flex; justify-content: space-between; }
-.receipt section { border-top: 1px dashed var(--grey-3); margin-top: 8px; padding-top: 6px; }
-.receipt h4 { margin: 0 0 2px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
-.receipt .rc-no { display: inline-flex; align-items: center; justify-content: center; width: 1.5em; height: 1.5em; border: 1px solid var(--ink); border-radius: 50%; font-size: 11px; }
-.receipt ul { list-style: none; margin: 0; padding: 0; }
-.receipt li { display: flex; justify-content: space-between; gap: 12px; padding-left: 1.5em; }
-.receipt .rc-act { display: grid; grid-template-columns: auto 1fr; column-gap: 4px; }
-.receipt .rc-act li { padding-left: 0.5em; }
-.receipt .rc-verb { padding-left: 1.5em; font-weight: 700; }
-.receipt .rc-notes { border-top: 1px dashed var(--grey-3); margin-top: 8px; padding-top: 6px; }
 .screen :is(.rod-row, .plan-actions) { width: 100%; }
 .screen .rod-row button.seg { width: auto; padding: 0 var(--s12, 6px); }

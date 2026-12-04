@@ -557,8 +557,6 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(as = "Option<Vec<u32>>", optional))]
         unavailable: Vec<u32>,
     },
-    /// 店舗メニュー：段取りのうち、このレジの分の両替を実行する
-    RunExchangePlan { register: u8 },
     /// 店舗メニューを開く・項目を選ぶ・閉じる
     OpenMenu {
         register: u8,
@@ -708,7 +706,6 @@ impl Command {
             | C::CashOut { register, .. }
             | C::CashIn { register, .. }
             | C::PrintExchangePlan { register, .. }
-            | C::RunExchangePlan { register }
             | C::OpenMenu { register, .. }
             | C::WasteExpiredFf { register, .. }
             | C::Insert { register, .. }
@@ -750,10 +747,9 @@ impl Command {
                 ..
             } => None,
             C::FfButton { .. } | C::CallStaff { .. } => Some(Side::Floor),
-            C::CashOut { .. }
-            | C::CashIn { .. }
-            | C::PrintExchangePlan { .. }
-            | C::RunExchangePlan { .. } => Some(Side::Counter),
+            C::CashOut { .. } | C::CashIn { .. } | C::PrintExchangePlan { .. } => {
+                Some(Side::Counter)
+            }
             C::OpenMenu { .. } | C::WasteExpiredFf { .. } => Some(Side::Counter),
             C::CompleteService { .. }
             | C::ParcelLength { .. }
@@ -1896,8 +1892,6 @@ pub struct PrintedPlan {
     /// 出したスタッフの番号
     pub staff: &'static str,
     pub plan: ExchangePlan,
-    /// 両替を実行したレジ
-    pub done: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -3581,7 +3575,6 @@ impl Store {
                 register,
                 unavailable,
             } => self.print_exchange_plan(register, unavailable),
-            C::RunExchangePlan { register } => self.run_exchange_plan(register),
             C::OpenMenu {
                 register,
                 screen,
@@ -5505,64 +5498,12 @@ impl Store {
             register,
             staff,
             plan,
-            done: Vec::new(),
         });
         done(if empty {
             "どのレジの在高も目安の範囲にあります\n両替は要りません".to_string()
         } else {
-            "両替の段取りをレシートに出力しました".to_string()
+            "釣銭調整の手順をレシートに出力しました".to_string()
         })
-    }
-
-    fn run_exchange_plan(&mut self, register: u8) -> Result<Outcome, String> {
-        self.check_active(register, Action::CashIn)?;
-        self.require_cash_menu(register)?;
-        let p = self
-            .exchange
-            .as_ref()
-            .ok_or("両替の段取りを先にレシートに出力してください")?;
-        if p.done.contains(&register) {
-            return Err(format!("レジ{register}の両替は実行済みです"));
-        }
-        let delta = p.plan.delta(register);
-        if delta.is_empty() {
-            return Err(format!("段取りにレジ{register}の両替はありません"));
-        }
-        let now = self.now;
-        let r = self.reg_mut(register)?;
-        let staff = r.staff.map_or("?", |s| s.account.name);
-        if delta
-            .iter()
-            .any(|&(d, n)| n < 0 && (r.drawer.cash.of(d) as i64) < -n)
-        {
-            return Err(
-                "在高が段取りを出したときと変わっています\n段取りを出し直してください".into(),
-            );
-        }
-        let mut out = Cash::default();
-        for &(d, n) in &delta {
-            if n < 0 {
-                out.merge(&r.drawer.take_exact(d, (-n) as u32)?);
-            } else {
-                r.drawer.cash.add(d, n as u32);
-            }
-        }
-        let amount = out.total();
-        r.outlet.merge(&out);
-        if let Some(p) = self.exchange.as_mut() {
-            p.done.push(register);
-        }
-        self.audit.push(AuditEntry {
-            at: now,
-            register,
-            staff,
-            operation: "レジ間両替",
-            amount,
-            result: "実行".into(),
-        });
-        done(format!(
-            "レジ{register}の両替を実行しました\n出金ボックスから取り出してください"
-        ))
     }
 
     fn cash_in(&mut self, register: u8, kind: CashInKind, amount: u32) -> Result<Outcome, String> {

@@ -2147,7 +2147,7 @@ function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
   const cell = (x: RegisterView, b: Band): string => {
     const n = drawerOf(x, b.denomination);
     const lv = n < b.low ? "low" : n > b.high ? "high" : "";
-    return `<td class="${lv}">${n}${lv ? `<small>${lv === "low" ? "少" : "多"}</small>` : ""}</td>`;
+    return `<td class="${lv || "ok"}">${n}${lv ? `<small>${lv === "low" ? "少" : "多"}</small>` : ""}</td>`;
   };
   const table = `<table class="cash-table"><thead><tr><th>金種</th>${regs.map((x) => `<th>レジ${x.id}</th>`).join("")}<th class="muted">目安</th></tr></thead><tbody>${bands
     .map((b) => `<tr><th>${b.denomination.toLocaleString()}円</th>${regs.map((x) => cell(x, b)).join("")}<td class="muted">${b.low}〜${b.high}</td></tr>`)

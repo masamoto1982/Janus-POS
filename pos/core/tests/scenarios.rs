@@ -6433,8 +6433,8 @@ fn ff_freshness_starts_the_sell_by_countdown_at_checkout() {
     let snap = s.snapshot();
     let b = snap.ff_batches.iter().find(|b| b.code == "FF23").unwrap();
     assert_eq!(b.made, 12);
-    // デモの販売期限：フライヤー 6 分
-    assert_eq!(b.sell_by - t0, 6 * 60_000);
+    // デモの販売期限：大学芋 30 分
+    assert_eq!(b.sell_by - t0, 30 * 60_000);
     assert!(!b.expired);
     // 売れると減る：作り置き 12 − 売れた 3 = 9 で希薄
     open_menu_screen(&mut s, 1, "top");
@@ -6450,7 +6450,7 @@ fn ff_freshness_starts_the_sell_by_countdown_at_checkout() {
     ok(&mut s, json!({"type":"void_transaction","register":1}));
     assert_eq!(ff_level(&s, "FF23"), StockLevel::Plenty, "取り消すと戻る");
     // 販売期限が過ぎると売れる数に数えない（無し）
-    advance(&mut s, 6 * 60_000);
+    advance(&mut s, 30 * 60_000);
     assert_eq!(ff_level(&s, "FF23"), StockLevel::Out);
     assert!(s
         .snapshot()
@@ -6465,8 +6465,8 @@ fn expired_batches_are_cleared_by_waste_first() {
     use janus_pos_core::store::StockLevel;
     let mut s = Store::new(1, 1, 1);
     login(&mut s, 1);
-    // 起動時の在庫はフライヤー 6 分・中華まん 7 分・おでん 8 分で切れる
-    advance(&mut s, 6 * 60_000);
+    // 起動時の在庫はチキン 10 分で切れる。肉まん（18 分）はまだ期限内
+    advance(&mut s, 10 * 60_000);
     assert_eq!(ff_level(&s, "FF01"), StockLevel::Out);
     assert_eq!(ff_level(&s, "FF05"), StockLevel::Plenty);
     // 作り置きを足してから、期限切れの 12 個を廃棄する
@@ -6509,8 +6509,8 @@ fn sell_by_flag_opens_waste_with_the_expired_ff() {
     use janus_pos_core::store::{MenuScreen, StockLevel, TxnPurpose};
     let mut s = Store::new(1, 1, 1);
     login(&mut s, 1);
-    // 起動時の在庫はフライヤー 6 分で切れる。中華まん（7 分）はまだ期限内
-    advance(&mut s, 6 * 60_000);
+    // 起動時の在庫はチキン 10 分で切れる。肉まん（18 分）はまだ期限内
+    advance(&mut s, 10 * 60_000);
     login(&mut s, 1);
     open_menu_screen(&mut s, 1, "ff_fresh");
     assert!(run(
@@ -6579,4 +6579,26 @@ fn store_menu_is_exempt_from_idle_timeout() {
     // 閉じると数え始める
     ok(&mut s, json!({"type":"open_menu","register":1,"screen":null}));
     assert_eq!(reg(&s, 1).idle_revert_in, Some(IDLE_REVERT_MS));
+}
+
+/// 仕様 8：作り置きの FF の販売期限は商品ごとにばらけていて、短い品から一つずつ切れていく（user 2026-12-04）
+#[test]
+fn ff_sell_by_is_spread_per_item() {
+    use janus_pos_core::store::StockLevel;
+    let mut s = Store::new(1, 1, 1);
+    // ポテト 4 分・チキン 10 分・肉まん 18 分・こんにゃく 28 分
+    advance(&mut s, 4 * 60_000);
+    assert_eq!(ff_level(&s, "FF04"), StockLevel::Out);
+    assert_eq!(ff_level(&s, "FF01"), StockLevel::Plenty);
+    advance(&mut s, 6 * 60_000);
+    assert_eq!(ff_level(&s, "FF01"), StockLevel::Out);
+    assert_eq!(ff_level(&s, "FF05"), StockLevel::Plenty);
+    advance(&mut s, 8 * 60_000);
+    assert_eq!(ff_level(&s, "FF05"), StockLevel::Out);
+    assert_eq!(ff_level(&s, "FF73"), StockLevel::Plenty);
+    assert!(s.snapshot().ff_batches.iter().any(|b| !b.expired));
+    advance(&mut s, 10 * 60_000);
+    assert_eq!(ff_level(&s, "FF73"), StockLevel::Out);
+    // 起動時の在庫がすべて切れる（画面はここで初期化を促す）
+    assert!(s.snapshot().ff_batches.iter().all(|b| b.expired));
 }

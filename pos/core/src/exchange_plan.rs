@@ -614,7 +614,7 @@ fn route(
         v.take_out.sort_by_key(|l| {
             (
                 std::cmp::Reverse(l.denomination),
-                l.register.map_or(u8::MAX, |x| x),
+                l.register.unwrap_or(u8::MAX),
             )
         });
         merge_lines(&mut v.take_out);

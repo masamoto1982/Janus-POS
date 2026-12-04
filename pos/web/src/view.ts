@@ -2147,7 +2147,7 @@ function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
   // 釣銭調整を押したら、非常事態モードの解除と同じように、レシートを出力した旨の案内を 10 秒出す
   const last = snap?.exchange_plan;
   if (snap && last && last.register === reg && snap.now - last.at < RECEIPT_NOTE_MS) {
-    return msg("釣銭調整のレシートを出力しました", last.plan.visits.length ? "両替の手順を記載しています" : "どのレジの在高も目安の範囲にあります");
+    return msg("釣銭調整の手順をレシートに出力しました", last.plan.visits.length ? undefined : "どのレジの在高も目安の範囲にあります");
   }
   const regs = snap?.registers ?? [r];
   const bands = snap?.cash_bands ?? [];

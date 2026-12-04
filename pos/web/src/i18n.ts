@@ -504,8 +504,6 @@ const DICT: Record<string, string> = {
   目安: "Range",
   レシートに出力: "Print receipt",
   釣銭調整: "Adjust change",
-  釣銭調整のレシートを出力しました: "Printed the change adjustment receipt",
-  両替の手順を記載しています: "It lists the exchange steps",
   どのレジの在高も目安の範囲にあります: "Every register's float is in range",
   釣銭調整の手順をレシートに出力しました: "Printed the change adjustment steps",
   "金庫に用意できない金種を選ぶと、段取りを出し直します": "Choose what the safe can't supply to print a new plan",

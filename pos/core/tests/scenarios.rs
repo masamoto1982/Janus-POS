@@ -6682,5 +6682,13 @@ fn safe_refills_and_collects_the_change_machine() {
         .is_err(),
         "the target must be a change machine"
     );
+    // 一万円はお釣りに使わないので補充しないが、回収はする
+    let ten = |to_changer: bool| {
+        json!({"type":"move_cash","register":1,"target":2,"denomination":10000,"count":1,"to_changer":to_changer})
+    };
+    assert!(run(&mut s, ten(true)).is_err(), "no 10,000-yen refill");
+    let safe = count(&s, 1, 10_000);
+    ok(&mut s, ten(false));
+    assert_eq!(count(&s, 1, 10_000), safe + 1);
     assert!(reg(&s, 2).changers.is_empty(), "only the drawer register lists them");
 }

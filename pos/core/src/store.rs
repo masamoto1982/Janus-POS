@@ -5538,6 +5538,10 @@ impl Store {
         if !is_valid_denomination(d) || d == 2_000 {
             return Err("使えない金種です".into());
         }
+        // 一万円は受け取るがお釣りには出さないので、釣銭機へは補充しない（回収はする）
+        if to_changer && d == 10_000 {
+            return Err("一万円はお釣りに使わないので補充しません".into());
+        }
         if count == 0 {
             return Err("枚数を入力してください".into());
         }

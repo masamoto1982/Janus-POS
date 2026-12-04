@@ -2137,7 +2137,7 @@ export function storeMenu(r: RegisterView): string {
 }
 
 const SAFE_LABEL = "両替金庫";
-const SAFE_DENOMS = [5000, 1000, 500, 100, 50, 10, 5, 1];
+const SAFE_DENOMS = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
 
 /** 枚数に、硬貨は棒金（50枚）の本数と半端な枚数を添える */
 function rollText(d: number, n: number): string {
@@ -2164,7 +2164,9 @@ function safeScreen(r: RegisterView): string {
   const moves = r.changers
     .map((c) => {
       const mv = (to_changer: boolean): Command => ({ type: "move_cash", register: reg, target: c.register, denomination: d, count: n, to_changer });
-      return `${btn(`レジ${c.register}から回収`, mv(false), gate, "ghost")}${btn(`レジ${c.register}へ補充`, mv(true), gate, "primary")}`;
+      // 一万円は受け取るがお釣りには出さないので、釣銭機へは補充しない（回収はする）
+      const refill: Gate = d === 10000 && gate.allowed ? { ...gate, allowed: false, reason: "一万円はお釣りに使わないので補充しません" } : gate;
+      return `${btn(`レジ${c.register}から回収`, mv(false), gate, "ghost")}${btn(`レジ${c.register}へ補充`, mv(true), refill, "primary")}`;
     })
     .join("");
   return `<b class="big">${SAFE_LABEL}</b>

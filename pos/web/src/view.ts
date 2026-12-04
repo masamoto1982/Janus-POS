@@ -2131,8 +2131,8 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
   }
 }
 
-/** 棒金のある硬貨（core exchange_plan::ROD_COINS） */
-const ROD_COINS = [500, 100, 50, 10, 5, 1];
+/** 金庫から用意できる金種（core exchange_plan::SAFE_DENOMS）：お札は札、硬貨は棒金 */
+const SAFE_DENOMS = [5000, 1000, 500, 100, 50, 10, 5, 1];
 
 const drawerOf = (r: RegisterView, d: number): number => r.counter.drawer.find(([x]) => x === d)?.[1] ?? 0;
 
@@ -2157,7 +2157,7 @@ function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
     register: reg,
     unavailable: off.includes(d) ? off.filter((x) => x !== d) : [...off, d],
   });
-  const rods = ROD_COINS.map((d) => btn(`${d.toLocaleString()}円`, toggle(d), cin, `seg small ${off.includes(d) ? "on" : ""}`)).join("");
+  const rods = SAFE_DENOMS.map((d) => btn(`${d.toLocaleString()}円`, toggle(d), cin, `seg small ${off.includes(d) ? "on" : ""}`)).join("");
   const mine = printed?.plan.visits.some((x) => x.register === reg) ?? false;
   const done = printed?.done.includes(reg) ?? false;
   const run = mine
@@ -2165,7 +2165,7 @@ function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
     : "";
   return `<b class="big">${MENU_LABEL.exchange_plan}</b>
     ${table}
-    <p class="muted">用意できない棒金を選ぶと、段取りを出し直します</p>
+    <p class="muted">金庫に用意できない金種を選ぶと、段取りを出し直します</p>
     <div class="row wrap center rod-row" data-law>${rods}</div>
     <div class="menu-form plan-actions" data-law>${btn("レシートに出力", { type: "print_exchange_plan", register: reg, unavailable: off }, cin, "primary")}${run}</div>`;
 }
@@ -2193,7 +2193,7 @@ export function exchangeReceipt(snap: Snapshot, p: PrintedPlan): string {
   const back = plan.to_safe.length ? `<section>${head("金庫へ戻す")}${pairs(plan.to_safe)}</section>` : "";
   const notes = [
     plan.visits.length ? (loose.length ? `端数：${loose.map(([d, n]) => `${yenOf(d)}×${n}`).join("、")}` : "端数：なし") : "どのレジの在高も目安の範囲にあります",
-    ...(plan.unavailable.length ? [`用意できない棒金：${plan.unavailable.map(yenOf).join("、")}`] : []),
+    ...(plan.unavailable.length ? [`用意できない：${plan.unavailable.map((d) => `${yenOf(d)}${d >= 1000 ? "札" : "棒金"}`).join("、")}`] : []),
     ...(plan.unresolved.length ? [`目安に戻らない：${plan.unresolved.map(([reg, d]) => `レジ${reg} ${yenOf(d)}`).join("、")}`] : []),
     ...(plan.pickup.length ? [`一万円札が多い：${plan.pickup.map((reg) => `レジ${reg}`).join("、")}（途中集金で）`] : []),
   ];

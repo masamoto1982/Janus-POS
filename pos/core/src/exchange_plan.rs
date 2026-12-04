@@ -122,7 +122,7 @@ pub struct ExchangePlan {
     pub to_safe: Vec<(u32, u32)>,
     /// 段取りのあとも目安の外に残る（レジ, 金種）
     pub unresolved: Vec<(u8, u32)>,
-    /// 用意できないと指定された棒金の金種
+    /// 金庫に用意できないと指定された金種（お札は札、硬貨は棒金）
     pub unavailable: Vec<u32>,
     /// 一万円札がニアフルのレジ（両替ではなく途中集金で片付ける）
     pub pickup: Vec<u8>,
@@ -185,13 +185,16 @@ struct Trial {
     cost: f64,
 }
 
-/// 段取りを組み立てる。`drawers` は（レジ番号, 在高）、`unavailable` は用意できない棒金の金種
+/// 金庫から用意できるもの：棒金と、五千円札・千円札（一万円札は金庫から出さない）
+pub const SAFE_DENOMS: [u32; 8] = [5_000, 1_000, 500, 100, 50, 10, 5, 1];
+
+/// 段取りを組み立てる。`drawers` は（レジ番号, 在高）、`unavailable` は金庫に用意できない金種（硬貨は棒金、お札は札）
 pub fn plan(drawers: &[(u8, Cash)], unavailable: &[u32]) -> ExchangePlan {
     let start: Vec<Counts> = drawers.iter().map(|(_, c)| counts(c)).collect();
     let mut unavailable: Vec<u32> = unavailable
         .iter()
         .copied()
-        .filter(|d| ROD_COINS.contains(d))
+        .filter(|d| SAFE_DENOMS.contains(d))
         .collect();
     unavailable.sort_unstable_by(|a, b| b.cmp(a));
     unavailable.dedup();
@@ -229,7 +232,7 @@ pub fn plan(drawers: &[(u8, Cash)], unavailable: &[u32]) -> ExchangePlan {
     let mut pick = [0usize; 6];
     loop {
         let rods: [u32; 6] = std::array::from_fn(|j| choices[j][pick[j]]);
-        let t = trial(&start, rods);
+        let t = trial(&start, rods, &unavailable);
         if best.as_ref().is_none_or(|b| t.cost < b.cost - 1e-9) {
             best = Some(t);
         }
@@ -250,7 +253,7 @@ pub fn plan(drawers: &[(u8, Cash)], unavailable: &[u32]) -> ExchangePlan {
     route(drawers, &start, &best, unavailable)
 }
 
-fn trial(start: &[Counts], rods: [u32; 6]) -> Trial {
+fn trial(start: &[Counts], rods: [u32; 6], unavailable: &[u32]) -> Trial {
     let mut f: Vec<Counts> = start.to_vec();
     let mut loose: Counts = [0; 9];
     // 一段目：硬貨ごとに、ニアフルのレジから目安を超える分と棒金を集め、足りないレジから配る
@@ -366,7 +369,8 @@ fn trial(start: &[Counts], rods: [u32; 6]) -> Trial {
             let i = idx(d);
             let b = band_of(d);
             // 一万円札のニアフルは途中集金で片付ける（両替でお札を入れると、五千円・千円があふれる）
-            if d != 10_000 && (f[r][i] > b.high as i64 || f[r][i] < b.low as i64) {
+            let short = f[r][i] < b.low as i64 && !unavailable.contains(&d);
+            if d != 10_000 && (f[r][i] > b.high as i64 || short) {
                 f[r][i] = b.target as i64;
             }
         }
@@ -429,6 +433,14 @@ fn trial(start: &[Counts], rods: [u32; 6]) -> Trial {
     cost += ROD_COST * rods.iter().sum::<u32>() as f64;
     if infeasible {
         cost += 1e9;
+    }
+    // 用意できないお札を金庫から出すことになる案は避ける（レジどうしの受け渡しで足りる案を選ぶ）
+    for &d in unavailable.iter().filter(|d| **d >= 1_000) {
+        let i = idx(d);
+        let net: i64 = (0..n).map(|r| f[r][i] - start[r][i]).sum();
+        if net > 0 {
+            cost += 1e6 * net as f64;
+        }
     }
     Trial {
         finals: f,
@@ -514,8 +526,13 @@ fn route(
     let mut pending: Vec<usize> = (0..n)
         .filter(|&r| delta[r].iter().any(|&x| x != 0))
         .collect();
+    let waits: Vec<u32> = ROD_COINS
+        .iter()
+        .copied()
+        .chain(unavailable.iter().copied().filter(|d| *d >= 1_000))
+        .collect();
     let short = |chunks: &Vec<(usize, usize, i64)>, rods_left: &Counts, r: usize| -> i64 {
-        ROD_COINS
+        waits
             .iter()
             .map(|&d| {
                 let i = idx(d);
@@ -774,6 +791,21 @@ mod tests {
         assert!(p.rods.iter().any(|(d, _)| *d == 100), "{p:#?}");
         assert!(p.unresolved.is_empty(), "{p:#?}");
         assert!(p.to_safe.iter().all(|(d, _)| *d >= 1000), "端数なし {p:#?}");
+    }
+
+    #[test]
+    fn unavailable_bills_are_not_taken_from_the_safe() {
+        let d = vec![
+            (1, drawer(&[(100, 140), (1000, 10)])),
+            (2, drawer(&[(100, 6)])),
+        ];
+        let free = plan(&d, &[]);
+        check(&d, &free);
+        assert!(free.bills.iter().any(|(d, _)| *d == 1000), "{free:#?}");
+        let p = plan(&d, &[1000]);
+        check(&d, &p);
+        assert!(p.bills.iter().all(|(d, _)| *d != 1000), "{p:#?}");
+        assert_eq!(p.unavailable, vec![1000]);
     }
 
     #[test]

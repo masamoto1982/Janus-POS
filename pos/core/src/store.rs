@@ -550,7 +550,7 @@ pub enum Command {
     /// FF鮮度管理の作り置きの一覧で「販売期限」フラグを押す：廃棄登録の画面に移り、
     /// その FF の販売期限切れの残りを廃棄の明細に入れる（あとは「廃棄」を押すだけ）
     WasteExpiredFf { register: u8, code: String },
-    /// 店舗メニュー：全レジの在高から両替の段取りを組み、レシートに出す（`unavailable` は用意できない棒金の金種）
+    /// 店舗メニュー：全レジの在高から両替の段取りを組み、レシートに出す（`unavailable` は金庫に用意できない金種）
     PrintExchangePlan {
         register: u8,
         #[serde(default)]

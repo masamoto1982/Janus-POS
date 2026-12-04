@@ -503,7 +503,7 @@ const DICT: Record<string, string> = {
   金種: "Denomination",
   目安: "Range",
   レシートに出力: "Print receipt",
-  "用意できない棒金を選ぶと、段取りを出し直します": "Choose coin rolls you can't prepare to print a new plan",
+  "金庫に用意できない金種を選ぶと、段取りを出し直します": "Choose what the safe can't supply to print a new plan",
   両替の段取りをレシートに出力しました: "Printed the exchange plan",
   "どのレジの在高も目安の範囲にあります\n両替は要りません": "Every register's float is in range\nNo exchange needed",
   両替の段取りを先にレシートに出力してください: "Print the exchange plan first",

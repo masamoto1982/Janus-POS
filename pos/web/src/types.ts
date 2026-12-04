@@ -163,7 +163,7 @@ to_safe: Array<[number, number]>,
  */
 unresolved: Array<[number, number]>, 
 /**
- * 用意できないと指定された棒金の金種
+ * 金庫に用意できないと指定された金種（お札は札、硬貨は棒金）
  */
 unavailable: Array<number>, 
 /**

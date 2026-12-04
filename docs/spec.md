@@ -967,7 +967,7 @@ Command の全バリアント（serde の名前）と doc コメントから生�
 | `cash_out` | `register`・`kind`・`amount`・`password` | 店舗メニュー：お金を抜く（返品返金・緊急出金・経費支出など、店舗パスワードが要る） |
 | `cash_in` | `register`・`kind`・`amount` | 店舗メニュー：取引外入金・両替などでお金を入れる |
 | `waste_expired_ff { register: u8, code: _string }` |  | FF鮮度管理の作り置きの一覧で「販売期限」フラグを押す：廃棄登録の画面に移り、その FF の販売期限切れの残りを廃棄の明細に入れる（あとは「廃棄」を押すだけ） |
-| `print_exchange_plan` | `register`・`unavailable` | 店舗メニュー：全レジの在高から両替の段取りを組み、レシートに出す（`unavailable` は用意できない棒金の金種） |
+| `print_exchange_plan` | `register`・`unavailable` | 店舗メニュー：全レジの在高から両替の段取りを組み、レシートに出す（`unavailable` は金庫に用意できない金種） |
 | `run_exchange_plan { register: u8 }` |  | 店舗メニュー：段取りのうち、このレジの分の両替を実行する |
 | `open_menu` | `register`・`screen`・`exchange_to` | 店舗メニューを開く・項目を選ぶ・閉じる |
 | `insert { register: u8, amount: u32 }` |  | 入金ボックスに金額で現金を入れる（テンキー） |

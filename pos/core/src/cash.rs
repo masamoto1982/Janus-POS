@@ -80,25 +80,6 @@ impl Default for Drawer {
 }
 
 impl Drawer {
-    /// 両替金庫を兼ねるドロアの初期在高。棒金（硬貨 50 枚）に、50 枚に満たない半端な硬貨が添えてある
-    pub fn safe() -> Self {
-        let mut cash = Cash::default();
-        for (d, n) in [
-            (10_000, 5),
-            (5_000, 10),
-            (1_000, 50),
-            (500, 50 + 23),
-            (100, 100 + 37),
-            (50, 50 + 12),
-            (10, 100 + 41),
-            (5, 50 + 8),
-            (1, 100 + 26),
-        ] {
-            cash.add(d, n);
-        }
-        Drawer { cash }
-    }
-
     pub fn put(&mut self, amount: u32) {
         self.cash.merge(&Cash::from_amount(amount));
     }
@@ -131,7 +112,7 @@ impl Drawer {
             }
         }
         if rest > 0 {
-            return Err("在高が不足しています".into());
+            return Err("釣銭機の在高が不足しています".into());
         }
         for (d, n) in &out.0 {
             if let Some(e) = self.cash.0.iter_mut().find(|(x, _)| x == d) {

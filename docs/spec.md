@@ -1230,7 +1230,7 @@ npm run build
   - FF鮮度管理は FF ボタンで作り置きを登録し、お会計から販売期限を数える（`ff_freshness_starts_the_sell_by_countdown_at_checkout`）
   - 販売期限の切れた作り置きは、廃棄登録で片付く（`expired_batches_are_cleared_by_waste_first`）
   - FF鮮度管理の「販売期限」フラグを押すと、廃棄登録の画面に移り、期限切れの残りが廃棄の明細に入っている（`sell_by_flag_opens_waste_with_the_expired_ff`）
-- **13.1 両替の段取り**
+- **13.1 釣銭管理（両替の段取り）**
   - 両替の段取りをレシートに出し、レジごとに実行すると、どのレジの在高も目安の範囲に戻る（`exchange_plan_evens_out_registers`）
   - 用意できない棒金を指定すると、その棒金を使わない段取りを出し直す（`exchange_plan_without_a_rod`）
 - **14 設定**：シナリオなし

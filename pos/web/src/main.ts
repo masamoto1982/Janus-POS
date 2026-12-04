@@ -635,7 +635,7 @@ function render(): void {
       // ドロアは一つの箱：お釣り・出金があるあいだはそれを出して点滅し、押すと取り出して閉める（仕様 3.5）
       inlet.classList.toggle("blink", r.outlet > 0 || (cashPay && !r.counter.inserted) || (charging && !emoney!.inserted));
       const shown = emoney ? emoney.inserted : !r.menu ? r.counter.inserted : 0;
-      const hint = cashPay ? "お預かりを入れる" : charging && !emoney!.inserted ? "紙幣を入れる" : "ドロア";
+      const hint = cashPay ? "お預かりを入れる" : charging && !emoney!.inserted ? "紙幣を入れる" : "現金ドロア（両替金庫を兼ねる）";
       setRegion(
         `inlet-${r.id}`,
         r.outlet

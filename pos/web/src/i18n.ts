@@ -189,6 +189,11 @@ const DICT: Record<string, string> = {
   "お預かりした現金を入金ボックスに入れ、「投入おわり」を押してください": "Put the received cash in the inlet and press \"Done\"",
   スタッフが現金をお預かりします: "Staff will take your cash",
   投入おわり: "Done",
+  "ドロアを押して、お預かりの金額を入れてください": "Press the drawer and key in the amount received",
+  "ドロアを押してお預かりの金額を入れるか、支払方法を選んでください": "Press the drawer and key in the amount received, or choose a payment method",
+  "「確定」でお支払いを確定します": "Press \"Settle\" to complete the payment",
+  スタッフがお釣りをご用意します: "Staff will prepare your change",
+  確定: "Settle",
   お金を入れてください: "Please insert money",
   ありがとうございました: "Thank you",
   お忘れ物にご注意ください: "Please don't forget your belongings",
@@ -747,6 +752,7 @@ const REJECT_EN: Record<string, string> = {
   "販売期限切れの商品があります": "There is an item past its sell-by date",
   "金額を入力してください": "Enter an amount",
   "釣銭機の在高が不足しています": "The change machine is short of change",
+  "ドロアの在高が不足しています": "The drawer is short of change",
   "電子マネーの手続きはしていません": "No e-money task in progress",
   "電子マネーの手続き中です": "E-money task in progress",
   "電子マネーをかざしてください": "Hold your e-money card over the terminal",
@@ -940,7 +946,7 @@ const HTML_RULES: HtmlRule[] = [
 ];
 
 /** 案内文の下線つき機器名（view.ts の device()）の英訳。訳文の中でこの語に下線を引き直す */
-const DEVICE_EN: Record<string, string> = { 決済端末: "payment terminal", スキャナ: "scanner", 入金ボックス: "inlet" };
+const DEVICE_EN: Record<string, string> = { 決済端末: "payment terminal", スキャナ: "scanner", 入金ボックス: "inlet", ドロア: "drawer" };
 
 /** 下線の機器名で分かれた一文（前のテキスト＋<u class="device">＋後のテキスト）をつないで訳し、訳文の機器名に下線を戻す */
 function localizeDevices(root: DocumentFragment): void {

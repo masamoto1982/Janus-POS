@@ -57,6 +57,7 @@ import {
   rejectFlash,
   shownOnScreen,
   allFfExpired,
+  isDrawer,
 } from "./view";
 
 declare global {
@@ -246,12 +247,20 @@ function buildSkeleton(): void {
         </div>
       </div>
       <div class="money-io face-counter">
-        <div class="money-io-counter" aria-label="レジ${r.id}の自動釣銭機（レジカウンター側の画面に付いています）">
+        ${
+          isDrawer(r)
+            ? `<div class="money-io-counter" aria-label="レジ${r.id}のドロア（両替金庫を兼ねる、レジカウンター側の画面に付いています）">
+          <div class="money-io-boxes">
+            <button type="button" class="inlet drawer-box" data-inlet="${r.id}" data-drawer="${r.id}" data-padopen="${r.id}:counter:inlet:" aria-label="レジ${r.id}のドロア（押すとテンキーでお預かりの金額を入れる。お釣りがあるときは押すと取り出して閉める）"><span data-region="inlet-${r.id}"></span></button>
+          </div>
+        </div>`
+            : `<div class="money-io-counter" aria-label="レジ${r.id}の自動釣銭機（レジカウンター側の画面に付いています）">
           <div class="money-io-boxes">
             <button type="button" class="inlet" data-inlet="${r.id}" data-padopen="${r.id}:counter:inlet:" aria-label="レジ${r.id}の入金ボックス（押すとテンキーで金額を入れる）"><span data-region="inlet-${r.id}"></span></button>
             <button type="button" class="outlet" data-outlet="${r.id}" aria-label="レジ${r.id}の出金ボックス（金額をタッチで取り出す）"><span data-region="outlet-${r.id}"></span></button>
           </div>
-        </div>
+        </div>`
+        }
         <div class="money-io-floor" aria-label="レジ${r.id}の決済端末とスキャナ（売り場側の画面に付いています）">
           <div class="money-io-boxes">
             <div><button type="button" class="terminal" data-terminal="${r.id}" aria-label="レジ${r.id}の決済端末（電子マネー・クレジットカードをかざす）"><span class="placeholder">決済端末</span></button></div>
@@ -580,6 +589,7 @@ function render(): void {
         padValue.delete(padValueKey(r.id, "mamt"));
         padValue.delete(padValueKey(r.id, "mpw"));
       }
+      if (side === "counter" && r.menu?.screen !== "changer") padValue.delete(padValueKey(r.id, "mcnt"));
       // 荷物の長さ・重さ・郵便番号は受付中の荷物のものだけ残す。明細の番号は取引ごとに振り直すので、
       // 残しておくと次の取引の荷物に前の荷物の値が入ってしまう
       if (side === "counter") {
@@ -621,7 +631,20 @@ function render(): void {
     const cashPay = paying && r.counter.method === "cash";
     const charging = !!emoney && emoney.kind === "charge";
     const tapping = !!emoney && emoney.kind !== "menu" && !(charging && !emoney.inserted);
-    if (inlet) {
+    if (inlet && isDrawer(r)) {
+      // ドロアは一つの箱：お釣り・出金があるあいだはそれを出して点滅し、押すと取り出して閉める（仕様 3.5）
+      inlet.classList.toggle("blink", r.outlet > 0 || (cashPay && !r.counter.inserted) || (charging && !emoney!.inserted));
+      const shown = emoney ? emoney.inserted : !r.menu ? r.counter.inserted : 0;
+      const hint = cashPay ? "お預かりを入れる" : charging && !emoney!.inserted ? "紙幣を入れる" : "ドロア";
+      setRegion(
+        `inlet-${r.id}`,
+        r.outlet
+          ? `<b title="${r.outlet_detail.map(([d, n]) => `${d.toLocaleString()}円×${n}`).join(" ")}">${r.last_receipt && !r.menu ? "お釣り " : "出金 "}${r.outlet.toLocaleString()}円</b>`
+          : shown
+            ? `<b>お預かり ${shown.toLocaleString()}円</b>`
+            : `<span class="placeholder">${esc(hint)}</span>`,
+      );
+    } else if (inlet) {
       inlet.classList.toggle("blink", cashPay || (charging && !emoney!.inserted));
       const hint = cashPay || (charging && !emoney!.inserted) ? (charging ? "紙幣を入れる" : "現金を入れる") : "入金";
       const shown = emoney ? emoney.inserted : !r.menu ? r.counter.inserted : 0;
@@ -1286,6 +1309,11 @@ app.addEventListener("click", (e) => {
   }
   if (b.dataset.outlet) {
     send({ type: "take_outlet", register: Number(b.dataset.outlet) });
+    return;
+  }
+  // ドロアにお釣り・出金があるあいだは、押すと取り出して閉める（テンキーは開かない）
+  if (b.dataset.drawer && (snap.registers.find((x) => x.id === Number(b.dataset.drawer))?.outlet ?? 0) > 0) {
+    send({ type: "take_outlet", register: Number(b.dataset.drawer) });
     return;
   }
   if (b.dataset.cancelAsk) {

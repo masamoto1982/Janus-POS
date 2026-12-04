@@ -653,7 +653,7 @@ const splitNote = (method: string, cashlessDue: number, due: number): string =>
 
 /** 支払方法を選んだときの案内。選んだ側には青文字（p.guide）で出す。
  *  inert＝その画面からは操作できない（セルフ操作モードのレジカウンター側）。青文字にせず、操作できない部品と同じグレー */
-function payHint(method: string | null, blocker: string | null, inserted: number, due: number, cashlessDue = due, counter = false, settleIn: number | null = null, selfOperated = false, inert = false): string {
+function payHint(method: string | null, blocker: string | null, inserted: number, due: number, cashlessDue = due, counter = false, settleIn: number | null = null, selfOperated = false, inert = false, drawer = false): string {
   if (blocker) return `<p class="muted">${esc(blocker)}</p>`;
   const guide = inert ? `<p class="guide off">` : `<p class="guide">`;
   if (method && method !== "cash") {
@@ -664,6 +664,10 @@ function payHint(method: string | null, blocker: string | null, inserted: number
   }
   if (selfOperated) return "";
   if (inserted && due > 0) return `<div class="big">不足額 ${yen(due)}</div>`;
+  // ドロアはお金を数えないので、無操作で確定しない。スタッフが「確定」を押す（仕様 3.5）
+  if (drawer && inserted) return counter ? `<div class="big">「確定」でお支払いを確定します</div>` : `<div class="big">スタッフがお釣りをご用意します</div>`;
+  if (drawer && method === "cash" && counter) return `${guide}${device("ドロア")}を押して、お預かりの金額を入れてください</p>`;
+  if (drawer && counter) return `<p>${device("ドロア")}を押してお預かりの金額を入れるか、支払方法を選んでください</p>`;
   const sec = Math.ceil((settleIn ?? INSERT_DONE_MS) / 1000);
   if (inserted) return counter ? `<div class="big">${sec}秒の無操作で、お支払いを確定します</div>` : `<div class="big">追加投入の受付 残り${sec}秒</div>`;
   if (method === "cash" && counter) return `${guide}お預かりした現金を${device("入金ボックス")}に入れ、「投入おわり」を押してください</p>`;
@@ -811,7 +815,7 @@ export function qtyPopup(r: RegisterView, side: Side): string {
     </div>`;
 }
 
-export type PadTarget = "pcm" | "pkg" | "post" | "birth" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn" | "shf" | "shq" | "shr";
+export type PadTarget = "pcm" | "pkg" | "post" | "birth" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "mcnt" | "ppt" | "cpn" | "shf" | "shq" | "shr";
 /** error：テンキーの「決定」で送った入力が受け付けられなかった理由。テンキーを開いたまま表示し、次のキーで消す */
 export type PadEntry = { target: PadTarget; line?: number; digits: string; error?: string };
 export const padEntry = new Map<string, PadEntry>();
@@ -828,6 +832,7 @@ export const PAD: Record<PadTarget, { title: string; unit: string; max: number; 
   inlet: { title: "入金", unit: "円", max: 6 },
   mamt: { title: "出金する金額", unit: "円", max: 6 },
   mpw: { title: "店舗パスワード", unit: "", max: 8, code: true },
+  mcnt: { title: "移す枚数", unit: "枚", max: 4 },
   ppt: { title: "使うポイント数", unit: "P", max: 5 },
   cpn: { title: "取り消す枚数", unit: "枚", max: 3 },
   shf: { title: "棚番号", unit: "番", max: 3 },
@@ -858,10 +863,10 @@ export function padPopup(r: RegisterView, side: Side): string {
   const k = (key: string, label = key, cls = "pad-key") => `<button type="button" class="${cls}" data-pad="${reg}:${side}:${key}">${label}</button>`;
   const inserted = e.target === "inlet" ? (r.emoney && !r.menu ? r.emoney.inserted : !r.menu ? r.counter.inserted : 0) : 0;
   const ok = e.digits !== "" ? d.code || Number(e.digits) > 0 : e.target === "inlet" && !r.menu && inserted > 0;
-  const now = e.target === "inlet" && inserted ? `<div class="qty-pop-note muted">入金済み ${yen(inserted)}</div>` : "";
+  const now = e.target === "inlet" && inserted ? `<div class="qty-pop-note muted">${isDrawer(r) && !r.emoney ? "お預かり済み" : "入金済み"} ${yen(inserted)}</div>` : "";
   const name = e.target === "ffv" ? r.counter.lines.find((l) => l.id === e.line)?.name : undefined;
   const held = e.target === "shr" ? r.counter.lines.find((l) => l.id === e.line) : undefined;
-  const title = name ? `${name}の${side === "floor" ? "お受け取り数" : "お渡し数"}` : held ? `${lineName(held)}の読み取り数` : d.title;
+  const title = name ? `${name}の${side === "floor" ? "お受け取り数" : "お渡し数"}` : held ? `${lineName(held)}の読み取り数` : e.target === "inlet" && isDrawer(r) && !r.menu && !r.emoney ? "お預かり" : d.title;
   // 最下段は左から バック・削除（←）・決定、どれも数字のキーと同じ大きさ（user 2026-11-17）
   const last = `${PAD_GAP}${k("0")}${d.decimal ? k(".", ".") : PAD_GAP}${k("cancel", "バック", "pad-key pad-fn ghost back-btn")}${k("back", "←", "pad-key pad-fn neg")}<button type="button" class="pad-key pad-fn primary" data-pad="${reg}:${side}:ok"${ok ? "" : " disabled"}>決定</button>`;
   const shown = padShow(e.target, e.digits);
@@ -1185,7 +1190,7 @@ function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number 
     return `<div class="point-screen cancel-screen">${msg("取り消す商品をスキャンしてください", "FFは下のボタンを押してください")}</div>${backTo("choose")}`;
   const st = find(acts, "void_transaction");
   const back = [
-    view.inserted ? `入れたお金 ${yen(view.inserted)} は出金ボックスに戻ります` : "",
+    view.inserted ? `入れたお金 ${yen(view.inserted)} は${isDrawer(r) ? "ドロア" : "出金ボックス"}に戻ります` : "",
     r.prepaid && r.prepaid_method === "電子マネー" ? `電子マネーで払った ${yen(r.prepaid)} は残高に戻ります` : "",
     r.prepaid && r.prepaid_method === "ポイント利用" ? `ポイントで払った ${pt(r.prepaid)} は残高に戻ります` : "",
     r.prepaid && r.prepaid_method !== "電子マネー" && r.prepaid_method !== "ポイント利用" ? `${esc(r.prepaid_method ?? "")}で払った ${yen(r.prepaid)} は取り消します` : "",
@@ -1255,8 +1260,8 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
     ? `<div class="paybox pay-stage">
         ${v.method || v.inserted ? "" : `<div class="big">${ask}</div>`}
         ${side === "counter" ? methodRow(reg, side, v.method, v.inserted, a("select_payment"), "", r.unavailable) : v.method ? "" : methodList(v.method, v.inserted, r.unavailable)}
-        ${r.outlet && !v.inserted && !v.method ? cashBackNote(side, r.outlet) : r.prepaid && !v.inserted && !v.payment_blocker && (!v.method || v.method === "cash") ? prepaidNote(r, v.due, v.method) : side === "floor" && v.method && !v.inserted && !v.payment_blocker ? floorPayGuide(v.method, r.cashless_due, v.due) : v.method || v.inserted || v.payment_blocker ? payHint(v.method, v.payment_blocker, v.inserted, v.due, r.cashless_due, side === "counter", v.settle_in_ms) : cashOnlyNote(r)}
-        ${v.method === "cash" && !ro && v.inserted > 0 ? `<div class="finish-row">${finishInsert(reg, v.inserted, v.due, a("insert_cash"))}</div>` : ""}
+        ${r.outlet && !v.inserted && !v.method ? cashBackNote(side, r.outlet, isDrawer(r)) : r.prepaid && !v.inserted && !v.payment_blocker && (!v.method || v.method === "cash") ? prepaidNote(r, v.due, v.method) : side === "floor" && v.method && !v.inserted && !v.payment_blocker ? floorPayGuide(v.method, r.cashless_due, v.due) : v.method || v.inserted || v.payment_blocker ? payHint(v.method, v.payment_blocker, v.inserted, v.due, r.cashless_due, side === "counter", v.settle_in_ms, false, false, isDrawer(r)) : cashOnlyNote(r)}
+        ${v.method === "cash" && !ro && v.inserted > 0 ? `<div class="finish-row">${finishInsert(reg, v.inserted, v.due, a("insert_cash"), isDrawer(r))}</div>` : ""}
       </div>`
     : agePending
       ? ageStep(reg, v, side, a)
@@ -1430,7 +1435,7 @@ function floorPointAsk(reading: boolean): string {
     </div>`;
 }
 
-function finishInsert(reg: number, inserted: number, due: number, st: Gate): string {
+function finishInsert(reg: number, inserted: number, due: number, st: Gate, drawer = false): string {
   const ready: Gate = !st.allowed
     ? st
     : !inserted
@@ -1438,7 +1443,7 @@ function finishInsert(reg: number, inserted: number, due: number, st: Gate): str
       : due > 0
         ? { ...st, allowed: false, reason: `あと ${yen(due)} 入れてください` }
         : st;
-  return `<span class="counter-only">${btn("投入おわり", { type: "finish_insert", register: reg }, ready, "primary")}</span>`;
+  return `<span class="counter-only">${btn(drawer ? "確定" : "投入おわり", { type: "finish_insert", register: reg }, ready, "primary")}</span>`;
 }
 
 /** 合計の下のポイント表示。付与対象の商品がなく、カードも読んでいなければ出さない */
@@ -1637,8 +1642,13 @@ function prepaidNote(r: RegisterView, due: number, method: PaymentMethod | null)
   return `<p>${by}で ${amount} お支払い済み<br>残り <b>${yen(due)}</b> ${rest}</p>`;
 }
 
-function cashBackNote(side: Side, amount: number): string {
-  return side === "counter" ? `<p>現金 <b>${yen(amount)}</b> を出金ボックスからお返しください</p>` : `<p>現金 <b>${yen(amount)}</b> をお返しします</p>`;
+/** 現金の受け持ちがドロアのレジ（両替金庫を兼ねる、仕様 3.5） */
+export function isDrawer(r: RegisterView): boolean {
+  return r.cash_unit === "drawer";
+}
+
+function cashBackNote(side: Side, amount: number, drawer = false): string {
+  return side === "counter" ? `<p>現金 <b>${yen(amount)}</b> を${drawer ? "ドロア" : "出金ボックス"}からお返しください</p>` : `<p>現金 <b>${yen(amount)}</b> をお返しします</p>`;
 }
 
 /** ポイントの使い方：使える分を全部・お支払いの端数（100円未満）・ポイント数を指定。
@@ -2078,7 +2088,7 @@ export function storeMenu(r: RegisterView): string {
     case "top":
       return `<div class="menu-screen"><div class="menu-head"><span></span><b class="big">店舗メニュー</b><span class="muted">担当：スタッフ${esc(v.staff ?? "")}</span></div>
         <div class="menu-list" data-law>${MENU_ITEMS
-          .map((k) => btn(MENU_LABEL[k], go(k), undefined, "menu-item"))
+          .map((k) => btn(k === "changer" && isDrawer(r) ? SAFE_LABEL : MENU_LABEL[k], go(k), undefined, "menu-item"))
           .join("")}</div>
         <div class="menu-list" data-law>
           ${btn("ログアウト", { type: "end_staff_mode", register: reg }, find(v.actions, "end_staff_mode"), "menu-item")}
@@ -2100,7 +2110,7 @@ export function storeMenu(r: RegisterView): string {
       const pw = padValue.get(padValueKey(reg, "mpw")) ?? "";
       const ready = cout.allowed && Number(amt) > 0 && pw !== "";
       return screen(`${head(MENU_LABEL[m.screen])}
-        <p class="muted">お金を抜く操作です<br>操作のたびに店舗パスワードが要ります<br>お金は下の「出金」ボックスに出ます<br>記録は担当者名つきで残ります</p>
+        <p class="muted">お金を抜く操作です<br>操作のたびに店舗パスワードが要ります<br>お金は下の${isDrawer(r) ? "ドロア" : "「出金」ボックス"}に出ます<br>記録は担当者名つきで残ります</p>
         <div class="menu-form">
           ${padField(reg, "counter", "mamt", amt, "金額（円）", "出金する金額")}
           ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
@@ -2109,9 +2119,10 @@ export function storeMenu(r: RegisterView): string {
     }
     case "deposit":
       return screen(`${head(MENU_LABEL.deposit)}
-        <p class="muted">入金する金額を下の<b>「入金」ボックス</b>に入れて Enter を押してください</p>
+        <p class="muted">入金する金額を下の<b>${isDrawer(r) ? "ドロア" : "「入金」ボックス"}</b>に入れて Enter を押してください</p>
         <p class="muted">記録は担当者名つきで残ります</p>`);
     case "changer": {
+      if (isDrawer(r)) return screen(safeScreen(r));
       const have = (d: number) => v.drawer.find(([x]) => x === d)?.[1] ?? 0;
       const segs = [1000, 500, 100, 50, 10]
         .map((d) => btn(`${d.toLocaleString()}円`, go("changer", { exchange_to: d }), undefined, `seg small ${m.exchange_to === d ? "on" : ""}`))
@@ -2123,6 +2134,45 @@ export function storeMenu(r: RegisterView): string {
         <p class="muted">釣銭機の ${m.exchange_to.toLocaleString()}円：残り ${have(m.exchange_to)} 枚　在高 ${yen(v.drawer_total)}</p>`);
     }
   }
+}
+
+const SAFE_LABEL = "両替金庫";
+const SAFE_DENOMS = [5000, 1000, 500, 100, 50, 10, 5, 1];
+
+/** 枚数に、硬貨は棒金（50枚）の本数と半端な枚数を添える */
+function rollText(d: number, n: number): string {
+  if (d >= 1000 || n < 50) return `${n}枚`;
+  const rest = n % 50;
+  return `${n}枚<span class="muted">（棒金${Math.floor(n / 50)}本${rest ? `＋${rest}枚` : ""}）</span>`;
+}
+
+/** 両替金庫（ドロアのレジ、仕様 3.5・13）：両替と、釣銭機のレジとのあいだの補充・回収 */
+function safeScreen(r: RegisterView): string {
+  const reg = r.id;
+  const m = r.menu!;
+  const d = m.exchange_to;
+  const have = (cash: [number, number][], x: number) => cash.find(([y]) => y === x)?.[1] ?? 0;
+  const segs = SAFE_DENOMS.map((x) => btn(`${x.toLocaleString()}円`, { type: "open_menu", register: reg, screen: "changer", exchange_to: x }, undefined, `seg small ${d === x ? "on" : ""}`)).join("");
+  const head = `<tr><th>金種</th><th class="num">両替金庫</th>${r.changers.map((c) => `<th class="num">レジ${c.register} 釣銭機</th>`).join("")}</tr>`;
+  const rows = SAFE_DENOMS.map(
+    (x) => `<tr class="${x === d ? "on" : ""}"><td>${x.toLocaleString()}円</td><td class="num">${rollText(x, have(r.counter.drawer, x))}</td>${r.changers.map((c) => `<td class="num">${rollText(x, have(c.cash, x))}</td>`).join("")}</tr>`,
+  ).join("");
+  const cnt = padValue.get(padValueKey(reg, "mcnt")) ?? "";
+  const n = Number(cnt);
+  const st = find(r.counter.actions, "cash_in");
+  const gate: Gate = !st.allowed ? st : n > 0 ? st : { ...st, allowed: false, reason: "枚数を入れてください" };
+  const moves = r.changers
+    .map((c) => {
+      const mv = (to_changer: boolean): Command => ({ type: "move_cash", register: reg, target: c.register, denomination: d, count: n, to_changer });
+      return `${btn(`レジ${c.register}から回収`, mv(false), gate, "ghost")}${btn(`レジ${c.register}へ補充`, mv(true), gate, "primary")}`;
+    })
+    .join("");
+  return `<b class="big">${SAFE_LABEL}</b>
+    <div class="row wrap center">${segs}</div>
+    <table class="safe-table">${head}${rows}</table>
+    <p class="muted">釣銭機の ${d.toLocaleString()}円 を両替金庫とのあいだで移します</p>
+    <div class="menu-form">${padField(reg, "counter", "mcnt", cnt, "枚数", "移す枚数")}${moves}</div>
+    <p class="muted">両替：両替する金額を<b>ドロア</b>に入れて Enter を押すと、同じ額を ${d.toLocaleString()}円 でドロアから出します</p>`;
 }
 
 export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "floor"): string {

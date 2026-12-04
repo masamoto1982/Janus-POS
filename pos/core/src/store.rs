@@ -98,6 +98,39 @@ pub enum PointsUse {
     Amount,
 }
 
+/// 仕様 3.5：レジの現金の受け持ち。自動釣銭機は投入を数えてお釣りを出す。ドロアは両替金庫を兼ねた手動の引き出しで、
+/// お預かりの金額はスタッフがテンキーで入れ、お釣りはスタッフが数えて渡す。店に最低一台はドロアのレジを置く（user 2026-12-04）
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CashUnit {
+    Changer,
+    Drawer,
+}
+
+/// ドロアのレジ（両替金庫を兼ねる）。シミュレーターはレジ1
+pub const DRAWER_REGISTER: u8 = 1;
+/// 棒金一本の枚数
+pub const ROLL: u32 = 50;
+
+impl CashUnit {
+    /// 現金を受け持つ機器の名前（案内・在高不足の知らせ）
+    pub fn name(self) -> &'static str {
+        match self {
+            CashUnit::Changer => "釣銭機",
+            CashUnit::Drawer => "ドロア",
+        }
+    }
+
+    /// お金が出てくる所
+    pub fn outlet(self) -> &'static str {
+        match self {
+            CashUnit::Changer => "出金ボックス",
+            CashUnit::Drawer => "ドロア",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -556,6 +589,15 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(optional))]
         exchange_to: Option<u32>,
     },
+    /// 店舗メニューの両替金庫（ドロアのレジ）：釣銭機のレジとのあいだで、金種と枚数を指定してお金を移す。
+    /// `to_changer` が真なら両替金庫から釣銭機へ補充、偽なら釣銭機から両替金庫へ回収
+    MoveCash {
+        register: u8,
+        target: u8,
+        denomination: u32,
+        count: u32,
+        to_changer: bool,
+    },
     /// 入金ボックスに金額で現金を入れる（テンキー）
     Insert { register: u8, amount: u32 },
     /// 出金ボックスのお金を取り出す
@@ -697,6 +739,7 @@ impl Command {
             | C::CashIn { register, .. }
             | C::OpenMenu { register, .. }
             | C::WasteExpiredFf { register, .. }
+            | C::MoveCash { register, .. }
             | C::Insert { register, .. }
             | C::TakeOutlet { register, .. }
             | C::Claim { register, .. } => Some(*register),
@@ -2003,6 +2046,14 @@ pub fn ring_volume(waiting_ms: u64) -> f32 {
 }
 
 impl Register {
+    fn cash_unit(&self) -> CashUnit {
+        if self.id == DRAWER_REGISTER {
+            CashUnit::Drawer
+        } else {
+            CashUnit::Changer
+        }
+    }
+
     fn new(id: u8) -> Register {
         Register {
             id,
@@ -2012,7 +2063,11 @@ impl Register {
             closing: false,
             on_hold: None,
             txn: Txn::default(),
-            drawer: Drawer::default(),
+            drawer: if id == DRAWER_REGISTER {
+                Drawer::safe()
+            } else {
+                Drawer::default()
+            },
             last_receipt: None,
             bill_handover: None,
             parcel_handover: None,
@@ -2123,6 +2178,7 @@ impl Store {
             .filter(|r| {
                 let t = &r.txn;
                 t.paying
+                    && r.cash_unit() == CashUnit::Changer
                     && t.method == Some(PaymentMethod::Cash)
                     && r.emoney.is_none()
                     && t.inserted.total() > 0
@@ -3546,6 +3602,13 @@ impl Store {
             } => self.open_menu(register, screen, exchange_to),
             C::WasteExpiredFf { register, code } => self.waste_expired_ff(register, &code),
             C::Insert { register, amount } => self.insert(register, amount),
+            C::MoveCash {
+                register,
+                target,
+                denomination,
+                count,
+                to_changer,
+            } => self.move_cash(register, target, denomination, count, to_changer),
             C::TakeOutlet { register } => {
                 let now = self.now;
                 let r = self.reg_mut(register)?;
@@ -5014,7 +5077,9 @@ impl Store {
         c.add(d, count.max(1));
         // 二千円札は取り扱わない。自動釣銭機は受け付けず、そのまま出金ボックスに吐き出す
         // （テンキーで 2000 と打った場合は千円札 2 枚とみなすので、これに当たらない）
-        if d == 2_000 {
+        // ドロアは人が受け取るので、二千円札もそのまま預かる
+        let drawer = self.reg(register).is_some_and(|r| r.cash_unit() == CashUnit::Drawer);
+        if d == 2_000 && !drawer {
             self.reg_mut(register)?.outlet.merge(&c);
             return done("二千円札を出金ボックスに返却しました（取り扱い対象外）");
         }
@@ -5131,6 +5196,7 @@ impl Store {
         let now = self.now;
         let r = self.reg_mut(register)?;
         let staff = r.staff.map_or("?", |s| s.account.name);
+        let unit = r.cash_unit();
         let out = r.drawer.take_exact(to, amount / to)?;
         r.drawer.put(amount);
         r.outlet.merge(&out);
@@ -5143,8 +5209,9 @@ impl Store {
             result: "実行".into(),
         });
         done(format!(
-            "{amount}円を {to}円×{} に両替しました\n出金ボックスから取り出してください",
-            amount / to
+            "{amount}円を {to}円×{} に両替しました\n{}から取り出してください",
+            amount / to,
+            unit.outlet()
         ))
     }
 
@@ -5156,8 +5223,13 @@ impl Store {
         r.txn.inserted_at = now;
         let paid = r.txn.inserted.total();
         let total = r.txn.due();
+        let drawer = r.cash_unit() == CashUnit::Drawer;
         if paid < total {
             return done(format!("{paid}円 投入（あと {}円）", total - paid));
+        }
+        // ドロアはお金を数えないので、無操作で確定しない。スタッフが決定（投入おわり）を押して確定する
+        if drawer {
+            return done(format!("お預かり {paid}円\n決定を押すと、お支払いを確定します"));
         }
         done(format!(
             "{paid}円 投入\n{}秒の無操作で、お支払いを確定します",
@@ -5206,9 +5278,11 @@ impl Store {
         for (d, n) in &inserted.0 {
             r.drawer.cash.add(*d, *n);
         }
+        let unit = r.cash_unit();
         let change = match r.drawer.take(paid - due, true) {
             Ok(c) => c,
             Err(e) => {
+                let e = format!("{}の{e}", unit.name());
                 for (d, n) in &inserted.0 {
                     if let Some(x) = r.drawer.cash.0.iter_mut().find(|(x, _)| x == d) {
                         x.1 -= n;
@@ -5421,20 +5495,86 @@ impl Store {
             });
         };
         let r = self.reg_mut(register)?;
+        let unit = r.cash_unit();
         match r.drawer.take(amount, false) {
             Ok(c) => {
                 r.outlet.merge(&c);
                 log(self, "実行".into());
                 done(format!(
-                    "{} {amount}円を出金しました\n出金ボックスから取り出してください",
-                    kind.label()
+                    "{} {amount}円を出金しました\n{}から取り出してください",
+                    kind.label(),
+                    unit.outlet()
                 ))
             }
             Err(e) => {
+                let e = format!("{}の{e}", unit.name());
                 log(self, format!("失敗：{e}"));
                 Err(e)
             }
         }
+    }
+
+    fn move_cash(
+        &mut self,
+        register: u8,
+        target: u8,
+        d: u32,
+        count: u32,
+        to_changer: bool,
+    ) -> Result<Outcome, String> {
+        self.check_active(register, Action::CashIn)?;
+        self.require_cash_menu(register)?;
+        let r = self.reg(register).ok_or("レジがありません")?;
+        if r.cash_unit() != CashUnit::Drawer {
+            return Err("両替金庫はドロアのレジで扱います".into());
+        }
+        let staff = r.staff.map_or("?", |s| s.account.name);
+        if !self
+            .reg(target)
+            .is_some_and(|t| t.cash_unit() == CashUnit::Changer)
+        {
+            return Err("移す先の自動釣銭機を選んでください".into());
+        }
+        if !is_valid_denomination(d) || d == 2_000 {
+            return Err("使えない金種です".into());
+        }
+        if count == 0 {
+            return Err("枚数を入力してください".into());
+        }
+        let (from, to) = if to_changer {
+            (register, target)
+        } else {
+            (target, register)
+        };
+        let moved = self
+            .reg_mut(from)?
+            .drawer
+            .take_exact(d, count)
+            .map_err(|_| {
+                format!(
+                    "{}の {d}円が {count}枚に足りません",
+                    if to_changer { "両替金庫" } else { "釣銭機" }
+                )
+            })?;
+        self.reg_mut(to)?.drawer.cash.merge(&moved);
+        let kind = if to_changer {
+            CashInKind::ChangerRefill.label()
+        } else {
+            CashOutKind::ChangerCollect.label()
+        };
+        self.audit.push(AuditEntry {
+            at: self.now,
+            register: target,
+            staff,
+            operation: kind,
+            amount: d * count,
+            result: "実行".into(),
+        });
+        done(if to_changer {
+            format!("両替金庫から レジ{target} の釣銭機へ {d}円×{count}枚 を補充しました")
+        } else {
+            format!("レジ{target} の釣銭機から両替金庫へ {d}円×{count}枚 を回収しました")
+        })
     }
 
     fn cash_in(&mut self, register: u8, kind: CashInKind, amount: u32) -> Result<Outcome, String> {
@@ -5629,6 +5769,7 @@ impl Store {
         let total = t.total();
         let inserted = t.inserted.total();
         let settle_in_ms = (t.paying
+            && r.cash_unit() == CashUnit::Changer
             && t.method == Some(PaymentMethod::Cash)
             && r.emoney.is_none()
             && inserted > 0
@@ -5737,6 +5878,19 @@ impl Store {
             },
             mode: r.mode,
             mode_label: r.mode.label(),
+            cash_unit: r.cash_unit(),
+            changers: if r.cash_unit() == CashUnit::Drawer {
+                self.registers
+                    .iter()
+                    .filter(|x| x.cash_unit() == CashUnit::Changer)
+                    .map(|x| ChangerStock {
+                        register: x.id,
+                        cash: x.drawer.cash.0.clone(),
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
             outlet: r.outlet.total(),
             outlet_detail: r.outlet.0.clone(),
             menu: r.menu,
@@ -6035,6 +6189,13 @@ pub struct PointsView {
 
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChangerStock {
+    pub register: u8,
+    pub cash: Vec<(u32, u32)>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RegisterView {
     pub id: u8,
     /// ON の Bell がどれも通じず、呼び出しが誰にも届かない
@@ -6054,6 +6215,10 @@ pub struct RegisterView {
     pub waiting_calls: Vec<CallKind>,
     pub mode: Mode,
     pub mode_label: &'static str,
+    /// 現金の受け持ち（自動釣銭機かドロアか）。ドロアは入金・出金ボックスの代わりに一つの引き出しを出す
+    pub cash_unit: CashUnit,
+    /// ドロアのレジだけ：両替金庫の画面に並べる、ほかのレジの釣銭機の在高
+    pub changers: Vec<ChangerStock>,
     pub outlet: u32,
     pub outlet_detail: Vec<(u32, u32)>,
     pub menu: Option<Menu>,

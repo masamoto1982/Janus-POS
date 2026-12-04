@@ -7,6 +7,7 @@ import logoUrl from "./logo.jpg";
 import { initSplash, openSplash } from "./splash";
 import { type Lang, langOf, localize, resetLangs, toggleLang, trText } from "./i18n";
 import {
+  exchangeReceipt,
   couponCancel,
   couponCancelTarget,
   esc,
@@ -69,6 +70,8 @@ const app = document.getElementById("app")!;
 let sim: PosSimulator;
 let t0 = performance.now();
 let snap: Snapshot;
+/** 開いたことのある両替の段取りのレシートの番号（新しいレシートが出たら開く） */
+let receiptShown: number | null = null;
 const cache = new WeakMap<Element, string>();
 const toastTimers = new Map<string, number>();
 
@@ -291,6 +294,10 @@ function buildSkeleton(): void {
       <div data-region="owner"></div>
       <div data-region="rules-pad"></div>
     </dialog>
+    <dialog class="rules-dlg receipt-dlg" id="receipt-dlg" aria-label="レシート">
+      <div class="dlg-head"><button class="small ghost" data-close-receipt>閉じる</button></div>
+      <div id="receipt-body"></div>
+    </dialog>
     <dialog class="rules-dlg picker-dlg" id="picker-dlg" aria-label="読ませるものを選ぶ">
       <div class="dlg-head"><button class="small ghost" data-close-picker>閉じる</button></div>
       <div id="picker-body"></div>
@@ -473,6 +480,17 @@ document.documentElement.addEventListener("pointerleave", () => hovering.clear()
 
 function render(): void {
   trackFlashes();
+  // 両替の段取りを出力したら、レシートを開く（仕様 13.1）
+  const printed = snap.exchange_plan;
+  if (printed && printed.no !== receiptShown) {
+    receiptShown = printed.no;
+    const dlg = document.getElementById("receipt-dlg") as HTMLDialogElement | null;
+    const body = document.getElementById("receipt-body");
+    if (dlg && body) {
+      body.innerHTML = exchangeReceipt(snap, printed);
+      if (!dlg.open) dlg.showModal();
+    }
+  }
   for (const reg of movedRegs) {
     app.querySelectorAll<HTMLElement>(`[data-screen^="${reg}:"] .screen-main`).forEach((el) => {
       el.scrollTop = 0;
@@ -1228,6 +1246,7 @@ app.addEventListener("click", (e) => {
   }
   if (b.dataset.rpad) return rulesPadKey(b.dataset.rpad);
   if (b.hasAttribute("data-close-rules")) return rulesDlg().close();
+  if (b.hasAttribute("data-close-receipt")) return (document.getElementById("receipt-dlg") as HTMLDialogElement).close();
   if (b.dataset.rulesTab) {
     rulesTab = b.dataset.rulesTab as RulesTab;
     return render();

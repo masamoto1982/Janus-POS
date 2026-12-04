@@ -13,6 +13,11 @@ export type AgeRulesView = { rules: Array<AgeRule>, history: Array<RuleChange>, 
 export type AuditEntry = { at: number, register: number, staff: string, operation: string, amount: number, result: string, };
 
 /**
+ * 金種ごとの在高の目安。`low` を下回るとニアエンプティ、`high` を上回るとニアフル。段取りは `target` に戻す
+ */
+export type Band = { denomination: number, low: number, target: number, high: number, };
+
+/**
  * Bell の端末の種類。据え付け端末と可搬性端末はシミュレーターの「+」で足せる（user 2026-11-24）、ストアコンピューターは一台だけ
  */
 export type BellKind = "fixed" | "handheld" | "store_computer";
@@ -69,7 +74,7 @@ export type Command = { "type": "scan", register: number, side: Side, code: stri
 /**
  * 使うポイント数（how が amount のときだけ）
  */
-points?: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "end_staff_mode", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_floor_call", owner_id: string, password: string, key: string, call: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
+points?: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "end_staff_mode", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "print_exchange_plan", register: number, unavailable?: Array<number>, } | { "type": "run_exchange_plan", register: number, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_floor_call", owner_id: string, password: string, key: string, call: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
 
 export type Confiscated = { name: string, qty: number, };
 
@@ -140,6 +145,32 @@ export type EmoneyKind = "menu" | "charge" | "inquiry";
 
 export type EmoneyView = { kind: EmoneyKind, inserted: number, balance: number | null, };
 
+export type ExchangePlan = { 
+/**
+ * 金庫から用意する棒金（金種, 本数）
+ */
+rods: Array<[number, number]>, 
+/**
+ * 金庫から用意するお札（金種, 枚数）
+ */
+bills: Array<[number, number]>, visits: Array<PlanVisit>, 
+/**
+ * 最後に金庫へ戻すお金（金種, 枚数）。硬貨があればそれが端数
+ */
+to_safe: Array<[number, number]>, 
+/**
+ * 段取りのあとも目安の外に残る（レジ, 金種）
+ */
+unresolved: Array<[number, number]>, 
+/**
+ * 用意できないと指定された棒金の金種
+ */
+unavailable: Array<number>, 
+/**
+ * 一万円札がニアフルのレジ（両替ではなく途中集金で片付ける）
+ */
+pickup: Array<number>, };
+
 /**
  * 作り置きの FF の一回分（FF鮮度管理の一覧）。残りの数は画面に出さないので、売り切れたかどうかだけ持つ
  */
@@ -173,7 +204,7 @@ export type FloorView = { phase: Phase, lines: Array<FloorLine>, coupons: Array<
 
 export type Menu = { screen: MenuScreen, exchange_to: number, };
 
-export type MenuScreen = "top" | "refund" | "emergency" | "deposit" | "expense" | "changer" | "journal" | "waste" | "ff_fresh";
+export type MenuScreen = "top" | "refund" | "emergency" | "deposit" | "expense" | "changer" | "journal" | "waste" | "ff_fresh" | "exchange_plan";
 
 export type Mode = "staff_operated" | "self_operated";
 
@@ -214,6 +245,24 @@ export type Phase = "registering" | "paying";
 export type Pickup = { no: string, amount: number, matched: boolean, wrong: string | null, missing: boolean, };
 
 /**
+ * 受け渡しの一行。入れる行では出どころ、出す行では届け先
+ */
+export type PlanLine = { denomination: number, count: number, 
+/**
+ * 相手のレジ（なければ金庫）
+ */
+register: number | null, 
+/**
+ * 金庫から用意した棒金を崩して入れる
+ */
+rod: boolean, };
+
+/**
+ * 一つのレジでの両替（入れる額と出す額は等しい）
+ */
+export type PlanVisit = { register: number, put_in: Array<PlanLine>, take_out: Array<PlanLine>, };
+
+/**
  * ポイントの使い方：使える分を全部・お支払いの端数（100円未満）・ポイント数を指定
  */
 export type PointsUse = "all" | "fraction" | "amount";
@@ -243,6 +292,27 @@ used: number,
  * お支払い額の端数（100円未満）。ご利用可能なポイントを超えていれば端数では払えない
  */
 fraction: number, };
+
+/**
+ * レシートに出した両替の段取り
+ */
+export type PrintedPlan = { 
+/**
+ * レシートの番号（出し直すたびに増える）
+ */
+no: number, at: number, 
+/**
+ * 出したレジ
+ */
+register: number, 
+/**
+ * 出したスタッフの番号
+ */
+staff: string, plan: ExchangePlan, 
+/**
+ * 両替を実行したレジ
+ */
+done: Array<number>, };
 
 export type Receipt = { no: number, at: number, total: number, method: string, paid: number, change: Cash, change_total: number, items: number, point_card: string | null, 
 /**
@@ -347,7 +417,15 @@ export type Snapshot = { now: number, registers: Array<RegisterView>, bells: Arr
 /**
  * FF鮮度管理で登録した作り置き（古い順）。販売期限の切れた回は、廃棄して残りがなくなるまで残る
  */
-ff_batches: Array<FfBatchView>, floor_nav: Array<NavButtonView>, bell_loss: number, accounts: Array<AccountView>, catalog: Array<CatalogItem>, tax: TaxView, categories: Array<[Category, string]>, emoney_balance: number, };
+ff_batches: Array<FfBatchView>, floor_nav: Array<NavButtonView>, bell_loss: number, accounts: Array<AccountView>, catalog: Array<CatalogItem>, tax: TaxView, categories: Array<[Category, string]>, emoney_balance: number, 
+/**
+ * 最後にレシートに出した両替の段取り
+ */
+exchange_plan: PrintedPlan | null, 
+/**
+ * 釣銭機の在高の目安（ニアエンプティ・ニアフル）
+ */
+cash_bands: Array<Band>, };
 
 export type StaffState = "absent" | "ready";
 

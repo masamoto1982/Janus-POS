@@ -80,6 +80,22 @@ impl Default for Drawer {
 }
 
 impl Drawer {
+    /// シミュレーターの初期在高。レジ1は百円が多く五円・十円が少なく、レジ2は百円が少なく五円が多い
+    /// （両替の段取りのデモ、仕様 13.1）。ほかのレジは既定の在高
+    pub fn for_register(id: u8) -> Drawer {
+        let skew: &[(u32, u32)] = match id {
+            1 => &[(100, 120), (10, 12), (5, 6)],
+            2 => &[(100, 12), (10, 24), (5, 85)],
+            _ => &[],
+        };
+        let mut d = Drawer::default();
+        for &(den, n) in skew {
+            d.cash.0.retain(|e| e.0 != den);
+            d.cash.add(den, n);
+        }
+        d
+    }
+
     pub fn put(&mut self, amount: u32) {
         self.cash.merge(&Cash::from_amount(amount));
     }

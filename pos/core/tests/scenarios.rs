@@ -6577,7 +6577,10 @@ fn store_menu_is_exempt_from_idle_timeout() {
     advance(&mut s, IDLE_REVERT_MS * 2);
     assert!(reg(&s, 1).menu.is_some());
     // 閉じると数え始める
-    ok(&mut s, json!({"type":"open_menu","register":1,"screen":null}));
+    ok(
+        &mut s,
+        json!({"type":"open_menu","register":1,"screen":null}),
+    );
     assert_eq!(reg(&s, 1).idle_revert_in, Some(IDLE_REVERT_MS));
 }
 
@@ -6601,4 +6604,114 @@ fn ff_sell_by_is_spread_per_item() {
     assert_eq!(ff_level(&s, "FF73"), StockLevel::Out);
     // 起動時の在庫がすべて切れる（画面はここで初期化を促す）
     assert!(s.snapshot().ff_batches.iter().all(|b| b.expired));
+}
+
+/// 仕様 13.1：両替の段取りをレシートに出し、レジごとに実行すると、どのレジの在高も目安の範囲に戻る
+#[test]
+fn exchange_plan_evens_out_registers() {
+    let mut s = Store::new(1, 2, 1);
+    let print = json!({"type":"print_exchange_plan","register":1});
+    assert!(
+        run(&mut s, print.clone()).is_err(),
+        "店舗メニューの外では出せない"
+    );
+    login(&mut s, 1);
+    open_staff_menu(&mut s, 1);
+    ok(
+        &mut s,
+        json!({"type":"open_menu","register":1,"screen":"exchange_plan"}),
+    );
+    ok(&mut s, print);
+    let snap = s.snapshot();
+    let printed = snap.exchange_plan.expect("レシート");
+    let plan = &printed.plan;
+    assert!(!plan.visits.is_empty());
+    assert!(plan.unresolved.is_empty(), "{plan:?}");
+    // 金庫に戻すのはお札だけ（硬貨の端数を出さない）
+    assert!(plan.to_safe.iter().all(|(d, _)| *d >= 1000), "{plan:?}");
+    // レジ1は百円をレジ2へ出し、レジ2は五円をレジ1へ出す
+    let gives = |from: u8, d: u32, to: u8| {
+        plan.visits.iter().any(|v| {
+            v.register == from
+                && v.take_out
+                    .iter()
+                    .any(|l| l.denomination == d && l.register == Some(to))
+        })
+    };
+    assert!(gives(1, 100, 2), "{plan:?}");
+    assert!(gives(2, 5, 1), "{plan:?}");
+    let totals: Vec<u32> = s
+        .snapshot()
+        .registers
+        .iter()
+        .map(|r| r.counter.drawer_total)
+        .collect();
+    ok(&mut s, json!({"type":"run_exchange_plan","register":1}));
+    assert!(
+        run(&mut s, json!({"type":"run_exchange_plan","register":1})).is_err(),
+        "一度だけ"
+    );
+    login(&mut s, 2);
+    open_staff_menu(&mut s, 2);
+    ok(&mut s, json!({"type":"run_exchange_plan","register":2}));
+    let snap = s.snapshot();
+    for (r, total) in snap.registers.iter().zip(&totals) {
+        // 両替なので、出金ボックスに出したお金と在高を足すと元の在高
+        assert_eq!(
+            r.counter.drawer_total + r.outlet,
+            *total + inserted(plan, r.id)
+        );
+        for b in &snap.cash_bands {
+            let n = r
+                .counter
+                .drawer
+                .iter()
+                .find(|(d, _)| *d == b.denomination)
+                .map_or(0, |e| e.1);
+            assert!(
+                n >= b.low && n <= b.high,
+                "レジ{} {}円 {n}枚",
+                r.id,
+                b.denomination
+            );
+        }
+    }
+    let ops: Vec<_> = snap.audit.iter().map(|a| a.operation).collect();
+    assert_eq!(ops, vec!["レジ間両替", "レジ間両替"]);
+}
+
+fn inserted(plan: &janus_pos_core::exchange_plan::ExchangePlan, id: u8) -> u32 {
+    plan.visits
+        .iter()
+        .filter(|v| v.register == id)
+        .flat_map(|v| &v.put_in)
+        .map(|l| l.denomination * l.count)
+        .sum()
+}
+
+/// 仕様 13.1：用意できない棒金を指定すると、その棒金を使わない段取りを出し直す
+#[test]
+fn exchange_plan_without_a_rod() {
+    let mut s = Store::new(1, 2, 1);
+    login(&mut s, 1);
+    open_staff_menu(&mut s, 1);
+    ok(&mut s, json!({"type":"print_exchange_plan","register":1}));
+    let first = s.snapshot().exchange_plan.unwrap();
+    assert!(
+        first.plan.rods.iter().any(|(d, _)| *d == 10),
+        "{:?}",
+        first.plan
+    );
+    ok(
+        &mut s,
+        json!({"type":"print_exchange_plan","register":1,"unavailable":[10]}),
+    );
+    let second = s.snapshot().exchange_plan.unwrap();
+    assert_eq!(second.no, first.no + 1);
+    assert!(
+        second.plan.rods.iter().all(|(d, _)| *d != 10),
+        "{:?}",
+        second.plan
+    );
+    assert_eq!(second.plan.unavailable, vec![10]);
 }

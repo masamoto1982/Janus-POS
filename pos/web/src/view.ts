@@ -1,4 +1,7 @@
 import type {
+  Band,
+  PlanLine,
+  PrintedPlan,
   Action,
     ActionState,
   EmoneyKind,
@@ -1225,7 +1228,7 @@ function staffOperatedWelcome(r: RegisterView, side: Side): string {
 export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "counter", snap?: Snapshot): string {
   // 廃棄登録・FF鮮度管理はレジカウンター側に買い物の明細画面を流用し、売り場側は店舗メニュー中と同じ休止中
   const stock = stockEntry(r);
-  if (r.menu && !(stock && side === "counter")) return side === "counter" ? storeMenu(r) : pausedScreen();
+  if (r.menu && !(stock && side === "counter")) return side === "counter" ? storeMenu(r, snap) : pausedScreen();
   const v = r.counter;
   const reg = r.id;
   const a = (n: Action) => find(v.actions, n);
@@ -2052,9 +2055,10 @@ const MENU_LABEL: Record<MenuScreen, string> = {
   journal: "ジャーナル確認",
   waste: "廃棄登録",
   ff_fresh: "FF鮮度管理",
+  exchange_plan: "両替の段取り",
 };
 
-const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "journal", "waste", "ff_fresh"];
+const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "exchange_plan", "journal", "waste", "ff_fresh"];
 
 export function storeMenuUsable(r: RegisterView): boolean {
   // 保留した取引があるあいだも取引中（user 2026-11-21：保留中にヘッダー中央で店舗メニューと呼び鈴が並んだ）
@@ -2066,7 +2070,7 @@ function inTransaction(r: RegisterView): boolean {
   return r.counter.lines.length > 0 || r.counter.coupons.length > 0 || r.counter.phase === "paying" || r.emoney !== null;
 }
 
-export function storeMenu(r: RegisterView): string {
+export function storeMenu(r: RegisterView, snap?: Snapshot): string {
   const v = r.counter;
   const reg = r.id;
   const m = r.menu!;
@@ -2122,7 +2126,82 @@ export function storeMenu(r: RegisterView): string {
         <p class="muted">両替する金額を<b>「入金」ボックス</b>に入れて Enter を押してください<br>同じ額を ${m.exchange_to.toLocaleString()}円 で<b>「出金」ボックス</b>に出します</p>
         <p class="muted">釣銭機の ${m.exchange_to.toLocaleString()}円：残り ${have(m.exchange_to)} 枚　在高 ${yen(v.drawer_total)}</p>`);
     }
+    case "exchange_plan":
+      return screen(exchangePlanScreen(r, snap));
   }
+}
+
+/** 棒金のある硬貨（core exchange_plan::ROD_COINS） */
+const ROD_COINS = [500, 100, 50, 10, 5, 1];
+
+const drawerOf = (r: RegisterView, d: number): number => r.counter.drawer.find(([x]) => x === d)?.[1] ?? 0;
+
+/** 仕様 13.1：両替の段取り。全レジ×金種の在高の一覧（ニアエンプティ・ニアフルに印）、用意できない棒金の指定、レシートへの出力、このレジの分の実行 */
+function exchangePlanScreen(r: RegisterView, snap?: Snapshot): string {
+  const reg = r.id;
+  const regs = snap?.registers ?? [r];
+  const bands = snap?.cash_bands ?? [];
+  const printed = snap?.exchange_plan ?? null;
+  const off = printed?.plan.unavailable ?? [];
+  const cin = find(r.counter.actions, "cash_in");
+  const cell = (x: RegisterView, b: Band): string => {
+    const n = drawerOf(x, b.denomination);
+    const lv = n < b.low ? "low" : n > b.high ? "high" : "";
+    return `<td class="${lv}">${n}${lv ? `<small>${lv === "low" ? "少" : "多"}</small>` : ""}</td>`;
+  };
+  const table = `<table class="cash-table"><thead><tr><th>金種</th>${regs.map((x) => `<th>レジ${x.id}</th>`).join("")}<th class="muted">目安</th></tr></thead><tbody>${bands
+    .map((b) => `<tr><th>${b.denomination.toLocaleString()}円</th>${regs.map((x) => cell(x, b)).join("")}<td class="muted">${b.low}〜${b.high}</td></tr>`)
+    .join("")}</tbody></table>`;
+  const toggle = (d: number): Command => ({
+    type: "print_exchange_plan",
+    register: reg,
+    unavailable: off.includes(d) ? off.filter((x) => x !== d) : [...off, d],
+  });
+  const rods = ROD_COINS.map((d) => btn(`${d.toLocaleString()}円`, toggle(d), cin, `seg small ${off.includes(d) ? "on" : ""}`)).join("");
+  const mine = printed?.plan.visits.some((x) => x.register === reg) ?? false;
+  const done = printed?.done.includes(reg) ?? false;
+  const run = mine
+    ? btn(done ? `レジ${reg}は実行済み` : `レジ${reg}の両替を実行`, { type: "run_exchange_plan", register: reg }, done ? { allowed: false, reason: "このレジの両替は実行済みです" } : cin, "primary")
+    : "";
+  return `<b class="big">${MENU_LABEL.exchange_plan}</b>
+    ${table}
+    <p class="muted">用意できない棒金を選ぶと、段取りを出し直します</p>
+    <div class="row wrap center rod-row" data-law>${rods}</div>
+    <div class="menu-form plan-actions" data-law>${btn("レシートに出力", { type: "print_exchange_plan", register: reg, unavailable: off }, cin, "primary")}${run}</div>`;
+}
+
+const yenOf = (d: number): string => `${d.toLocaleString()}円`;
+
+/** 仕様 13.1：両替の段取りのレシート（金庫からの用意 → レジを回る順の入れる・出す → 金庫へ戻す） */
+export function exchangeReceipt(snap: Snapshot, p: PrintedPlan): string {
+  const plan = p.plan;
+  const peer = (l: PlanLine, dir: "from" | "to"): string =>
+    l.rod ? "棒金から" : l.register !== null ? (dir === "from" ? `レジ${l.register}から` : `レジ${l.register}へ`) : dir === "from" ? "金庫から" : "金庫へ";
+  const lines = (label: string, ls: PlanLine[], dir: "from" | "to"): string =>
+    ls.length
+      ? `<div class="rc-act"><span class="rc-verb">${label}</span><ul>${ls.map((l) => `<li><span>${yenOf(l.denomination)}×${l.count}</span><span>${peer(l, dir)}</span></li>`).join("")}</ul></div>`
+      : "";
+  const pairs = (ps: [number, number][], rod = false): string =>
+    `<ul>${ps.map(([d, n]) => `<li><span>${yenOf(d)}${rod ? " 棒金" : ""}</span><span>${rod ? `${n}本（${n * 50}枚）` : `${n}枚`}</span></li>`).join("")}</ul>`;
+  let step = 0;
+  const head = (t: string): string => `<h4><span class="rc-no">${++step}</span>${t}</h4>`;
+  const prep = plan.rods.length || plan.bills.length ? `<section>${head("金庫から用意")}${plan.rods.length ? pairs(plan.rods, true) : ""}${plan.bills.length ? pairs(plan.bills) : ""}</section>` : "";
+  const visits = plan.visits
+    .map((v) => `<section>${head(`レジ${v.register}`)}${lines("入れる", v.put_in, "from")}${lines("出す", v.take_out, "to")}</section>`)
+    .join("");
+  const loose = plan.to_safe.filter(([d]) => d < 1000);
+  const back = plan.to_safe.length ? `<section>${head("金庫へ戻す")}${pairs(plan.to_safe)}</section>` : "";
+  const notes = [
+    plan.visits.length ? (loose.length ? `端数：${loose.map(([d, n]) => `${yenOf(d)}×${n}`).join("、")}` : "端数：なし") : "どのレジの在高も目安の範囲にあります",
+    ...(plan.unavailable.length ? [`用意できない棒金：${plan.unavailable.map(yenOf).join("、")}`] : []),
+    ...(plan.unresolved.length ? [`目安に戻らない：${plan.unresolved.map(([reg, d]) => `レジ${reg} ${yenOf(d)}`).join("、")}`] : []),
+    ...(plan.pickup.length ? [`一万円札が多い：${plan.pickup.map((reg) => `レジ${reg}`).join("、")}（途中集金で）`] : []),
+  ];
+  return `<div class="receipt"><p class="rc-title">両替の段取り</p>
+    <p class="rc-meta"><span>No.${p.no}</span><span>${simClock(snap, p.at)}</span></p>
+    <p class="rc-meta"><span>レジ${p.register}</span><span>担当：スタッフ${esc(p.staff)}</span></p>
+    ${prep}${visits}${back}
+    <div class="rc-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div></div>`;
 }
 
 export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "floor"): string {

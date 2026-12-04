@@ -837,6 +837,7 @@ impl Store {
                 .point_balances
                 .unwrap_or_else(super::initial_point_balances),
             ticket_queue: s.ticket_queue.into_iter().collect(),
+            exchange: None,
         };
         store.issue_next_tickets();
         Ok(store)

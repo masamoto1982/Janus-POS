@@ -5,6 +5,7 @@ pub mod bell;
 pub mod calls;
 pub mod cash;
 pub mod catalog;
+pub mod exchange_plan;
 pub mod parcel;
 pub mod rng;
 pub mod store;

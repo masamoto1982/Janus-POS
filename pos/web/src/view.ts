@@ -2055,7 +2055,7 @@ const MENU_LABEL: Record<MenuScreen, string> = {
   journal: "ジャーナル確認",
   waste: "廃棄登録",
   ff_fresh: "FF鮮度管理",
-  exchange_plan: "両替の段取り",
+  exchange_plan: "釣銭管理",
 };
 
 const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "exchange_plan", "journal", "waste", "ff_fresh"];

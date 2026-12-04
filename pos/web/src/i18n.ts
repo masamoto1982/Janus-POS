@@ -499,6 +499,7 @@ const DICT: Record<string, string> = {
   経費支出: "Expense",
   "自動釣銭機（両替）": "Change machine (exchange)",
   両替の段取り: "Exchange plan",
+  釣銭管理: "Change management",
   金種: "Denomination",
   目安: "Range",
   レシートに出力: "Print receipt",

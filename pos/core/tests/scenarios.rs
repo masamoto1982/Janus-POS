@@ -6629,8 +6629,18 @@ fn exchange_plan_evens_out_registers() {
     assert!(!plan.visits.is_empty());
     assert!(plan.unresolved.is_empty(), "{plan:?}");
     // 金庫に戻すのはお札だけ（硬貨の端数を出さない）
-    assert!(plan.to_safe.iter().all(|(d, _)| *d >= 1000), "{plan:?}");
-    // レジ1は百円をレジ2へ出し、レジ2は五円をレジ1へ出す
+    assert!(plan.loose().is_empty(), "{plan:?}");
+    // 自動釣銭機は入れた額と同じ額を出す：どのレジも先に入れて、同じ額を出す
+    for v in &plan.visits {
+        let sum = |ls: &Vec<janus_pos_core::exchange_plan::PlanLine>| -> u64 {
+            ls.iter()
+                .map(|l| l.denomination as u64 * l.count as u64)
+                .sum()
+        };
+        assert!(!v.put_in.is_empty(), "出すだけの手順はない {plan:?}");
+        assert_eq!(sum(&v.put_in), sum(&v.take_out), "{plan:?}");
+    }
+    // レジ1は百円をレジ2へ出し、レジ2は五円を出す（レジ1が先に金庫から借りて入れた五円は金庫へ戻る）
     let gives = |from: u8, d: u32, to: u8| {
         plan.visits.iter().any(|v| {
             v.register == from
@@ -6640,7 +6650,15 @@ fn exchange_plan_evens_out_registers() {
         })
     };
     assert!(gives(1, 100, 2), "{plan:?}");
-    assert!(gives(2, 5, 1), "{plan:?}");
+    let moves = |r: u8, d: u32, put: bool| {
+        plan.visits.iter().any(|v| {
+            v.register == r
+                && (if put { &v.put_in } else { &v.take_out })
+                    .iter()
+                    .any(|l| l.denomination == d)
+        })
+    };
+    assert!(moves(1, 5, true) && moves(2, 5, false), "{plan:?}");
     for r in &snap.registers {
         // 両替なので、入れる額と出す額が等しい
         let outs: u32 = plan
@@ -6708,4 +6726,18 @@ fn exchange_plan_without_a_rod() {
         second.plan
     );
     assert_eq!(second.plan.unavailable, vec![10]);
+}
+
+/// 仕様 13.1：最初に回るのは釣銭管理を開いたレジ（店舗メニューを開けた＝接客中ではない）
+#[test]
+fn exchange_plan_starts_at_the_opener() {
+    for r in [1u8, 2] {
+        let mut s = Store::new(1, 2, 1);
+        login(&mut s, r);
+        open_staff_menu(&mut s, r);
+        ok(&mut s, json!({"type":"print_exchange_plan","register":r}));
+        let printed = s.snapshot().exchange_plan.unwrap();
+        assert_eq!(printed.plan.visits[0].register, r, "{:?}", printed.plan);
+        assert!(printed.plan.loose().is_empty(), "{:?}", printed.plan);
+    }
 }

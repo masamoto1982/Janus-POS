@@ -6727,3 +6727,17 @@ fn exchange_plan_without_a_rod() {
     );
     assert_eq!(second.plan.unavailable, vec![10]);
 }
+
+/// 仕様 13.1：最初に回るのは釣銭管理を開いたレジ（店舗メニューを開けた＝接客中ではない）
+#[test]
+fn exchange_plan_starts_at_the_opener() {
+    for r in [1u8, 2] {
+        let mut s = Store::new(1, 2, 1);
+        login(&mut s, r);
+        open_staff_menu(&mut s, r);
+        ok(&mut s, json!({"type":"print_exchange_plan","register":r}));
+        let printed = s.snapshot().exchange_plan.unwrap();
+        assert_eq!(printed.plan.visits[0].register, r, "{:?}", printed.plan);
+        assert!(printed.plan.loose().is_empty(), "{:?}", printed.plan);
+    }
+}

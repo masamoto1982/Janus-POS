@@ -202,6 +202,11 @@ pub const SAFE_DENOMS: [u32; 8] = [5_000, 1_000, 500, 100, 50, 10, 5, 1];
 
 /// 段取りを組み立てる。`drawers` は（レジ番号, 在高）、`unavailable` は金庫に用意できない金種（硬貨は棒金、お札は札）
 pub fn plan(drawers: &[(u8, Cash)], unavailable: &[u32]) -> ExchangePlan {
+    plan_from(drawers, unavailable, None)
+}
+
+/// 段取りを組み立てる。`first` のレジ（釣銭管理を開いたレジ＝接客中ではない）から回る
+pub fn plan_from(drawers: &[(u8, Cash)], unavailable: &[u32], first: Option<u8>) -> ExchangePlan {
     let start: Vec<Counts> = drawers.iter().map(|(_, c)| counts(c)).collect();
     let mut unavailable: Vec<u32> = unavailable
         .iter()
@@ -262,7 +267,7 @@ pub fn plan(drawers: &[(u8, Cash)], unavailable: &[u32]) -> ExchangePlan {
         }
     }
     let best = best.expect("少なくとも一つの案");
-    route(drawers, &start, &best, unavailable)
+    route(drawers, &start, &best, unavailable, first)
 }
 
 fn trial(start: &[Counts], rods: [u32; 6], unavailable: &[u32]) -> Trial {
@@ -518,6 +523,7 @@ fn route(
     start: &[Counts],
     t: &Trial,
     unavailable: Vec<u32>,
+    first: Option<u8>,
 ) -> ExchangePlan {
     let n = drawers.len();
     let ids: Vec<u8> = drawers.iter().map(|(id, _)| *id).collect();
@@ -574,9 +580,16 @@ fn route(
     while !pending.is_empty() {
         // 自動釣銭機は入れた額と同じ額を出す：どのレジも先に入れてから出す。
         // 入れる硬貨が手元にそろうレジから回り、そろわなければ金庫から一時的に借りて入れる（借りた分はあとで金庫へ戻る）
-        let p = pending
-            .iter()
-            .position(|&r| short(&chunks, &rods_left, r) == 0)
+        // 最初は釣銭管理を開いたレジ（店舗メニューを開けた＝接客中ではない）
+        let opener = first
+            .filter(|_| visits.is_empty())
+            .and_then(|id| pending.iter().position(|&r| ids[r] == id));
+        let p = opener
+            .or_else(|| {
+                pending
+                    .iter()
+                    .position(|&r| short(&chunks, &rods_left, r) == 0)
+            })
             .unwrap_or_else(|| {
                 (0..pending.len())
                     .min_by_key(|&p| loan(&chunks, &rods_left, pending[p]))
@@ -800,6 +813,20 @@ mod tests {
             for b in BANDS {
                 assert_eq!(b.level(c.of(b.denomination)), Level::Normal, "{b:?} {c:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_opener_goes_first() {
+        let d = vec![
+            (1, drawer(&[(100, 140), (5, 4)])),
+            (2, drawer(&[(100, 6), (5, 95)])),
+        ];
+        for first in [1, 2] {
+            let p = plan_from(&d, &[], Some(first));
+            check(&d, &p);
+            assert_eq!(p.visits[0].register, first, "{p:#?}");
+            assert!(p.loose().is_empty(), "端数なし {p:#?}");
         }
     }
 

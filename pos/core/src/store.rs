@@ -5485,7 +5485,7 @@ impl Store {
             .iter()
             .map(|r| (r.id, r.drawer.cash.clone()))
             .collect();
-        let plan = exchange_plan::plan(&drawers, &unavailable);
+        let plan = exchange_plan::plan_from(&drawers, &unavailable, Some(register));
         let staff = self
             .reg(register)
             .and_then(|r| r.staff)

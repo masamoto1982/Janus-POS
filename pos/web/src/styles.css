@@ -1095,6 +1095,11 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .splash-step-text strong { font-size: var(--text-lg); }
 /* 右クリック（長押し）する先と操作に下線（user 2026-11-23）。決済の案内の機器名と同じ引き方 */
 .splash-step-text u { text-decoration: underline; text-decoration-thickness: 0.1em; text-underline-offset: 0.18em; }
+/* 非常事態モードのデモの注意（user 2026-12-05）：非常事態の画面と同じ組み合わせ＝やわらかい黄の地に赤の大テキスト・オレンジの小テキスト */
+.splash-caution { width: 100%; box-sizing: border-box; margin: 0; padding: 12px 16px; border-radius: 8px; background: var(--alert-bg); display: grid; gap: 4px; text-align: left; text-wrap: pretty; opacity: 0; transition: opacity .5s ease; }
+.splash-detail-visible .splash-caution { opacity: 1; }
+.splash-caution strong { font-size: var(--text-lg); color: var(--alert-ink); }
+.splash-caution span { font-size: var(--text-sm); color: var(--alert-note); }
 .splash-hint { margin: 0; font-size: var(--text-sm); color: var(--muted); line-height: 1.7; }
 .splash-lead { text-wrap: pretty; word-break: keep-all; overflow-wrap: anywhere; }
 .splash-step-text { text-wrap: pretty; }
@@ -1107,6 +1112,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   .splash-howto-head { margin-bottom: 6px; }
   .splash-steps { gap: 6px; }
   .splash-step { padding: 8px 10px; gap: 10px; }
+  .splash-caution { padding: 8px 10px; }
   .splash-step-no { width: 28px; height: 28px; }
 }
 /* 動きを減らす設定ではすべて一度に出す */

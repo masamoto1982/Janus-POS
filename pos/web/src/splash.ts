@@ -36,6 +36,13 @@ export function howToSteps(touch: boolean, mobile = false): readonly HowToStep[]
   ];
 }
 
+/** 非常事態モードのデモの注意（user 2026-12-05：緊迫感のある音・画面になり驚く人がいるかもしれないので先に知らせる）。
+    回数・時間はコアの EMERGENCY_PRESSES・EMERGENCY_WINDOW_MS と同じ。シミュレーターまわりの文言なので英訳しない */
+export const EMERGENCY_CAUTION = [
+  "呼び鈴を3分以内に30回以上押すか、3分押し続けると、非常事態モードのデモが始まります",
+  "緊迫感のある音と画面に切り替わるのでご注意ください",
+] as const;
+
 function markSeen(): void {
   try {
     sessionStorage.setItem(SESSION_KEY, "1");
@@ -76,6 +83,7 @@ function build(): HTMLElement {
           ).join("")}
         </ol>
       </section>
+      <p class="splash-caution"><strong>${esc(EMERGENCY_CAUTION[0])}</strong><span>${esc(EMERGENCY_CAUTION[1])}</span></p>
       <p class="splash-hint">${touch ? "タップ" : "クリック"}でデモンストレーションを開始します</p>
     </div>`;
   return el;

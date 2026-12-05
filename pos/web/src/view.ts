@@ -2199,7 +2199,7 @@ export function exchangeReceiptText(snap: Snapshot, p: PrintedPlan): string {
   if (plan.rods.length || plan.bills.length) {
     head("金庫から用意");
     plan.rods.forEach(([d, n]) => out.push(`  ${yenOf(d)} 棒金 ${n}本（${n * 50}枚）`));
-    plan.bills.forEach(([d, n]) => out.push(`  ${yenOf(d)} ${n}枚`));
+    plan.bills.forEach(([d, n]) => out.push(`  ${yenOf(d)} ${n}枚${plan.to_safe.some(([x]) => x === d) ? "（あとで金庫へ戻る）" : ""}`));
   }
   for (const v of plan.visits) {
     head(`レジ${v.register}`);
@@ -2210,7 +2210,8 @@ export function exchangeReceiptText(snap: Snapshot, p: PrintedPlan): string {
     head("金庫へ戻す");
     plan.to_safe.forEach(([d, n]) => out.push(`  ${yenOf(d)} ${n}枚`));
   }
-  const loose = plan.to_safe.filter(([d]) => d < 1000);
+  const lent = (d: number): number => plan.bills.find(([x]) => x === d)?.[1] ?? 0;
+  const loose = plan.to_safe.filter(([d]) => d < 1000).map(([d, n]): [number, number] => [d, n - lent(d)]).filter(([, n]) => n > 0);
   out.push(RC_RULE);
   out.push(plan.visits.length ? (loose.length ? `端数：${loose.map(([d, n]) => `${yenOf(d)}×${n}`).join("、")}` : "端数：なし") : "どのレジの在高も目安の範囲にあります");
   if (plan.unavailable.length) out.push(`用意できない：${plan.unavailable.map((d) => `${yenOf(d)}${d >= 1000 ? "札" : "棒金"}`).join("、")}`);

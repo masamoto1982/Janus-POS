@@ -129,6 +129,18 @@ pub struct ExchangePlan {
 }
 
 impl ExchangePlan {
+    /// 金庫へ戻す硬貨のうち、金庫から借りた分を除いたもの（端数）
+    pub fn loose(&self) -> Vec<(u32, u32)> {
+        self.to_safe
+            .iter()
+            .filter(|(d, _)| *d < 1_000)
+            .filter_map(|&(d, n)| {
+                let lent = self.bills.iter().find(|(x, _)| *x == d).map_or(0, |b| b.1);
+                (n > lent).then_some((d, n - lent))
+            })
+            .collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.visits.is_empty() && self.pickup.is_empty()
     }
@@ -522,7 +534,6 @@ fn route(
     // 出したお金の届け先：（訪問の番号, 金種の位置, 枚数, 届け先のレジ）
     let mut sent: Vec<(usize, usize, i64, u8)> = Vec::new();
     let mut float: Counts = [0; 9];
-    let mut pending_in: Vec<usize> = Vec::new();
     let mut pending: Vec<usize> = (0..n)
         .filter(|&r| delta[r].iter().any(|&x| x != 0))
         .collect();
@@ -531,77 +542,80 @@ fn route(
         .copied()
         .chain(unavailable.iter().copied().filter(|d| *d >= 1_000))
         .collect();
+    let missing =
+        |chunks: &Vec<(usize, usize, i64)>, rods_left: &Counts, r: usize, d: u32| -> i64 {
+            let i = idx(d);
+            let have: i64 =
+                chunks.iter().filter(|c| c.1 == i).map(|c| c.2).sum::<i64>() + rods_left[i];
+            (delta[r][i].max(0) - have).max(0)
+        };
     let short = |chunks: &Vec<(usize, usize, i64)>, rods_left: &Counts, r: usize| -> i64 {
         waits
             .iter()
+            .map(|&d| missing(chunks, rods_left, r, d))
+            .sum()
+    };
+    // 金庫から一時的に借りて入れる重さ：お札は軽く、硬貨は枚数、用意できない金種は避ける
+    let loan = |chunks: &Vec<(usize, usize, i64)>, rods_left: &Counts, r: usize| -> i64 {
+        waits
+            .iter()
             .map(|&d| {
-                let i = idx(d);
-                let have: i64 =
-                    chunks.iter().filter(|c| c.1 == i).map(|c| c.2).sum::<i64>() + rods_left[i];
-                (delta[r][i].max(0) - have).max(0)
+                let k = missing(chunks, rods_left, r, d);
+                if unavailable.contains(&d) {
+                    k * 1_000_000
+                } else if d >= 1_000 {
+                    0
+                } else {
+                    k
+                }
             })
             .sum()
     };
-    while !pending.is_empty() || !pending_in.is_empty() {
-        // 入れる硬貨が手元にそろうレジから回る（入れて出す）。先に出すだけ済ませたレジの、入れる番も同じ
-        let (r, put, take) = if let Some(p) = pending_in
+    while !pending.is_empty() {
+        // 自動釣銭機は入れた額と同じ額を出す：どのレジも先に入れてから出す。
+        // 入れる硬貨が手元にそろうレジから回り、そろわなければ金庫から一時的に借りて入れる（借りた分はあとで金庫へ戻る）
+        let p = pending
             .iter()
             .position(|&r| short(&chunks, &rods_left, r) == 0)
-        {
-            (pending_in.remove(p), true, false)
-        } else if let Some(p) = pending
-            .iter()
-            .position(|&r| short(&chunks, &rods_left, r) == 0)
-        {
-            (pending.remove(p), true, true)
-        } else if let Some(p) =
-            (0..pending.len()).min_by_key(|&p| short(&chunks, &rods_left, pending[p]))
-        {
-            // どのレジも入れる硬貨がそろわない：足りない硬貨の少ないレジで先に出すだけを済ませ、入れるのは後で
-            let r = pending.remove(p);
-            pending_in.push(r);
-            (r, false, true)
-        } else {
-            // 出すレジが残っていないのにそろわない（起きない）：棒金・金庫から入れる
-            (pending_in.remove(0), true, false)
-        };
+            .unwrap_or_else(|| {
+                (0..pending.len())
+                    .min_by_key(|&p| loan(&chunks, &rods_left, pending[p]))
+                    .unwrap_or(0)
+            });
+        let r = pending.remove(p);
         let vi = visits.len();
         let mut visit = PlanVisit {
             register: ids[r],
             put_in: Vec::new(),
             take_out: Vec::new(),
         };
-        if put {
-            for (i, b) in BANDS.iter().enumerate() {
-                let mut need = delta[r][i].max(0);
-                for c in chunks.iter_mut().filter(|c| c.1 == i && c.2 > 0) {
-                    if need == 0 {
-                        break;
-                    }
-                    let k = need.min(c.2);
-                    c.2 -= k;
-                    need -= k;
-                    let from = visits[c.0].register;
-                    sent.push((c.0, i, k, ids[r]));
-                    add_line(&mut visit.put_in, b.denomination, k, Some(from), false);
+        for (i, b) in BANDS.iter().enumerate() {
+            let mut need = delta[r][i].max(0);
+            for c in chunks.iter_mut().filter(|c| c.1 == i && c.2 > 0) {
+                if need == 0 {
+                    break;
                 }
-                if need > 0 && rods_left[i] > 0 {
-                    let k = need.min(rods_left[i]);
-                    rods_left[i] -= k;
-                    need -= k;
-                    add_line(&mut visit.put_in, b.denomination, k, None, true);
-                }
-                if need > 0 {
-                    float[i] += need;
-                    add_line(&mut visit.put_in, b.denomination, need, None, false);
-                }
+                let k = need.min(c.2);
+                c.2 -= k;
+                need -= k;
+                let from = visits[c.0].register;
+                sent.push((c.0, i, k, ids[r]));
+                add_line(&mut visit.put_in, b.denomination, k, Some(from), false);
+            }
+            if need > 0 && rods_left[i] > 0 {
+                let k = need.min(rods_left[i]);
+                rods_left[i] -= k;
+                need -= k;
+                add_line(&mut visit.put_in, b.denomination, k, None, true);
+            }
+            if need > 0 {
+                float[i] += need;
+                add_line(&mut visit.put_in, b.denomination, need, None, false);
             }
         }
-        if take {
-            for (i, &x) in delta[r].iter().enumerate() {
-                if x < 0 {
-                    chunks.push((vi, i, -x));
-                }
+        for (i, &x) in delta[r].iter().enumerate() {
+            if x < 0 {
+                chunks.push((vi, i, -x));
             }
         }
         visits.push(visit);
@@ -723,7 +737,16 @@ mod tests {
     }
 
     fn check(drawers: &[(u8, Cash)], p: &ExchangePlan) -> Vec<(u8, Cash)> {
-        // レジごとに入れた額と出した額が等しい
+        // 自動釣銭機は入れた額と同じ額を出す：一つひとつの手順で先に入れ、同じ額を出す
+        for v in &p.visits {
+            assert!(!v.put_in.is_empty(), "出すだけの手順 {p:#?}");
+            assert_eq!(
+                value(&v.put_in),
+                value(&v.take_out),
+                "レジ{}の手順 {p:#?}",
+                v.register
+            );
+        }
         for (id, _) in drawers {
             let ins: u64 = p
                 .visits
@@ -772,7 +795,7 @@ mod tests {
         let p = plan(&d, &[]);
         let after = check(&d, &p);
         assert!(p.unresolved.is_empty(), "{p:#?}");
-        assert!(p.to_safe.iter().all(|(d, _)| *d >= 1000), "端数なし {p:#?}");
+        assert!(p.loose().is_empty(), "端数なし {p:#?}");
         for (_, c) in &after {
             for b in BANDS {
                 assert_eq!(b.level(c.of(b.denomination)), Level::Normal, "{b:?} {c:?}");
@@ -790,7 +813,7 @@ mod tests {
         check(&d, &p);
         assert!(p.rods.iter().any(|(d, _)| *d == 100), "{p:#?}");
         assert!(p.unresolved.is_empty(), "{p:#?}");
-        assert!(p.to_safe.iter().all(|(d, _)| *d >= 1000), "端数なし {p:#?}");
+        assert!(p.loose().is_empty(), "端数なし {p:#?}");
     }
 
     #[test]

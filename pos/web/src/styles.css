@@ -185,6 +185,8 @@ button { touch-action: manipulation; }
 .ff-open-foot { flex: none; display: flex; justify-content: center; align-items: center; gap: var(--gap); height: var(--head-h); padding: 0 var(--s11, 8px);
   background: var(--tier-deep); border-top: var(--s17, 1px) solid var(--border); }
 .screen:has(.ff-open-foot) .screen-items { background: var(--screen-bg); }
+/* FF・金券・たばこの呼び出し中にふだんの四段目・五段目へ戻したあいだは、両方の段を呼び出し中の最下段と同じ黄で点滅させる（user 2026-12-07） */
+.screen.nav-calling .ff-open-foot, .screen.nav-calling .screen-items { background: color-mix(in oklch, var(--call-soft) calc(var(--blink-on) * 100%), var(--alert-bg)); }
 /* 幅は law.ts の fitText が文字＋余白＋枠で決める（一文字差は同じ幅）。角の丸みも fitText が高さ÷4 にする（user 2026-11-26） */
 .screen .ff-open-foot button { box-sizing: border-box; height: var(--btn-md-h); padding: 0 var(--s15, 2px); font-size: var(--text-sm); line-height: 1; border-radius: var(--shape-soft); }
 /* FF の単品の群が主役で段の中央。ページ送りの「<」「>」は向きのある脇役で、隠れたページがある側の縁（レイアウトの法則）。

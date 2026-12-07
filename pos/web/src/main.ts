@@ -59,6 +59,9 @@ import {
   sharedScreen,
   REJECT_SHOW_MS,
   rejectFlash,
+  CALL_FLASH,
+  CALL_FLASH_MS,
+  navCallRaised,
   shownOnScreen,
   allFfExpired,
 } from "./view";
@@ -920,19 +923,23 @@ const OWN_ERROR = new Set(["parcel_length", "parcel_size", "parcel_postal", "par
 /** レジが受け付けなかった理由を、操作した側の登録画面の中央に一瞬だけ重ねる（user 2026-11-18〜19）。
  *  登録画面の最上部に赤褐色の一行を出す形（旧 B-2）は全廃した。背後の登録画面はぼかして読めなくする。
  *  案内は画面の描き直しの外に置くので、表示中に画面が変わっても最後まで出る。ポインターは素通しにし、表示中もすべての操作を受け付ける */
-function flashRejection(reg: number, side: Side, reason: string, done = false): void {
+function flashRejection(reg: number, side: Side, reason: string, tone: "reject" | "done" | "call" = "reject"): void {
   const body = app.querySelector(`[data-region="${side}-${reg}"]`)?.parentElement;
   if (!body) return;
   body.querySelector(".reject-flash")?.remove();
+  const ms = tone === "call" ? CALL_FLASH_MS : REJECT_SHOW_MS;
   const el = document.createElement("div");
-  el.className = done ? "reject-flash done" : "reject-flash";
+  el.className = tone === "reject" ? "reject-flash" : `reject-flash ${tone}`;
   el.setAttribute("role", "alert");
-  el.style.setProperty("--flash-ms", `${REJECT_SHOW_MS}ms`);
+  el.style.setProperty("--flash-ms", `${ms}ms`);
   el.innerHTML = rejectFlash(langOf(reg, side) === "ja" ? reason : trText(reason));
   body.append(el);
   el.addEventListener("animationend", () => el.remove());
-  window.setTimeout(() => el.remove(), REJECT_SHOW_MS + 200);
+  window.setTimeout(() => el.remove(), ms + 200);
 }
+
+/** その台の応答のない呼び出し */
+const waitingOf = (s: Snapshot, reg: number): string[] => s.registers.find((x) => x.id === reg)?.waiting_calls ?? [];
 
 /** quiet：理由をテンキーの中など呼び出し元で出すときは、登録画面に重ねない */
 function send(cmd: Command, quiet = false): boolean {
@@ -952,8 +959,16 @@ function send(cmd: Command, quiet = false): boolean {
   // 最下段の FF ボタンで取り消したときも一度きり（user 2026-11-21）
   if (cmd.type === "cancel_item") cancelAsk.delete(cmd.register);
   sim.tick(performance.now() - t0);
+  const callReg = cmd.type === "ff_button" || cmd.type === "call_staff" || cmd.type === "register_ff" ? cmd.register : null;
+  const callBefore = callReg !== null ? waitingOf(JSON.parse(sim.snapshot()) as Snapshot, callReg) : [];
   const res = JSON.parse(sim.dispatch(JSON.stringify(cmd))) as { ok: boolean; message?: string; error?: string };
   lastError = res.ok ? undefined : res.error;
+  // セルフ操作モードの売り場側で FF・金券などのボタンから呼び出しが立った瞬間、ほかの商品のスキャンを続けるよう促す（user 2026-12-07）
+  if (res.ok && callReg !== null) {
+    const after = JSON.parse(sim.snapshot()) as Snapshot;
+    const mode = after.registers.find((x) => x.id === callReg)?.mode ?? "";
+    if (navCallRaised(cmd, mode, callBefore, waitingOf(after, callReg))) flashRejection(callReg, "floor", CALL_FLASH, "call");
+  }
   // FF のお渡し照合が済んでも仮登録のたばこが残っていれば、続けてたばこの本登録の画面を開く（確認の画面は分けるが流れは一続き）
   if (res.ok && cmd.type === "check_ff" && cmd.side === "counter" && ffVerifying.has(`${cmd.register}:counter`)) {
     const lines = (JSON.parse(sim.snapshot()) as Snapshot).registers.find((x) => x.id === cmd.register)?.counter.lines ?? [];
@@ -962,7 +977,7 @@ function send(cmd: Command, quiet = false): boolean {
   // 取引を取り消して保留した取引に戻ったときも、取消しの画面は閉じる（戻った取引に持ち越さない）
   if (res.ok && cmd.type === "void_transaction") cancelAsk.delete(cmd.register);
   // 取り消せたら、登録済みだったことを操作した側の登録画面の中央に一瞬だけ知らせる
-  if (res.ok && cmd.type === "cancel_item" && res.message) flashRejection(cmd.register, cmd.side, res.message, true);
+  if (res.ok && cmd.type === "cancel_item" && res.message) flashRejection(cmd.register, cmd.side, res.message, "done");
   // 数量 0 の確認で「はい」：取り除いた品名と点数をしばらく見せてから明細に戻る（お渡し済みの FF は回収の案内に任せる）
   if (cmd.type === "set_qty" && cmd.qty === 0) {
     const key = `${cmd.register}:${cmd.side}`;

@@ -757,6 +757,7 @@ const REJECT_EN: Record<string, string> = {
   "荷物の料金は、サイズと届け先の郵便番号で決まります": "The parcel fee depends on its size and postal code",
   "荷物の照合と引き渡しは、スタッフがログインしてから行います": "Staff match and hand over parcels after logging in",
   "会計を分けてください\nお荷物同士なら、何個でも一緒に会計できます": "Please pay separately\nAny number of parcels can be paid together",
+  "スタッフを呼び出しています\nほかにお求めの商品があれば、続けてスキャンしてください": "Calling a staff member\nPlease keep scanning any other items you are buying",
   "販売期限切れの商品があります": "There is an item past its sell-by date",
   "金額を入力してください": "Enter an amount",
   "釣銭機の在高が不足しています": "The change machine is short of change",

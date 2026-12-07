@@ -394,7 +394,6 @@ button.pad-field.typing { outline: var(--s15, 2px) solid var(--accent); outline-
 /* 商品取消しが成立した知らせ：受け付けなかった理由と同じ一瞬の表示を、意味色のグリーン（安全・肯定）で */
 .screen .reject-flash.done { background: color-mix(in oklch, var(--green-1) 70%, transparent); }
 .screen .reject-flash.done p { color: var(--ok); }
-.screen .reject-flash.call p { color: var(--msg-strong); }
 @keyframes reject-flash { 0% { opacity: 0; } 8% { opacity: 1; } 78% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .screen .reject-flash { animation-timing-function: steps(1, end); } }
 .screen-main:has(> .confirm) { display: flex; flex-direction: column; }

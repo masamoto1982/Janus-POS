@@ -1499,21 +1499,6 @@ export function rejectFlash(reason: string): string {
   return `<p class="big">${esc(big)}</p>${sub ? `<p class="sub">${sub.split("\n").map(esc).join("<br>")}</p>` : ""}`;
 }
 
-/** セルフ操作モードの売り場側で、四段目・五段目のボタン・タブ（FF・金券・たばこ・その他）や作り置きの FF の単品を押して
- *  呼び出しが立った瞬間に、売り場側の登録画面に重ねて一瞬だけ出す案内（user 2026-12-07）。呼び出しを待つあいだも登録できるので、
- *  ほかの商品のスキャンを止めないよう促す。色は呼び出し中のヘッダーと同じ薄い黄、文字は案内の濃い色（受け付けなかった＝赤褐色ではない） */
-export const CALL_FLASH = "スタッフを呼び出しています\nほかにお求めの商品があれば、続けてスキャンしてください";
-
-/** 呼び出しの案内を出している時間。二行を読み切れるよう、受け付けなかった理由より少し長い */
-export const CALL_FLASH_MS = 2500;
-
-/** 売り場側の操作で、FF・金券・たばこ・その他の呼び出しが新しく立ったか */
-export function navCallRaised(cmd: Command, mode: string, before: readonly string[], after: readonly string[]): boolean {
-  if (mode !== "self_operated") return false;
-  const fromNav = cmd.type === "ff_button" || (cmd.type === "call_staff" && ["voucher", "tobacco", "other"].includes(cmd.topic ?? "")) || (cmd.type === "register_ff" && cmd.side === "floor");
-  return fromNav && after.some((k) => !before.includes(k));
-}
-
 /** 現金の投入が始まったら、帯の合計の下（ポイントの行の位置）に「お預かり」「お釣り」（足りなければ赤の「不足」）を出す（B-4）。
  *  合計の行は投入前と同じ形のまま（合計は残りのお支払い額）。両画面に同じ形・同じ数字で出す */
 export function tenderSum(total: number, inserted: number): string {
@@ -1843,10 +1828,11 @@ export function pausedScreen(sub = "空いているレジをお使いくださ�
 export const isWelcome = (main: string): boolean => main.includes("welcome-band") && !main.includes("paused-band");
 
 
-/** セルフ操作モードの最下段：お客様の呼び出しに応答があるまで。売り場側は「スタッフを呼び出しています」（添え字なし）、
+/** セルフ操作モードの最下段：お客様の呼び出しに応答があるまで。売り場側は「スタッフを呼び出しています」（お買い物の途中の呼び出しには
+ *  ほかの商品のスキャンを続けるよう添える）、
  *  レジカウンター側は呼び出しからの経過秒数（取り消しボタンは置かない、user 2026-11-14） */
 function callingRow(r: RegisterView, side: Side, now: number): string {
-  if (side === "floor") return `<div class="call-row calling call-wait">${msg("スタッフを呼び出しています")}</div>`;
+  if (side === "floor") return `<div class="call-row calling call-wait">${msg("スタッフを呼び出しています", r.waiting_calls.every((k) => KEEP_SCANNING.includes(k)) ? KEEP_SCANNING_NOTE : "")}</div>`;
   const at = r.counter.calls.filter((c) => r.waiting_calls.includes(c.kind)).map((c) => c.created_at);
   return `<div class="call-row calling call-wait">${msg(at.length ? `${secs(now, Math.min(...at))}経過` : "")}</div>`;
 }
@@ -1859,9 +1845,9 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
   if (r.emergency) return emergencyContactsRow();
   // セルフ操作モードで応答のない呼び出しがあるあいだは、種類を問わず（年確・公共料金・宅配便・電子マネー・釣銭忘れなど）
   // 最下段を呼び出し中の案内にする（user 2026-11-14：あらゆる呼び出しで挙動を揃える）。電子マネーの手続き中なども同じ
-  // 四段目・五段目のボタン・タブを選んで立てた呼び出し（FF・金券・たばこ）と、作り置きの FF のお渡し前の呼び出しは、応答待ちでも
-  // ナビゲーションを残す（お客様は続けて商品を登録できる、user 2026-11-26）。呼び出しの最中はヘッダーの点滅でわかる
-  const navWaiting = r.waiting_calls.every((k) => NAV_CALLS.includes(k));
+  // FF・金券の呼び出し（四段目・五段目のボタン・タブ、作り置きの FF のお渡し前）も、四段目・五段目を呼び出し中の案内にし、
+  // ほかの商品のスキャンを続けるよう促す（user 2026-12-07）。たばこの呼び出しがあるあいだだけは、棚番号と個数の入力のためナビゲーションを残す
+  const navWaiting = r.waiting_calls.includes("tobacco") && r.waiting_calls.every((k) => NAV_CALLS.includes(k));
   if (r.mode === "self_operated" && !r.paused && !r.menu && r.waiting_calls.length && !navWaiting) return callingRow(r, side, snap.now);
   // スタッフ操作モードの「取り消す商品をスキャンしてください」の場面では、最下段に FF タブを出す。
   // FF はスキャンできないので、取り消したい FF のボタンを押すと取り消しが成立する（user 2026-11-21）
@@ -1972,8 +1958,14 @@ function selfNavAt(snap: Snapshot, key: string): { button: NavButtonView; tab: N
   return { button, tab: tabs.find((t) => t.key === key) ?? tabs.find((t) => !t.call) ?? tabs[0] };
 }
 
-/** 選んだ時点で立てた呼び出しのうち、応答待ちでもナビゲーションを残すもの */
+/** 選んだ時点で立てた呼び出しのうち、応答待ちでもナビゲーションを残すもの。たばこの呼び出しがあるあいだだけ（五段目の棚番号と個数の入力を続ける）。
+ *  FF・金券だけを待っているあいだは、四段目・五段目を呼び出し中の案内にする（user 2026-12-07） */
 const NAV_CALLS: readonly string[] = ["fast_food", "voucher", "tobacco"];
+
+/** お買い物の途中で立つ呼び出し（FF・金券・その他・呼び鈴）。これだけを待っているあいだは、売り場側の呼び出し中の案内に
+ *  ほかの商品のスキャンを続けるよう添える（user 2026-12-07：未スキャンの商品があるのに手を止めてしまうお客様がいそう） */
+const KEEP_SCANNING: readonly string[] = ["fast_food", "voucher", "customer_help"];
+export const KEEP_SCANNING_NOTE = "ほかにお求めの商品があれば、続けてスキャンしてください";
 
 /** 呼び出しのボタン・タブ（設定の「呼出し」で「する」）を売り場側で押したときの呼び出し */
 function navCall(reg: number, button: string): Command {

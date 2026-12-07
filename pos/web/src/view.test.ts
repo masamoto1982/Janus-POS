@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RegisterView } from "./types";
-import { allFfExpired, isWelcome, billHandover, billPayCard, billVerifyScreen, btn, stampVerifyScreen, callScreen, esc, itemCount, pausedScreen, regTop, sideOf, signage, SIGNAGE, SIGNAGE_MS, tenderSum, rejectFlash, shownOnScreen, navCallRaised, CALL_FLASH } from "./view";
+import { allFfExpired, isWelcome, billHandover, billPayCard, billVerifyScreen, btn, stampVerifyScreen, callScreen, esc, itemCount, pausedScreen, regTop, sideOf, signage, SIGNAGE, SIGNAGE_MS, tenderSum, rejectFlash, shownOnScreen } from "./view";
 import { trCore } from "./i18n";
 
 describe("view helpers", () => {
@@ -210,19 +210,3 @@ describe("view helpers", () => {
 });
 
 
-describe("呼び出しが立った瞬間の案内（user 2026-12-07）", () => {
-  it("セルフの売り場側のボタンで新しく呼び出しが立ったときだけ出す", () => {
-    expect(navCallRaised({ type: "ff_button", register: 1 }, "self_operated", [], ["fast_food"])).toBe(true);
-    expect(navCallRaised({ type: "call_staff", register: 1, topic: "voucher" }, "self_operated", [], ["voucher"])).toBe(true);
-    expect(navCallRaised({ type: "register_ff", register: 1, side: "floor", code: "x", qty: 1 }, "self_operated", [], ["fast_food"])).toBe(true);
-    // すでに待っている呼び出しは出し直さない
-    expect(navCallRaised({ type: "ff_button", register: 1 }, "self_operated", ["fast_food"], ["fast_food"])).toBe(false);
-    // 呼び鈴・スタッフ操作モード・レジカウンター側の登録は対象外
-    expect(navCallRaised({ type: "call_staff", register: 1 }, "self_operated", [], ["bell"])).toBe(false);
-    expect(navCallRaised({ type: "ff_button", register: 1 }, "staff_operated", [], ["fast_food"])).toBe(false);
-    expect(navCallRaised({ type: "register_ff", register: 1, side: "counter", code: "x", qty: 1 }, "self_operated", [], ["fast_food"])).toBe(false);
-  });
-  it("一行目は大、二行目は小", () => {
-    expect(rejectFlash(CALL_FLASH)).toBe('<p class="big">スタッフを呼び出しています</p><p class="sub">ほかにお求めの商品があれば、続けてスキャンしてください</p>');
-  });
-});

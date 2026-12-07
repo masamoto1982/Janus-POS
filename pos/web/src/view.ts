@@ -1499,6 +1499,21 @@ export function rejectFlash(reason: string): string {
   return `<p class="big">${esc(big)}</p>${sub ? `<p class="sub">${sub.split("\n").map(esc).join("<br>")}</p>` : ""}`;
 }
 
+/** セルフ操作モードの売り場側で、四段目・五段目のボタン・タブ（FF・金券・たばこ・その他）や作り置きの FF の単品を押して
+ *  呼び出しが立った瞬間に、売り場側の登録画面に重ねて一瞬だけ出す案内（user 2026-12-07）。呼び出しを待つあいだも登録できるので、
+ *  ほかの商品のスキャンを止めないよう促す。色は呼び出し中のヘッダーと同じ薄い黄、文字は案内の濃い色（受け付けなかった＝赤褐色ではない） */
+export const CALL_FLASH = "スタッフを呼び出しています\nほかにお求めの商品があれば、続けてスキャンしてください";
+
+/** 呼び出しの案内を出している時間。二行を読み切れるよう、受け付けなかった理由より少し長い */
+export const CALL_FLASH_MS = 2500;
+
+/** 売り場側の操作で、FF・金券・たばこ・その他の呼び出しが新しく立ったか */
+export function navCallRaised(cmd: Command, mode: string, before: readonly string[], after: readonly string[]): boolean {
+  if (mode !== "self_operated") return false;
+  const fromNav = cmd.type === "ff_button" || (cmd.type === "call_staff" && ["voucher", "tobacco", "other"].includes(cmd.topic ?? "")) || (cmd.type === "register_ff" && cmd.side === "floor");
+  return fromNav && after.some((k) => !before.includes(k));
+}
+
 /** 現金の投入が始まったら、帯の合計の下（ポイントの行の位置）に「お預かり」「お釣り」（足りなければ赤の「不足」）を出す（B-4）。
  *  合計の行は投入前と同じ形のまま（合計は残りのお支払い額）。両画面に同じ形・同じ数字で出す */
 export function tenderSum(total: number, inserted: number): string {

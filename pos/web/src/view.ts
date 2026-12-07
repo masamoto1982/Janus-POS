@@ -1845,10 +1845,9 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
   if (r.emergency) return emergencyContactsRow();
   // セルフ操作モードで応答のない呼び出しがあるあいだは、種類を問わず（年確・公共料金・宅配便・電子マネー・釣銭忘れなど）
   // 最下段を呼び出し中の案内にする（user 2026-11-14：あらゆる呼び出しで挙動を揃える）。電子マネーの手続き中なども同じ
-  // FF・金券の呼び出し（四段目・五段目のボタン・タブ、作り置きの FF のお渡し前）も、四段目・五段目を呼び出し中の案内にし、
-  // ほかの商品のスキャンを続けるよう促す（user 2026-12-07）。たばこの呼び出しがあるあいだだけは、棚番号と個数の入力のためナビゲーションを残す
-  const navWaiting = r.waiting_calls.includes("tobacco") && r.waiting_calls.every((k) => NAV_CALLS.includes(k));
-  if (r.mode === "self_operated" && !r.paused && !r.menu && r.waiting_calls.length && !navWaiting) return callingRow(r, side, snap.now);
+  // FF・金券・たばこの呼び出し（四段目・五段目のボタン・タブ、作り置きの FF のお渡し前）も同じで、ほかの商品のスキャンを続けるよう促す
+  // （user 2026-12-07）。たばこの棚番号と個数の入力は、四段目の上に別に出す（shelfFoot）
+  if (r.mode === "self_operated" && !r.paused && !r.menu && r.waiting_calls.length) return callingRow(r, side, snap.now);
   // スタッフ操作モードの「取り消す商品をスキャンしてください」の場面では、最下段に FF タブを出す。
   // FF はスキャンできないので、取り消したい FF のボタンを押すと取り消しが成立する（user 2026-11-21）
   const asked = cancelAsk.get(reg);
@@ -1958,13 +1957,16 @@ function selfNavAt(snap: Snapshot, key: string): { button: NavButtonView; tab: N
   return { button, tab: tabs.find((t) => t.key === key) ?? tabs.find((t) => !t.call) ?? tabs[0] };
 }
 
-/** 選んだ時点で立てた呼び出しのうち、応答待ちでもナビゲーションを残すもの。たばこの呼び出しがあるあいだだけ（五段目の棚番号と個数の入力を続ける）。
- *  FF・金券だけを待っているあいだは、四段目・五段目を呼び出し中の案内にする（user 2026-12-07） */
-const NAV_CALLS: readonly string[] = ["fast_food", "voucher", "tobacco"];
+/** セルフ操作モードでたばこの呼び出しを待つあいだ、売り場側の四段目の上（呼び出し中の案内の上）に出す棚番号と個数の入力（user 2026-12-07：
+ *  たばこの呼び出し画面も FF・金券とそろえる）。レジカウンター側には出さない（スタッフはたばこを直接読み取る） */
+export function shelfFoot(r: RegisterView, side: Side): string {
+  if (side !== "floor" || r.mode !== "self_operated" || r.paused || r.menu || r.emergency || !r.waiting_calls.includes("tobacco")) return "";
+  return shelfRow(r.id, "floor", find(r.floor.actions, "hold_shelf"));
+}
 
-/** お買い物の途中で立つ呼び出し（FF・金券・その他・呼び鈴）。これだけを待っているあいだは、売り場側の呼び出し中の案内に
+/** お買い物の途中で立つ呼び出し（FF・金券・たばこ・その他・呼び鈴）。これだけを待っているあいだは、売り場側の呼び出し中の案内に
  *  ほかの商品のスキャンを続けるよう添える（user 2026-12-07：未スキャンの商品があるのに手を止めてしまうお客様がいそう） */
-const KEEP_SCANNING: readonly string[] = ["fast_food", "voucher", "customer_help"];
+const KEEP_SCANNING: readonly string[] = ["fast_food", "voucher", "tobacco", "customer_help"];
 export const KEEP_SCANNING_NOTE = "ほかにお求めの商品があれば、続けてスキャンしてください";
 
 /** 呼び出しのボタン・タブ（設定の「呼出し」で「する」）を売り場側で押したときの呼び出し */

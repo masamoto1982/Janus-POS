@@ -61,6 +61,7 @@ import {
   rejectFlash,
   shownOnScreen,
   allFfExpired,
+  shelfFoot,
 } from "./view";
 
 declare global {
@@ -600,7 +601,7 @@ function render(): void {
       const goods = r.mode === "staff_operated" && side === "counter" && r.purpose !== "ff_make" && (items.includes("ff-tabs") || items.includes("nav-body"));
       // セルフ操作モードは両画面に同じ四段目（売り場側のナビゲーション、user 2026-11-26）。呼び出し中など五段目を差し替えている場面では出さない
       const selfNav = r.mode === "self_operated" && (items.includes("self-nav") || items.includes("nav-body"));
-      setRegion(`foot-${r.id}-${side}`, goods || selfNav ? navFoot(r, snap, ffUi(r.id).tab) : "", lang);
+      setRegion(`foot-${r.id}-${side}`, goods || selfNav ? navFoot(r, snap, ffUi(r.id).tab) : shelfFoot(r, side), lang);
       if (side === "counter") counterGoods = goods;
       // 最下段の高さ＝第二待ち受けの四段目＋五段目（user 2026-11-26）。サイネージ（スタッフ操作モードの売り場側・第一待ち受け・休止中）は
       // いつもこの高さ（user 2026-12-01：レジカウンター側に四段目がないお支払い中などで低くなっていた）。

@@ -121,14 +121,14 @@ const isShelf = (l: ShelfLike): boolean => l.kind === "shelf";
  *  「パック」「カートン」はどちらも消極で選択中の状態を持たず、押した方の単位でその一件を明細に仮登録して欄を空ける（user 2026-11-27、
  *  旧「個」「カートン」の選択＋「次の銘柄」）。ほかにもお求めの銘柄があれば続けて入力できる（宅配便の複数口と同じ考え方）。
  *  棚番号と数量がそろうまでは押せない（グレー）。仮登録した行は三段目の明細ですぐに確かめられる */
-function shelfRow(reg: number, side: Side, st: Gate): string {
+function shelfRow(reg: number, side: Side, st: Gate, nav = true): string {
   const shelf = padValue.get(padValueKey(reg, "shf")) ?? "";
   const qty = padValue.get(padValueKey(reg, "shq")) ?? "";
   const ready = shelf !== "" && qty !== "" && st.allowed;
   const off = ready ? "" : ` disabled${st.reason ? ` title="${esc(st.reason)}"` : ""}`;
   const unit = (carton: boolean) =>
     `<button type="button" class="seg" data-shelf-unit="${reg}:${side}:${carton ? 1 : 0}"${off}>${carton ? "カートン" : "パック"}</button>`;
-  return `<div class="shelf-row nav-body">
+  return `<div class="shelf-row${nav ? " nav-body" : ""}">
       <p class="shelf-guide">棚番号とお求めの数量をご入力ください</p>
       <div class="shelf-inputs">${padField(reg, side, "shf", shelf, "棚番号", "棚番号", undefined, "", st)}${padField(reg, side, "shq", qty, "数量", "お求めの数量", undefined, "", st)}<span class="shelf-unit">${unit(false)}${unit(true)}</span></div>
     </div>`;
@@ -1832,7 +1832,13 @@ export const isWelcome = (main: string): boolean => main.includes("welcome-band"
  *  ほかの商品のスキャンを続けるよう添える）、
  *  レジカウンター側は呼び出しからの経過秒数（取り消しボタンは置かない、user 2026-11-14） */
 function callingRow(r: RegisterView, side: Side, now: number): string {
-  if (side === "floor") return `<div class="call-row calling call-wait">${msg("スタッフを呼び出しています", r.waiting_calls.every((k) => KEEP_SCANNING.includes(k)) ? KEEP_SCANNING_NOTE : "")}</div>`;
+  if (side === "floor") {
+    // たばこの呼び出しは、案内をしばらく（SHELF_AFTER_MS）見せてから、同じ最下段（点滅のまま）を棚番号と個数の入力に切り替える。
+    // 入力は最下段の中で完結し、三段目にははみ出さない（user 2026-12-07）
+    const tobacco = r.counter.calls.find((c) => c.kind === "tobacco" && r.waiting_calls.includes(c.kind));
+    if (tobacco && now - tobacco.created_at >= SHELF_AFTER_MS) return `<div class="call-row calling call-wait shelf-wait">${shelfRow(r.id, "floor", find(r.floor.actions, "hold_shelf"), false)}</div>`;
+    return `<div class="call-row calling call-wait">${msg("スタッフを呼び出しています", r.waiting_calls.every((k) => KEEP_SCANNING.includes(k)) ? KEEP_SCANNING_NOTE : "")}</div>`;
+  }
   const at = r.counter.calls.filter((c) => r.waiting_calls.includes(c.kind)).map((c) => c.created_at);
   return `<div class="call-row calling call-wait">${msg(at.length ? `${secs(now, Math.min(...at))}経過` : "")}</div>`;
 }
@@ -1845,10 +1851,9 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
   if (r.emergency) return emergencyContactsRow();
   // セルフ操作モードで応答のない呼び出しがあるあいだは、種類を問わず（年確・公共料金・宅配便・電子マネー・釣銭忘れなど）
   // 最下段を呼び出し中の案内にする（user 2026-11-14：あらゆる呼び出しで挙動を揃える）。電子マネーの手続き中なども同じ
-  // FF・金券の呼び出し（四段目・五段目のボタン・タブ、作り置きの FF のお渡し前）も、四段目・五段目を呼び出し中の案内にし、
-  // ほかの商品のスキャンを続けるよう促す（user 2026-12-07）。たばこの呼び出しがあるあいだだけは、棚番号と個数の入力のためナビゲーションを残す
-  const navWaiting = r.waiting_calls.includes("tobacco") && r.waiting_calls.every((k) => NAV_CALLS.includes(k));
-  if (r.mode === "self_operated" && !r.paused && !r.menu && r.waiting_calls.length && !navWaiting) return callingRow(r, side, snap.now);
+  // FF・金券・たばこの呼び出し（四段目・五段目のボタン・タブ、作り置きの FF のお渡し前）も同じで、ほかの商品のスキャンを続けるよう促す
+  // （user 2026-12-07）。たばこはしばらくしてから最下段を棚番号と個数の入力に切り替える（callingRow）
+  if (r.mode === "self_operated" && !r.paused && !r.menu && r.waiting_calls.length) return callingRow(r, side, snap.now);
   // スタッフ操作モードの「取り消す商品をスキャンしてください」の場面では、最下段に FF タブを出す。
   // FF はスキャンできないので、取り消したい FF のボタンを押すと取り消しが成立する（user 2026-11-21）
   const asked = cancelAsk.get(reg);
@@ -1958,13 +1963,12 @@ function selfNavAt(snap: Snapshot, key: string): { button: NavButtonView; tab: N
   return { button, tab: tabs.find((t) => t.key === key) ?? tabs.find((t) => !t.call) ?? tabs[0] };
 }
 
-/** 選んだ時点で立てた呼び出しのうち、応答待ちでもナビゲーションを残すもの。たばこの呼び出しがあるあいだだけ（五段目の棚番号と個数の入力を続ける）。
- *  FF・金券だけを待っているあいだは、四段目・五段目を呼び出し中の案内にする（user 2026-12-07） */
-const NAV_CALLS: readonly string[] = ["fast_food", "voucher", "tobacco"];
+/** たばこの呼び出しで、最下段の呼び出し中の案内を見せてから棚番号と個数の入力に切り替えるまでの時間（user 2026-12-07） */
+export const SHELF_AFTER_MS = 3000;
 
-/** お買い物の途中で立つ呼び出し（FF・金券・その他・呼び鈴）。これだけを待っているあいだは、売り場側の呼び出し中の案内に
+/** お買い物の途中で立つ呼び出し（FF・金券・たばこ・その他・呼び鈴）。これだけを待っているあいだは、売り場側の呼び出し中の案内に
  *  ほかの商品のスキャンを続けるよう添える（user 2026-12-07：未スキャンの商品があるのに手を止めてしまうお客様がいそう） */
-const KEEP_SCANNING: readonly string[] = ["fast_food", "voucher", "customer_help"];
+const KEEP_SCANNING: readonly string[] = ["fast_food", "voucher", "tobacco", "customer_help"];
 export const KEEP_SCANNING_NOTE = "ほかにお求めの商品があれば、続けてスキャンしてください";
 
 /** 呼び出しのボタン・タブ（設定の「呼出し」で「する」）を売り場側で押したときの呼び出し */

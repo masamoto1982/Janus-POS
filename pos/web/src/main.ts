@@ -61,6 +61,7 @@ import {
   rejectFlash,
   shownOnScreen,
   allFfExpired,
+  navCalling,
 } from "./view";
 
 declare global {
@@ -608,6 +609,8 @@ function render(): void {
       const tallSignage = items.includes('class="signage"');
       const tallFresh = side === "counter" && r.purpose === "ff_make" && items.includes("ff-tabs");
       el?.classList.toggle("items-tall", (side === "floor" && counterGoods) || tallSignage || tallFresh);
+      // FF・金券・たばこの呼び出し中に四段目・五段目へ戻したあいだは、その背景を呼び出し中の黄で点滅させる（user 2026-12-07）
+      el?.classList.toggle("nav-calling", navCalling(r, snap.now));
       const pad = padEntry.get(`${r.id}:${side}`);
       if (pad && pad.target !== "inlet" && !el?.querySelector(`[data-padopen="${r.id}:${side}:${pad.target}:${pad.line ?? ""}"]`)) padEntry.delete(`${r.id}:${side}`);
       if (side === "counter" && !["refund", "emergency", "expense"].includes(r.menu?.screen ?? "")) {

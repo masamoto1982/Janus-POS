@@ -15,6 +15,7 @@ use crate::catalog::{
     self, Category, Coupon, FfTab, Product, Scanned, CATALOG, FF_MENU, INITIAL_FF_STOCK,
 };
 use crate::exchange_plan::{self, Band, ExchangePlan};
+use crate::locker;
 use crate::parcel::{self, Parcel, Pickup};
 use crate::rng::Rng;
 use crate::tax::{self, Rounding, TaxKind, TaxSettings};
@@ -308,6 +309,25 @@ pub enum Command {
         line_id: u32,
         read: u32,
     },
+    /// 試作（ロッカー）：売り場側でロッカーの番号を選ぶ。年齢制限のある商品なら身分証の読み取りを待ち、なければ扉を開ける
+    LockerSelect { register: u8, side: Side, slot: u8 },
+    /// 試作（ロッカー）：身分証の読み取り・承認待ちをやめる（扉が開いていれば閉める）
+    LockerBack { register: u8, side: Side },
+    /// 試作（ロッカー）：お客様が身分証をスキャナで読ませる（生年月日で年齢を判定、公的な身分証）
+    ReadId {
+        register: u8,
+        side: Side,
+        birth: String,
+        today: String,
+    },
+    /// 試作（ロッカー）：身分証のないお客様。スタッフを呼び、可搬性端末で顔を見て承認してもらう
+    LockerNoId { register: u8, side: Side },
+    /// 試作（ロッカー）：スタッフが可搬性端末で承認する・断る
+    LockerApprove { register: u8, ok: bool },
+    /// 試作（ロッカー）：開いている扉から商品を 1 個取り出す（ロッカーという機器の操作）
+    LockerTake { slot: u8 },
+    /// 試作（ロッカー）：扉を閉める
+    LockerClose { slot: u8 },
     /// サービス商品の受付を済ませる
     CompleteService {
         register: u8,
@@ -656,6 +676,10 @@ impl Command {
             | C::FfButton { register, .. }
             | C::CheckFf { register, .. }
             | C::HoldShelf { register, .. }
+            | C::LockerSelect { register, .. }
+            | C::LockerBack { register, .. }
+            | C::ReadId { register, .. }
+            | C::LockerNoId { register, .. }
             | C::MatchShelf { register, .. }
             | C::SetShelfRead { register, .. }
             | C::CompleteService { register, .. }
@@ -721,6 +745,9 @@ impl Command {
             C::RegisterFf { side, .. }
             | C::CheckFf { side, .. }
             | C::HoldShelf { side, .. }
+            | C::LockerSelect { side, .. }
+            | C::LockerBack { side, .. }
+            | C::LockerNoId { side, .. }
             | C::MatchShelf { side, .. }
             | C::SetShelfRead { side, .. }
             | C::RemoveLine { side, .. }
@@ -995,6 +1022,8 @@ impl Line {
 
 #[derive(Clone, Debug, Default)]
 struct Txn {
+    /// 試作：ロッカー（選んだ枠・扉・取り出した商品）
+    locker: locker::TxnLocker,
     parcel_ask: bool,
     tobacco_asked: bool,
     lines: Vec<Line>,
@@ -1878,6 +1907,8 @@ pub struct Store {
     ticket_queue: VecDeque<u8>,
     /// 最後にレシートに出した両替の段取り（保存しない：紙のレシートなので、作り直したら出し直す）
     exchange: Option<PrintedPlan>,
+    /// 試作：電子錠のロッカー（保存しない）
+    locker: Vec<locker::Slot>,
 }
 
 /// レシートに出した両替の段取り
@@ -2119,6 +2150,7 @@ impl Store {
             point_balances: initial_point_balances(),
             ticket_queue: VecDeque::new(),
             exchange: None,
+            locker: locker::initial(),
         }
     }
 
@@ -2534,7 +2566,18 @@ impl Store {
                 register,
                 side,
                 code,
-            } => self.scan(register, side, &code),
+            } => {
+                let res = self.scan(register, side, &code);
+                // 試作（ロッカー）：取り出した商品を読んだら、手元の商品から外す
+                if res.is_ok() {
+                    if let Ok(r) = self.reg_mut(register) {
+                        if let Some(i) = r.txn.locker.hand.iter().position(|c| *c == code) {
+                            r.txn.locker.hand.remove(i);
+                        }
+                    }
+                }
+                res
+            }
             C::RegisterFf {
                 register,
                 side,
@@ -2590,6 +2633,22 @@ impl Store {
                 side,
                 entries,
             } => self.hold_shelf(register, side, &entries),
+            C::LockerSelect {
+                register,
+                side,
+                slot,
+            } => self.locker_select(register, side, slot),
+            C::LockerBack { register, side } => self.locker_back(register, side),
+            C::ReadId {
+                register,
+                side,
+                birth,
+                today,
+            } => self.read_id(register, side, &birth, &today),
+            C::LockerNoId { register, side } => self.locker_no_id(register, side),
+            C::LockerApprove { register, ok } => self.locker_approve(register, ok),
+            C::LockerTake { slot } => self.locker_take(slot),
+            C::LockerClose { slot } => self.locker_close(slot),
             C::MatchShelf {
                 register,
                 side,
@@ -2876,7 +2935,23 @@ impl Store {
                 line_id,
                 qty,
             } => self.set_qty(register, side, line_id, qty),
-            C::Checkout { register, side } => self.checkout(register, side),
+            C::Checkout { register, side } => {
+                // 試作（ロッカー）：取り出した商品を読み終えるまでお会計に進まない。開いている扉はお会計で閉める
+                if let Some(r) = self.reg(register) {
+                    if !r.txn.locker.hand.is_empty() {
+                        return Err(
+                            "ロッカーから取り出した商品を\nスキャナで読み取ってください".into()
+                        );
+                    }
+                }
+                let res = self.checkout(register, side);
+                if res.is_ok() {
+                    if let Ok(r) = self.reg_mut(register) {
+                        r.txn.locker = locker::TxnLocker::default();
+                    }
+                }
+                res
+            }
             C::BackToRegistering { register, side } => {
                 self.check(register, side, Action::BackToRegistering)?;
                 let r = self.reg_mut(register)?;
@@ -4575,6 +4650,230 @@ impl Store {
         })
     }
 
+    /// 試作（ロッカー）：枠の年齢制限（年齢・法令か）
+    fn locker_age(&self, code: &str) -> Option<(u8, bool)> {
+        let p = catalog::find(code)?;
+        let age = self.age_rules.age_for(p.code, p.category)?;
+        Some((
+            age,
+            self.age_rules.legal_age_for(p.code, p.category).is_some(),
+        ))
+    }
+
+    /// 試作（ロッカー）：ほかのレジがその枠を使っている（扉を開けている・身分証を待っている）
+    fn locker_taken_by_other(&self, register: u8, slot: u8) -> bool {
+        self.registers.iter().any(|r| {
+            r.id != register && (r.txn.locker.open == Some(slot) || r.txn.locker.ask == Some(slot))
+        })
+    }
+
+    /// 試作（ロッカー）：売り場側でロッカーの番号を選ぶ（user 2026-12-07）
+    fn locker_select(&mut self, register: u8, side: Side, slot: u8) -> Result<Outcome, String> {
+        if side != Side::Floor {
+            return Err("ロッカーは売り場側の画面で選んでいただきます".into());
+        }
+        if self
+            .reg(register)
+            .is_some_and(|r| r.mode != Mode::SelfOperated)
+        {
+            return Err("ロッカーはセルフ操作モードで使えます".into());
+        }
+        self.check(register, side, Action::HoldShelf)?;
+        let s = self
+            .locker
+            .iter()
+            .find(|s| s.no == slot)
+            .ok_or("その番号のロッカーはありません")?
+            .clone();
+        if s.stock == 0 {
+            return Err(format!("ロッカー{slot}は売り切れです"));
+        }
+        if self.locker_taken_by_other(register, slot) {
+            return Err(format!(
+                "ロッカー{slot}はほかのレジで使用中です\nしばらくお待ちください"
+            ));
+        }
+        let need = self.locker_age(s.code);
+        let r = self.reg_mut(register)?;
+        if let Some(n) = r.txn.locker.open.or(r.txn.locker.ask) {
+            if n != slot {
+                return Err(format!(
+                    "ロッカー{n}を使用中です\n扉を閉めてから選んでください"
+                ));
+            }
+        }
+        let name = locker::name_of(s.code);
+        match need {
+            Some((age, legal)) if !r.txn.age_is_done(age, legal) => {
+                r.txn.locker.ask = Some(slot);
+                r.txn.locker.remote = false;
+                done(format!(
+                    "{name}は{age}歳以上の年齢確認が必要です\n身分証をスキャナにかざしてください"
+                ))
+            }
+            _ => {
+                r.txn.locker.ask = None;
+                r.txn.locker.open = Some(slot);
+                done(format!("ロッカー{slot}の扉が開きました"))
+            }
+        }
+    }
+
+    /// 試作（ロッカー）：身分証の読み取り・承認待ちをやめる。開いている扉も閉める
+    fn locker_back(&mut self, register: u8, side: Side) -> Result<Outcome, String> {
+        if side != Side::Floor {
+            return Err("ロッカーは売り場側の画面で選んでいただきます".into());
+        }
+        let r = self.reg_mut(register)?;
+        let remote = r.txn.locker.remote;
+        r.txn.locker.ask = None;
+        r.txn.locker.remote = false;
+        r.txn.locker.open = None;
+        if remote {
+            self.calls.resolve(register, CallKind::AgeCheck, self.now);
+        }
+        done("ロッカーを閉じました")
+    }
+
+    /// 試作（ロッカー）：身分証の年齢が届いたら扉を開ける。公的な身分証として、同じ取引のほかの年確にも使う
+    fn locker_verified(
+        &mut self,
+        register: u8,
+        age: u8,
+        official: bool,
+    ) -> Result<Outcome, String> {
+        let slot = self
+            .reg(register)
+            .and_then(|r| r.txn.locker.ask)
+            .ok_or("年齢確認を待っているロッカーはありません")?;
+        let code = self
+            .locker
+            .iter()
+            .find(|s| s.no == slot)
+            .map(|s| s.code)
+            .ok_or("ロッカーがありません")?;
+        let (need, _) = self.locker_age(code).unwrap_or((0, false));
+        if age < need {
+            return Err(format!(
+                "{age}歳です\n{need}歳未満のお客様には販売できません"
+            ));
+        }
+        let r = self.reg_mut(register)?;
+        // 身分証で確かめた年齢は、その年齢以下の年確すべてに使う
+        for a in [need, 18, 20].into_iter().filter(|&a| a > 0 && a <= age) {
+            match r.txn.age_done.iter_mut().find(|(d, _)| *d == a) {
+                Some(e) => e.1 |= official,
+                None => r.txn.age_done.push((a, official)),
+            }
+        }
+        // お会計の年確（求める年齢と確かめた年齢）にもそのまま使う。スタッフの承認は年齢を見ないので、承認した年齢まで
+        let seen = if age == u8::MAX { need.max(20) } else { age };
+        r.txn.verified_age = Some(r.txn.verified_age.map_or(seen, |v| v.max(seen)));
+        r.txn.locker.ask = None;
+        r.txn.locker.remote = false;
+        r.txn.locker.open = Some(slot);
+        self.calls.resolve(register, CallKind::AgeCheck, self.now);
+        done(format!(
+            "年齢確認が済みました\nロッカー{slot}の扉が開きました"
+        ))
+    }
+
+    /// 試作（ロッカー）：お客様が身分証をスキャナで読ませる
+    fn read_id(
+        &mut self,
+        register: u8,
+        side: Side,
+        birth: &str,
+        today: &str,
+    ) -> Result<Outcome, String> {
+        if side != Side::Floor {
+            return Err("身分証は売り場側のスキャナにかざしてください".into());
+        }
+        if !self
+            .reg(register)
+            .is_some_and(|r| r.txn.locker.ask.is_some())
+        {
+            return Err("いまは身分証の読み取りは不要です".into());
+        }
+        let age = age_on(birth, today)?;
+        self.locker_verified(register, age, true)
+    }
+
+    /// 試作（ロッカー）：身分証のないお客様。スタッフを呼ぶ（可搬性端末で顔を見て承認）
+    fn locker_no_id(&mut self, register: u8, side: Side) -> Result<Outcome, String> {
+        if side != Side::Floor {
+            return Err("ロッカーは売り場側の画面で選んでいただきます".into());
+        }
+        let r = self.reg_mut(register)?;
+        let slot = r
+            .txn
+            .locker
+            .ask
+            .ok_or("年齢確認を待っているロッカーはありません")?;
+        r.txn.locker.remote = true;
+        self.calls.raise(
+            register,
+            CallKind::AgeCheck,
+            self.now,
+            format!("ロッカー{slot}"),
+        );
+        done("スタッフが確認しています\nそのままお待ちください")
+    }
+
+    /// 試作（ロッカー）：スタッフが可搬性端末で承認する（法令の年確にも使う＝スタッフの判断）・断る
+    fn locker_approve(&mut self, register: u8, ok: bool) -> Result<Outcome, String> {
+        if !self.reg(register).is_some_and(|r| r.txn.locker.remote) {
+            return Err("承認を待っているロッカーはありません".into());
+        }
+        if ok {
+            return self.locker_verified(register, u8::MAX, true);
+        }
+        let r = self.reg_mut(register)?;
+        r.txn.locker.remote = false;
+        r.txn.locker.ask = None;
+        self.calls.resolve(register, CallKind::AgeCheck, self.now);
+        done("ロッカーの販売をお断りしました")
+    }
+
+    /// 試作（ロッカー）：開いている扉から商品を 1 個取り出す
+    fn locker_take(&mut self, slot: u8) -> Result<Outcome, String> {
+        let register = self
+            .registers
+            .iter()
+            .find(|r| r.txn.locker.open == Some(slot))
+            .map(|r| r.id)
+            .ok_or(format!("ロッカー{slot}の扉は閉まっています"))?;
+        let s = self
+            .locker
+            .iter_mut()
+            .find(|s| s.no == slot)
+            .ok_or("ロッカーがありません")?;
+        if s.stock == 0 {
+            return Err(format!("ロッカー{slot}は空です"));
+        }
+        s.stock -= 1;
+        let code = s.code;
+        let now = self.now;
+        let r = self.reg_mut(register)?;
+        r.txn.locker.hand.push(code);
+        r.last_op = now;
+        done(format!(
+            "ロッカー{slot}から{}を取り出しました\nスキャナで読み取ってください",
+            locker::name_of(code)
+        ))
+    }
+
+    /// 試作（ロッカー）：扉を閉める
+    fn locker_close(&mut self, slot: u8) -> Result<Outcome, String> {
+        let r = self
+            .registers
+            .iter_mut()
+            .find(|r| r.txn.locker.open == Some(slot))
+            .ok_or(format!("ロッカー{slot}の扉は閉まっています"))?;
+        r.txn.locker.open = None;
+        done(format!("ロッカー{slot}の扉を閉めました"))
+    }
+
     /// お渡し照合で、仮登録のたばこに商品のたばこを読み取る（本登録）。FF のお渡し照合と同じ形（user 2026-11-27）：
     /// 仮登録は一行のまま、読み取るたびに読み取り数が増え、個数に届くとその行が読んだたばこに置き換わる
     /// （違う銘柄が混じれば銘柄ごとの行に分ける）
@@ -5653,6 +5952,31 @@ impl Store {
             categories: Category::ALL.iter().map(|c| (*c, c.label())).collect(),
             emoney_balance: self.emoney_balance,
             exchange_plan: self.exchange.clone(),
+            locker: self
+                .locker
+                .iter()
+                .map(|sl| {
+                    let p = catalog::find(sl.code);
+                    locker::SlotView {
+                        no: sl.no,
+                        code: sl.code,
+                        name: locker::name_of(sl.code),
+                        price: p.map_or(0, |p| p.price),
+                        stock: sl.stock,
+                        age: self.locker_age(sl.code).map(|(a, _)| a),
+                        open_for: self
+                            .registers
+                            .iter()
+                            .find(|r| r.txn.locker.open == Some(sl.no))
+                            .map(|r| r.id),
+                        asked_by: self
+                            .registers
+                            .iter()
+                            .find(|r| r.txn.locker.ask == Some(sl.no))
+                            .map(|r| r.id),
+                    }
+                })
+                .collect(),
             cash_bands: exchange_plan::BANDS.to_vec(),
         }
     }
@@ -5801,6 +6125,22 @@ impl Store {
             call_waiting_ms: waiting,
             ring_volume: waiting.map_or(0.0, ring_volume),
             tobacco_asked: r.mode == Mode::StaffOperated && t.tobacco_asked,
+            locker: {
+                let l = &t.locker;
+                let code = l
+                    .open
+                    .or(l.ask)
+                    .and_then(|n| self.locker.iter().find(|s| s.no == n))
+                    .map(|s| s.code);
+                locker::LockerView {
+                    ask: l.ask,
+                    remote: l.remote,
+                    open: l.open,
+                    hand: l.hand.clone(),
+                    name: code.map(locker::name_of),
+                    age: code.and_then(|c| self.locker_age(c)).map(|(a, _)| a),
+                }
+            },
             waiting_calls: if r.mode == Mode::SelfOperated {
                 self.waiting_calls(r.id)
             } else {
@@ -6108,6 +6448,8 @@ pub struct PointsView {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RegisterView {
     pub id: u8,
+    /// 試作：このレジのお客様が使っているロッカー
+    pub locker: locker::LockerView,
     /// ON の Bell がどれも通じず、呼び出しが誰にも届かない
     pub bell_dead: bool,
     /// 非常事態モード（セルフ操作モードで呼び鈴に応答がない）
@@ -6377,4 +6719,6 @@ pub struct Snapshot {
     pub exchange_plan: Option<PrintedPlan>,
     /// 釣銭機の在高の目安（ニアエンプティ・ニアフル）
     pub cash_bands: Vec<Band>,
+    /// 試作：電子錠のロッカーの枠
+    pub locker: Vec<locker::SlotView>,
 }

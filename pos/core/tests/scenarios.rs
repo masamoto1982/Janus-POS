@@ -5826,7 +5826,8 @@ fn ff_can_be_bought_on_the_floor_whatever_the_call_setting() {
     // 既定でドリンクとたばこ（user 2026-11-26）、その他の生花（user 2026-11-28）は呼び出しにしない
     let snap = s.snapshot();
     let nav = |k: &str| snap.floor_nav.iter().find(|b| b.key == k).unwrap();
-    assert!(!nav("ff").call && !nav("tobacco").call && nav("voucher").call && !nav("other").call);
+    // 試作（ロッカー、user 2026-12-07）：金券もロッカーから取り出すので呼び出しにしない
+    assert!(!nav("ff").call && !nav("tobacco").call && !nav("voucher").call && !nav("other").call);
     assert!(nav("other")
         .tabs
         .iter()

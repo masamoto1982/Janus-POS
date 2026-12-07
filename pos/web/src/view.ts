@@ -121,7 +121,8 @@ const isShelf = (l: ShelfLike): boolean => l.kind === "shelf";
  *  「パック」「カートン」はどちらも消極で選択中の状態を持たず、押した方の単位でその一件を明細に仮登録して欄を空ける（user 2026-11-27、
  *  旧「個」「カートン」の選択＋「次の銘柄」）。ほかにもお求めの銘柄があれば続けて入力できる（宅配便の複数口と同じ考え方）。
  *  棚番号と数量がそろうまでは押せない（グレー）。仮登録した行は三段目の明細ですぐに確かめられる */
-function shelfRow(reg: number, side: Side, st: Gate): string {
+/** 試作（ロッカー）のあいだ売り場側では使わない（ロッカーを採らなければ戻す） */
+export function shelfRow(reg: number, side: Side, st: Gate): string {
   const shelf = padValue.get(padValueKey(reg, "shf")) ?? "";
   const qty = padValue.get(padValueKey(reg, "shq")) ?? "";
   const ready = shelf !== "" && qty !== "" && st.allowed;
@@ -954,6 +955,25 @@ function cashOnlyWait(names: string[]): string {
   return `<div class="point-screen">
       ${msg(`${esc(names.join("・"))}は現金のみのお取り扱いです`, "スタッフをお呼びしました<br>そのままお待ちください")}
     </div>`;
+}
+
+/// 試作：電子錠のロッカー（user 2026-12-07）。お客様が売り場側で番号を選ぶ → 年齢制限のある商品は身分証をスキャナで読ませる
+/// （身分証のない方はスタッフが可搬性端末で承認） → 扉が開く → 取り出してスキャナで読む。レジカウンター側は同じ案内を見るだけ
+export function lockerScreen(r: RegisterView, side: Side): string {
+  const l = r.locker;
+  const reg = r.id;
+  const floor = side === "floor";
+  const st = find(r.floor.actions, "hold_shelf");
+  const back = floor ? backCorner({ type: "locker_back", register: reg, side }) : "";
+  if (l.ask != null && l.remote) return `<div class="point-screen">${msg("スタッフが確認しています", "そのままお待ちください")}</div>${back}`;
+  if (l.ask != null)
+    return `<div class="point-screen">${msg("身分証をスキャナにかざしてください", `ロッカー${l.ask}　${esc(l.name ?? "")}は${l.age ?? 20}歳以上の年齢確認が必要です`)}</div>${back}${
+      floor ? `<div class="skip-foot">${btn("身分証がない", { type: "locker_no_id", register: reg, side }, st, "md skip")}</div>` : ""
+    }`;
+  if (l.open != null)
+    return `<div class="point-screen">${msg(`ロッカー${l.open}の扉が開きました`, l.hand.length ? `取り出した商品をスキャナで読み取り、扉を閉めてください（あと${l.hand.length}点）` : "商品を取り出して、スキャナで読み取ってください")}</div>${back}`;
+  if (l.hand.length) return `<div class="point-screen">${msg("取り出した商品をスキャナで読み取ってください", `あと${l.hand.length}点`)}</div>`;
+  return "";
 }
 
 function cashCallWait(): string {
@@ -1883,7 +1903,8 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
     const tabBtn = (t: NavTabView) =>
       `<button type="button" role="tab" class="tab ff-tab ${t === tab ? "on" : ""}" data-fftab="${reg}:${t.key}"${callAttr(t)} aria-selected="${t === tab}">${esc(t.label)}</button>`;
     // 「たばこ」には銘柄のタブを置かず、五段目はすぐ棚番号と個数の入力（user 2026-11-26）
-    if (button.key === "tobacco") return shelfRow(reg, "floor", a("hold_shelf"));
+    // 試作（ロッカー、user 2026-12-07）：棚番号の仮登録の代わりに、ロッカーのたばこの枠を選ぶ（呼び出しなし）
+    if (button.key === "tobacco") return lockerRow(reg, snap, a("hold_shelf"), (l) => l.age != null);
     const row = `<div class="tabs ff-tabs self-nav" role="tablist" aria-label="${esc(button.label)}">${button.tabs.map(tabBtn).join("")}</div>`;
     if (button.key === "ff") return `${row}${ffPage(reg, side, snap, tab.key, ui.page, a("register_ff"), r.floor.lines)}`;
     // 商品を置いていないタブ（「拡張用」）は、単品の代わりに添え書きを出す
@@ -1978,7 +1999,8 @@ export function navFoot(r: RegisterView, snap: Snapshot, tab: string): string {
     // 呼び出しでない「たばこ」も、押した時点でたばこの呼び出しを立てる（棚のたばこはスタッフが取ってお渡しする）
     const call = navCall(reg, b.key);
     const gate = find(r.floor.actions, call.type === "ff_button" ? "ff_button" : "call_staff");
-    const also = self && (b.call || b.key === "tobacco") && !on && gate.allowed ? ` data-navcall="${esc(JSON.stringify(call))}"` : "";
+    // 試作（ロッカー）：たばこはロッカーから取り出すので、押しても呼び出しを立てない
+    const also = self && b.call && !on && gate.allowed ? ` data-navcall="${esc(JSON.stringify(call))}"` : "";
     const tabs = navTabs(b);
     const first = self ? (tabs.find((t) => !t.call) ?? tabs[0]) : tabs[0];
     return `<button type="button" class="${on ? "on" : "ghost"}" data-fftab="${reg}:${on ? tab : first.key}"${also} aria-pressed="${on}">${esc(b.label)}</button>`;
@@ -1998,14 +2020,56 @@ function goodsPage(reg: number, snap: Snapshot, _button: NavButtonView, tab: Nav
   const page = Math.min(wantPage, pages - 1);
   const grid = items
     .slice(page * FF_PER_PAGE, (page + 1) * FF_PER_PAGE)
-    .map(({ p, label }) => {
-      const cmd: Command = cancel ? { type: "cancel_item", register: reg, side, code: p.code } : { type: "scan", register: reg, side, code: p.code };
+    .map(({ p, label: l0 }) => {
+      let label = l0;
+      const slot = side === "floor" && !cancel ? snap.locker.find((l) => l.code === p.code) : undefined;
+      const cmd: Command = cancel
+        ? { type: "cancel_item", register: reg, side, code: p.code }
+        : slot
+          ? { type: "locker_select", register: reg, side, slot: slot.no }
+          : { type: "scan", register: reg, side, code: p.code };
+      if (slot) label = `${label.split("\n")[0]}\nロッカー${slot.no}`;
       return withBadge(btn(label, cmd, can, "ff-item plenty"), ffBadge(ordered(p.name)));
     })
     .join("");
   const arrow = (dir: -1 | 1) =>
     `<button type="button" class="ff-arrow ${dir < 0 ? "prev" : "next"}" data-ffpage="${reg}:${dir}" aria-label="${dir < 0 ? "前のページ" : "次のページ"}">${dir < 0 ? "&lt;" : "&gt;"}</button>`;
   return `<div class="ff-page">${page > 0 ? arrow(-1) : ""}<div class="ff-grid goods-grid" style="--cols: ${Math.max(1, Math.min(FF_PER_PAGE, items.length - page * FF_PER_PAGE))}">${grid}</div>${page < pages - 1 ? arrow(1) : ""}</div>`;
+}
+
+/** 試作：売り場側の五段目に並べるロッカーの枠（たばこ）。押すとその枠を選ぶ（年確がなければ扉が開く） */
+function lockerRow(reg: number, snap: Snapshot, st: Gate, pick: (l: Snapshot["locker"][number]) => boolean): string {
+  const slots = snap.locker.filter(pick);
+  const grid = slots
+    .map((l) => btn(`${l.name.replace(/^たばこ(?=.)/, "")}\nロッカー${l.no}`, { type: "locker_select", register: reg, side: "floor", slot: l.no }, l.stock ? st : { allowed: false, reason: "売り切れ" }, "ff-item plenty"))
+    .join("");
+  return `<div class="shelf-row nav-body locker-row"><p class="shelf-guide">ロッカーの番号を選んでください</p><div class="ff-page"><div class="ff-grid goods-grid" style="--cols: ${Math.max(1, slots.length)}">${grid}</div></div></div>`;
+}
+
+/** 試作：電子錠のロッカー（店内の自販機）。Bell の端末と同じ並びに置く機器。開いている枠だけ「取り出す」「閉める」を押せる */
+export function lockerPanel(s: Snapshot): string {
+  const cells = s.locker
+    .map((l) => {
+      const open = l.open_for != null;
+      const state = open ? `レジ${l.open_for}が開けています` : l.asked_by != null ? `レジ${l.asked_by}が年確中` : l.stock ? "" : "売り切れ";
+      const ops = open
+        ? `<span class="locker-ops"><button type="button" class="sm" data-cmd="${esc(JSON.stringify({ type: "locker_take", slot: l.no }))}"${l.stock ? "" : " disabled"}>取り出す</button><button type="button" class="sm ghost" data-cmd="${esc(JSON.stringify({ type: "locker_close", slot: l.no }))}">閉める</button></span>`
+        : "";
+      return `<div class="locker-slot ${open ? "open" : ""} ${l.stock ? "" : "off"}"><span class="locker-no">${l.no}</span><span class="locker-name">${esc(l.name)}</span><span class="locker-stock">残り${l.stock}</span>${state ? `<span class="locker-state">${state}</span>` : ""}${ops}</div>`;
+    })
+    .join("");
+  return `<div class="bell-unit locker-unit"><span class="bell-icon">🔐</span><span class="bell-id">ロッカー（試作）</span><div class="locker-grid">${cells}</div></div>`;
+}
+
+/** 試作：可搬性端末に出す、身分証のないお客様の承認（スタッフが顔を見て判断する） */
+export function lockerApprovals(s: Snapshot): string {
+  return s.registers
+    .filter((r) => r.locker.remote && r.locker.ask != null)
+    .map(
+      (r) => `<div class="locker-approve"><span>レジ${r.id} ロッカー${r.locker.ask} ${esc(r.locker.name ?? "")}<br>身分証なし・顔を見て判断</span>
+        <span class="locker-ops"><button type="button" class="sm" data-cmd="${esc(JSON.stringify({ type: "locker_approve", register: r.id, ok: true }))}">承認</button><button type="button" class="sm ghost" data-cmd="${esc(JSON.stringify({ type: "locker_approve", register: r.id, ok: false }))}">お断り</button></span></div>`,
+    )
+    .join("");
 }
 
 function ffTabRow(reg: number, tabs: readonly (readonly [string, string])[], cur: string): string {
@@ -2284,6 +2348,8 @@ export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?
   );
 
   if (!c.lines.length && !c.coupons.length && !c.point_card) cancelAsk.delete(reg);
+  const locker = c.phase === "registering" && !cancelAsk.has(reg) ? lockerScreen(r, side) : "";
+  if (locker) return `${top}${confirm(locker)}`;
   if (!c.lines.length && !c.coupons.length && !c.point_card && !c.returned.length && !zeroDone.has(`${reg}:${side}`)) return `${welcomeBand(r, side, a("emoney"), false)}${welcome(r, side, a("emoney"))}`;
   const back = c.phase === "paying" ? backFoot(reg, side, a("back_to_registering")) : "";
   const screen = (body: string) => `${top}${confirm(body + (cancelAsk.has(reg) ? "" : back))}`;
@@ -2326,12 +2392,12 @@ export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?
 const BELL_ICON = { fixed: "🔔", handheld: "📱", store_computer: "🖥️" } as const;
 
 /** storeExtra：ストアコンピューターの端末の中に足す部品（設定の歯車＝ストアコンピューターから使う機能、user 2026-11-24） */
-export function bellPanel(s: Snapshot, storeExtra = ""): string {
+export function bellPanel(s: Snapshot, storeExtra = "", handheldExtra = ""): string {
   return s.bells
     .map((m) => {
       // 呼び鈴機能が OFF、または不通の端末は鳴らない＝操作不可の部品と同じグレーアウト
       return `<div class="bell-unit ${m.buzzing ? "buzz" : ""} ${m.bell_on && !m.offline ? "" : "off"}">
-        <span class="bell-icon">${BELL_ICON[m.kind]}</span><span class="bell-id">${esc(m.id)}</span>${!m.bell_on ? `<span class="bell-state">呼び鈴OFF</span>` : m.offline ? `<span class="bell-state">不通</span>` : m.buzzing ? `<span class="bell-state">鳴動中</span>` : ""}${m.kind === "store_computer" ? storeExtra : ""}
+        <span class="bell-icon">${BELL_ICON[m.kind]}</span><span class="bell-id">${esc(m.id)}</span>${!m.bell_on ? `<span class="bell-state">呼び鈴OFF</span>` : m.offline ? `<span class="bell-state">不通</span>` : m.buzzing ? `<span class="bell-state">鳴動中</span>` : ""}${m.kind === "store_computer" ? storeExtra : ""}${m.kind === "handheld" ? handheldExtra : ""}
       </div>`;
     })
     .join("");
@@ -2704,6 +2770,8 @@ function slipShelf(s: Snapshot): string {
 /** Wallet のボタンのホバー：そのお金・カードが何のデモンストレーションのために置いてあるか。
  *  使い方（どこに落とすか）は Wallet の見出しのホバーにまとめてあるので、ここには書かない */
 const WALLET_PURPOSE: Record<string, string> = {
+  "id:19900101": "試作：成人の身分証、ロッカーのたばこの年齢確認で売り場側のスキャナに読ませる",
+  "id:20100401": "試作：未成年の身分証、ロッカーのたばこの扉が開かないことを確かめる",
   "cash:10000": "高額紙幣、少額の買い物で大きなお釣りが出る場面を確かめる",
   "cash:5000": "五千円札、お釣りに紙幣が混じる場面を確かめる",
   "cash:2000": "取り扱わない二千円札、入金ボックスに入れてもすぐ出金ボックスに吐き出されることを確かめる",
@@ -2746,8 +2814,10 @@ export function walletPanel(emoneyBalance: number): string {
     item("PC12345678", "ポイントカード", "", "card", WALLET_PURPOSE.PC12345678),
     item("PC87654321", "ポイントアプリ", "", "card", WALLET_PURPOSE.PC87654321),
   ];
+  // 試作（ロッカー）：お客様が売り場側のスキャナで読ませる身分証（生年月日だけを読む）
+  const ids = [walletItem("id:19900101", "運転免許証", "1990年1月1日生", "card"), walletItem("id:20100401", "マイナンバーカード", "2010年4月1日生", "card")];
   const row = (xs: string[], cls = "") => `<div class="items${cls}">${xs.join("")}</div>`;
-  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points].map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
+  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points, ids].map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
 }
 
 export function sideOf(cmd: Command): "counter" | "floor" | "store" {

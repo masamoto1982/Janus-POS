@@ -32,8 +32,20 @@ pub struct RuleChange {
 
 /// 既定で呼び出しにしない（お客様が操作できる）ボタン・タブ（user 2026-11-26）：FF のドリンク（作り置きのないコーヒーなどは
 /// お客様がご自分でお取りになる）と、たばこ（棚番号と個数を入力して仮登録する）と、その他の生花（売り場に並んでいる榊・仏花、
-/// user 2026-11-28）。ほかは押すと呼び出し
-pub const FLOOR_OPEN_DEFAULT: &[&str] = &["ff", "drink", "tobacco", "other", "other_flower"];
+/// user 2026-11-28）。ほかは押すと呼び出し。
+/// 試作（ロッカー、user 2026-12-07）：金券はロッカーから取り出すので、金券のボタン・タブも既定で呼び出しにしない
+pub const FLOOR_OPEN_DEFAULT: &[&str] = &[
+    "ff",
+    "drink",
+    "tobacco",
+    "voucher",
+    "g_stamp",
+    "g_revenue",
+    "g_postcard",
+    "g_garbage",
+    "other",
+    "other_flower",
+];
 
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

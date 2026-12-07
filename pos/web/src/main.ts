@@ -52,6 +52,8 @@ import {
   navFoot,
   parcelError,
   bellPanel,
+  lockerPanel,
+  lockerApprovals,
   ownerPanel,
   shelfPanel,
   walletPanel,
@@ -669,7 +671,7 @@ function render(): void {
     }
   }
   // 設定の歯車はストアコンピューターのすぐ右（user 2026-11-24）。端末と同じ並びに入れ、モバイルで折り返しても離れない
-  setRegion("bells", bellPanel(snap, RULES_GEAR));
+  setRegion("bells", bellPanel(snap, RULES_GEAR, lockerApprovals(snap)) + lockerPanel(snap));
   setRegion("owner-auth", ownerAuth ? "" : ownerAuthForm());
   setRegion("owner", ownerAuth ? ownerPanel(snap, rulesTab) : "");
   setRegion("rules-pad", rulesPadPopup(snap));
@@ -1481,9 +1483,14 @@ type Dest = { register: number; side: Side; device?: Device; cashBox?: boolean }
 function deliver({ register, side, device, cashBox }: Dest, code?: string, wallet?: string): void {
   const toScanner = !!code || wallet === "pay:qr" || wallet === "pay:points";
   if (device === "terminal" && toScanner) return toast("toast-store", "商品・決済用バーコード・ポイントカードは、スキャナにかざしてください", false);
-  if (device === "scanner" && !toScanner && !wallet?.startsWith("cash")) return toast("toast-store", "電子マネー・クレジットカードは、決済端末にかざしてください", false);
+  if (device === "scanner" && !toScanner && !wallet?.startsWith("cash") && !wallet?.startsWith("id")) return toast("toast-store", "電子マネー・クレジットカードは、決済端末にかざしてください", false);
   if (code) return void send({ type: "scan", register, side, code });
   const [kind, value] = wallet!.split(":");
+  // 試作（ロッカー）：身分証は売り場側のスキャナで読む（生年月日を読み取る）
+  if (kind === "id") {
+    if (side !== "floor" || device === "terminal" || cashBox) return toast("toast-store", "身分証は売り場側のスキャナにかざしてください", false);
+    return void send({ type: "read_id", register, side, birth: value, today: isoDate(new Date()) });
+  }
   if (kind === "cash") {
     if (side === "floor") return toast("toast-store", "現金はレジカウンター側の入金ボックスに入れてください（売り場側はキャッシュレス専用です）", false);
     send(cashDrop(register, Number(value)));
@@ -1509,9 +1516,12 @@ function openPicker(dest: Dest): void {
   pickFor = dest;
   const { device, cashBox } = dest;
   const area = (label: string, html: string) => `<section class="picker-area"><h3 class="picker-area-head">${label}</h3>${html}</section>`;
+  // 試作（ロッカー）：このレジのお客様がロッカーから取り出してまだ読んでいない商品を、Item の上に出す
+  const hand = snap.registers.find((r) => r.id === dest.register)?.locker.hand ?? [];
+  const taken = hand.length && !cashBox && device !== "terminal" ? area("ロッカーから取り出した商品", `<div class="shelf"><div class="items uniform">${hand.map((c) => `<button type="button" class="item" data-code="${c}"><span class="item-name">${snap.locker.find((l) => l.code === c)?.name ?? c}</span></button>`).join("")}</div></div>`) : "";
   const items = area("Item", shelfPanel(snap));
   const wallet = area("Wallet", walletPanel(snap.emoney_balance));
-  document.getElementById("picker-body")!.innerHTML = cashBox || device === "terminal" ? wallet : device === "scanner" ? wallet + items : items + wallet;
+  document.getElementById("picker-body")!.innerHTML = taken + (cashBox || device === "terminal" ? wallet : device === "scanner" ? wallet + items : items + wallet);
   pickerDlg().showModal();
 }
 

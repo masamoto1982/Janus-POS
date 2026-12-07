@@ -418,6 +418,7 @@ impl SavedTxn {
             })
             .collect::<Result<_, _>>()?;
         Ok(Txn {
+            locker: Default::default(),
             parcel_ask: self.parcel_ask,
             tobacco_asked: self.tobacco_asked,
             lines: self
@@ -759,6 +760,7 @@ impl Store {
         let mut signal = s.signal;
         signal.held = 0;
         let mut store = Store {
+            locker: crate::locker::initial(),
             now: s.now,
             rng: Rng(s.rng.max(1)),
             registers,

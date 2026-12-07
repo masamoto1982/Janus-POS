@@ -926,6 +926,13 @@ Command の全バリアント（serde の名前）と doc コメントから生�
 | `hold_shelf` | `register`・`side`・`entries` | たばこの仮登録：棚番号とお求めの個数を、何件でもまとめて明細に加える（品目「たばこ 棚番号」、数量＝個数） |
 | `match_shelf` | `register`・`side`・`line_id`・`code` | お渡し照合で、仮登録のたばこの明細に商品のたばこを読み取る（本登録）。読み取るたびに読み取り数が増え、個数に届くとその行が読み取ったたばこに置き換わり、年確のフラグが立つ |
 | `set_shelf_read` | `register`・`side`・`line_id`・`read` | たばこの本登録の画面で、読み取り数をテンキーで直す（先に 1 個読み取った銘柄で数える）。個数に届くと本登録になる |
+| `locker_select { register: u8, side: _side, slot: u8 }` |  | 試作（ロッカー）：売り場側でロッカーの番号を選ぶ。年齢制限のある商品なら身分証の読み取りを待ち、なければ扉を開ける |
+| `locker_back { register: u8, side: _side }` |  | 試作（ロッカー）：身分証の読み取り・承認待ちをやめる（扉が開いていれば閉める） |
+| `read_id` | `register`・`side`・`birth`・`today` | 試作（ロッカー）：お客様が身分証をスキャナで読ませる（生年月日で年齢を判定、公的な身分証） |
+| `locker_no_id { register: u8, side: _side }` |  | 試作（ロッカー）：身分証のないお客様。スタッフを呼び、可搬性端末で顔を見て承認してもらう |
+| `locker_approve { register: u8, ok: bool }` |  | 試作（ロッカー）：スタッフが可搬性端末で承認する・断る |
+| `locker_take { slot: u8 }` |  | 試作（ロッカー）：開いている扉から商品を 1 個取り出す（ロッカーという機器の操作） |
+| `locker_close { slot: u8 }` |  | 試作（ロッカー）：扉を閉める |
 | `complete_service` | `register`・`line_id`・`amount` | サービス商品の受付を済ませる |
 | `parcel_length` | `register`・`line_id`・`sum_cm` | 荷物を送る：三辺の合計を決める |
 | `parcel_size` | `register`・`line_id`・`sum_cm`・`weight_g` | 荷物を送る：重さを入れてサイズを決める |

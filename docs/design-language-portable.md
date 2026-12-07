@@ -193,7 +193,7 @@ NPO法人カラーユニバーサルデザイン機構（CUDO）の「カラー�
 
 ## 5. 入力欄とセレクタ
 
-- 入力欄（数字を打つ欄）：角丸なし・背景なし・枠線は操作の青（押せないときはグレー3）。打ち込んだ数字は右寄せ・太字 600。入力中は外側に W/181 の輪。
+- 入力欄（数字を打つ欄）：角丸なし・背景は白・枠線は操作の青（押せないときはグレー3）。打ち込んだ数字は右寄せ・太字 600。入力中は外側に W/181 の輪。
 - 入力例（placeholder）：青2・小テキスト・欄の中央。打ち込む文字より大きくしない。
 - 大きさはボタンと同じ決まりから角の丸みを除いたもの：高さはボタンの四段、文字＝高さ÷2、幅＝一番長く打ったときの文字＋左右の余白 高さ÷4＋枠。
 - 数字はテンキーで打つ（テンキーは入力欄にだけ付ける。ボタンには付けない）。決まった中から選ぶものは選択肢で選ばせる。
@@ -361,10 +361,10 @@ NPO法人カラーユニバーサルデザイン機構（CUDO）の「カラー�
 .ds-screen button.tab.on { background: var(--btn-on); color: var(--btn-on-ink); border-color: var(--btn-on); font-weight: 700; }
 .ds-screen button.tab:active { transform: none; }
 
-/* 入力欄：四角・背景なし・操作の青の枠 */
+/* 入力欄：四角・白の背景・操作の青の枠 */
 .ds-screen :is(input, select) {
   box-sizing: border-box; height: var(--btn-md-h); padding: 0 calc(var(--btn-md-h) / 4); font: inherit; font-size: calc(var(--btn-md-h) / 2); line-height: 1;
-  border-radius: 0; border: var(--frame) solid var(--operable-blue); background: transparent; color: var(--ink);
+  border-radius: 0; border: var(--frame) solid var(--operable-blue); background: oklch(1 0 0); color: var(--ink);
 }
 .ds-screen input { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ds-screen input::placeholder { color: var(--input-hint); opacity: 1; font-size: min(1em, var(--text-sm)); font-weight: 400; text-align: center; }

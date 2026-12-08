@@ -559,6 +559,8 @@ function render(): void {
     // 第一待ち受け：取引のない待ち受けで、レジ前に人がいない（カーソルが重なっていない・取引を終えて離れた）状態が FIRST_WAIT_AFTER_MS 続いたとき
     let counterMain = sharedScreen(r, snap, "counter");
     let floorMain = sharedScreen(r, snap, "floor");
+    // ヘッダー中央に店舗メニューを出すのは待ち受けのときだけ（第一待ち受けに替える前の画面で判定する）
+    const counterIdle = isWelcome(counterMain);
     const vacant = !r.paused && isWelcome(counterMain) && isWelcome(floorMain) && !busy && !r.counter.point_card && !r.floor.point_card;
     if (vacant && loggedOut.delete(r.id)) lastBusy.set(r.id, -Infinity);
     else if (!vacant || present(r.id)) lastBusy.set(r.id, Date.now());
@@ -594,7 +596,7 @@ function render(): void {
       const wrap = el?.parentElement;
       wrap?.classList.toggle("inactive", locked);
       const lang = langOf(r.id, side);
-      setRegion(`head-${r.id}-${side}`, screenHead(r, new Date(), side), lang);
+      setRegion(`head-${r.id}-${side}`, screenHead(r, new Date(), side, counterIdle), lang);
       setRegion(`items-${r.id}-${side}`, items, lang);
       // スタッフ操作モードのレジカウンター側は、FF タブを出しているあいだ常に「FF」「金券」「拡張用」「拡張用」の段を置く（user 2026-11-25・26）
       // FF鮮度管理（作り置きのある FF のタブだけ）は四段目を置かない

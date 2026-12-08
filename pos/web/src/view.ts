@@ -1739,9 +1739,11 @@ function idleTop(r: RegisterView, side: Side): string {
   return `<div class="idle-top"${side === "counter" ? "" : ` aria-hidden="true"`}>${idle}</div>`;
 }
 
-export function screenHead(r: RegisterView, now: Date, side: Side): string {
-  const menu = staffCounter(r, side) && storeMenuUsable(r) ? staffBtn("店舗メニュー", { type: "open_menu", register: r.id, screen: "top" }) : "";
-  const bell = menu + bellBtn(r, side);
+/// 仕様 13：ヘッダー中央は店舗メニューと呼び鈴のどちらか一つだけ（user 2026-12-08：電子マネーと現金の併用を終えた「ありがとうございました」で二つが並んだ）。
+/// 店舗メニューはレジカウンター側が待ち受け（idle＝帯のある画面）のときだけ。お礼・お釣り・お渡し・ポイントカードなど待ち受け以外の画面は取引の続きとして呼び鈴
+export function screenHead(r: RegisterView, now: Date, side: Side, idle = false): string {
+  const menu = idle && staffCounter(r, side) && storeMenuUsable(r) ? staffBtn("店舗メニュー", { type: "open_menu", register: r.id, screen: "top" }) : "";
+  const bell = menu || bellBtn(r, side);
   const mode = r.emergency ? `<span class="mode-title emergency">非常事態モード</span>` : r.paused ? "" : r.menu ? `<span class="mode-title store-menu">店舗処理モード</span>` : modeTitle(r.mode === "staff_operated");
   // 日時は時刻だけ（user 2026-11-21：シミュレーターはデスクトップ・モバイルとも省略する。実機では年月日・曜日も出すのが望ましい）
   return `<span class="head-l">${mode}</span><span class="head-c">${bell}</span><span class="head-r"><time class="clock" title="${esc(dateText(now))}">${timeText(now)}</time></span>`;

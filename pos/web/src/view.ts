@@ -2349,7 +2349,10 @@ export function bellPanel(s: Snapshot, storeExtra = ""): string {
   return s.bells
     .map((m) => {
       // 呼び鈴機能が OFF、または不通の端末は鳴らない＝操作不可の部品と同じグレーアウト
-      return `<div class="bell-unit ${m.buzzing ? "buzz" : ""} ${m.bell_on && !m.offline ? "" : "off"}">
+      // モバイルは端末名・状態を隠してアイコンだけにするので、名前と状態は title にも持たせる
+      const state = !m.bell_on ? "呼び鈴OFF" : m.offline ? "不通" : m.buzzing ? "鳴動中" : "";
+      const label = esc(state ? `${m.id} ${state}` : m.id);
+      return `<div class="bell-unit ${m.buzzing ? "buzz" : ""} ${m.bell_on && !m.offline ? "" : "off"}" title="${label}">
         <span class="bell-icon">${BELL_ICON[m.kind]}</span><span class="bell-id">${esc(m.id)}</span>${!m.bell_on ? `<span class="bell-state">呼び鈴OFF</span>` : m.offline ? `<span class="bell-state">不通</span>` : m.buzzing ? `<span class="bell-state">鳴動中</span>` : ""}${m.kind === "store_computer" ? storeExtra : ""}
       </div>`;
     })

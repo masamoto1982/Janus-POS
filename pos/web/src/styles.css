@@ -890,7 +890,9 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   .bell-area { gap: 6px 8px; padding: 8px 10px; }
   .bells { gap: 6px; }
   .bell-unit { gap: 4px; padding: 3px 8px; font-size: var(--text-sm); }
-  .bell-unit .bell-icon { font-size: var(--text-sm); }
+  /* モバイルの呼び鈴はアイコンだけ（user 2026-12-09）：端末名・状態の文字は折り返してレジ画面を押し下げるので出さない。
+     状態は背景の色（鳴動中・OFF・不通）で示す。デスクトップは端末名を出す */
+  .bell-unit .bell-id, .bell-unit .bell-state { display: none; }
   .register { padding: 8px; }
   .picker-dlg .shelf, .picker-dlg .wallet { max-width: none; }
 }

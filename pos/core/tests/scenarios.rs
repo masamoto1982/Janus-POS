@@ -5808,7 +5808,7 @@ fn staff_choose_which_registers_swap_in_a_larger_store() {
     assert_eq!(reg(&s, 4).counter.state, StaffState::Ready);
 }
 
-/// 仕様 4.2：有人レジはスタッフがログインしてから商品を登録する。売り場側では商品を登録しない
+/// 仕様 4.2：有人レジはスタッフがログインしているあいだだけ、レジカウンター側でも売り場側でも商品を登録できる
 #[test]
 fn attended_register_sells_only_with_staff() {
     let mut s = Store::new(1, 1, 1, 1);
@@ -5819,13 +5819,17 @@ fn attended_register_sells_only_with_staff() {
     assert!(run(&mut s, at("floor", BREAD))
         .unwrap_err()
         .contains("呼び鈴"));
+    assert!(reg(&s, 1).counter.lines.is_empty());
     login(&mut s, 1);
     advance(&mut s, 1_000);
-    let e = run(&mut s, at("floor", BREAD)).unwrap_err();
-    assert!(e.contains("商品の登録はスタッフが承ります"), "{e}");
-    assert!(reg(&s, 1).counter.lines.is_empty());
+    scan(&mut s, 1, "floor", BREAD);
     scan(&mut s, 1, "counter", BREAD);
-    assert_eq!(reg(&s, 1).counter.lines.len(), 1);
+    let r = reg(&s, 1);
+    assert_eq!(
+        (r.counter.lines.len(), r.floor.lines.len()),
+        (2, 2),
+        "どちらの側で読んでも同じ取引に入る"
+    );
 }
 
 /// 仕様 4.4：スタッフの手が要る商品は、セルフレジで読み取った時点で有人レジを案内し、登録も呼び出しもしない

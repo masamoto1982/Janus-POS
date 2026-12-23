@@ -82,10 +82,11 @@ fn initial_point_balances() -> Vec<(String, u32)> {
 /// 仕様 7：セルフレジの電子マネーは残高照会だけ
 const EMONEY_NO_CHARGE: &str = "電子マネーのチャージは有人レジで承ります";
 const EMONEY_SHOPPING: &str = "お買い物の途中は残高照会はできません\nお会計のあとにどうぞ";
-const SWAP_BUSY: &str = "お買い物の途中です\n役割の交代は、お会計が済んでから行ってください";
-const SWAP_NOT_ASKED: &str = "役割を交代するレジで、スタッフバーコードを読み取ってください";
-/// 役割を交代するか尋ねる画面を、答えのないまま出しておく時間
-pub const SWAP_ASK_MS: u64 = 30_000;
+const SELF_BUSY: &str =
+    "お買い物の途中です\nスタッフのログインは、お会計が済んでから行ってください";
+const SELF_IN_MENU: &str = "店舗メニューを操作中です\n空いているレジをお使いください";
+const SWAP_FROM_MENU: &str = "役割の交代は、セルフレジの店舗メニューから行ってください";
+const REFUND_ATTENDED: &str = "返品返金は有人レジで行ってください";
 /// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
 pub const SELF_AGE_NOTE_MS: u64 = 10_000;
 const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
@@ -129,6 +130,21 @@ pub enum MenuScreen {
     FfFresh,
     /// レジ間の両替の段取り（仕様 13.1）
     ExchangePlan,
+    /// 有人レジとの役割の交代（仕様 4.6、セルフレジだけ）
+    Swap,
+}
+
+impl MenuScreen {
+    /// 仕様 13：そのレジの店舗メニューにある項目か。お客様への返金と商品の登録は有人レジだけ、役割の交代はセルフレジだけ
+    fn available(self, kind: RegisterKind) -> bool {
+        match self {
+            MenuScreen::Refund | MenuScreen::Waste | MenuScreen::FfFresh => {
+                kind == RegisterKind::Attended
+            }
+            MenuScreen::Swap => kind == RegisterKind::SelfService,
+            _ => true,
+        }
+    }
 }
 
 /// 仕様 8：明細画面で何を登録しているか。店舗メニューの「廃棄登録」「FF鮮度管理」は買い物の明細画面を流用し、
@@ -489,10 +505,8 @@ pub enum Command {
     ReadMyNumber { register: u8, age: u8 },
     /// セルフレジ：呼び出しに対応した（レジカウンター側のボタン）
     AnswerCall { register: u8 },
-    /// セルフレジ：有人レジ `with` のトラブルのとき、役割を交代する（スタッフバーコードを読んでから）
+    /// セルフレジ：有人レジ `with` のトラブルのとき、役割を交代する（店舗メニューの「役割の交代」から）
     SwapRoles { register: u8, with: u8 },
-    /// セルフレジ：役割を交代せずに待ち受けへ戻る
-    CancelSwap { register: u8 },
     /// 呼び出しボタンから指を離す
     ReleaseCall { register: u8 },
     /// 非常事態モードを解除する（レジカウンター側の解除ボタンで。ログインは要らない）
@@ -673,7 +687,6 @@ impl Command {
             | C::ReadMyNumber { register, .. }
             | C::AnswerCall { register }
             | C::SwapRoles { register, .. }
-            | C::CancelSwap { register }
             | C::ReleaseCall { register }
             | C::EndEmergency { register }
             | C::ConfirmPointCard { register, .. }
@@ -1402,8 +1415,6 @@ struct StaffSession {
 struct Register {
     id: u8,
     kind: RegisterKind,
-    /// セルフレジで、有人レジと役割を交代するか尋ねている（スタッフバーコードを読んだスタッフ, 時刻）
-    swap_ask: Option<(&'static auth::StaffAccount, u64)>,
     staff: Option<StaffSession>,
     /// 今の取引の担当スタッフ。取引中にスタッフがログインしていた時点で決まり、取引が終わるまで変わらない。
     /// 担当が決まった取引には、ほかのスタッフはログインできない（ログアウトしたあとも）。取引が終わると担当はログアウトする
@@ -1476,6 +1487,10 @@ impl Register {
 
     /// ログアウトしたら、店舗メニューと始めかけの年齢確認を閉じる
     fn sync_menu(&mut self) {
+        // セルフレジのログインは店舗メニューを開いているあいだだけ（仕様 4.2）。閉じたらお客様のレジに戻る
+        if self.kind == RegisterKind::SelfService && self.menu.is_none() {
+            self.staff = None;
+        }
         if self.staff_state() != StaffState::Ready {
             self.menu = None;
             if self.txn.age_early {
@@ -1848,7 +1863,6 @@ impl Register {
             txn: Txn::default(),
             // 自動釣銭機はすべてのレジに載せる（仕様 4.6 の役割の交代に備える）。セルフレジのあいだは使わない
             drawer: Drawer::for_register(id),
-            swap_ask: None,
             last_receipt: None,
             bill_handover: None,
             parcel_handover: None,
@@ -2029,12 +2043,6 @@ impl Store {
             // セルフレジでは、お売りできないたばこの案内をお客様が閉じなくても、しばらくたてば消す
             if r.kind == RegisterKind::SelfService && r.last_op + SELF_AGE_NOTE_MS <= now {
                 r.txn.confiscated.clear();
-            }
-            // お客様が使い始めたか、答えのないまましばらくたてば、役割の交代は取りやめる
-            if r.swap_ask
-                .is_some_and(|(_, at)| r.busy() || at + SWAP_ASK_MS <= now)
-            {
-                r.swap_ask = None;
             }
             if r.outlet.total() > 0 {
                 let since = *r.outlet_since.get_or_insert(now);
@@ -3079,10 +3087,6 @@ impl Store {
             }
             C::AnswerCall { register } => self.answer_call(register),
             C::SwapRoles { register, with } => self.swap_roles(register, with),
-            C::CancelSwap { register } => {
-                self.reg_mut(register)?.swap_ask = None;
-                done("役割はそのままです")
-            }
             C::UsePoints {
                 register,
                 side,
@@ -3900,14 +3904,26 @@ impl Store {
             let calling = self.calls.is_open(register, CallKind::CustomerHelp);
             let r = self.reg_mut(register)?;
             if r.kind == RegisterKind::SelfService {
+                if std::mem::take(&mut r.paused) {
+                    return done(format!("{}さんがレジを再開しました", acc.name));
+                }
                 if calling {
                     return self.answer_call(register);
                 }
                 if r.busy() {
-                    return Err(SWAP_BUSY.into());
+                    return Err(SELF_BUSY.into());
                 }
-                r.swap_ask = Some((acc, now));
-                return done("有人レジと役割を交代するか選んでください");
+                r.staff = Some(StaffSession { account: acc });
+                r.press_log.clear();
+                r.touch = None;
+                if r.menu.is_none() {
+                    r.menu = Some(Menu {
+                        screen: MenuScreen::Top,
+                        exchange_to: 1_000,
+                    });
+                }
+                self.release_empty_registers(register, acc.id, now);
+                return done(format!("{}さんがログインしました", acc.name));
             }
             if let Some(o) = r.owner.filter(|o| o.id != acc.id) {
                 if r.busy() || r.handover_pending() {
@@ -3951,6 +3967,10 @@ impl Store {
             .map(|r| (r.kind, r.staff.is_none()))
             .ok_or_else(|| format!("レジ{register}はありません"))?;
         let attended = kind == RegisterKind::Attended;
+        // セルフレジの店舗メニューには商品の登録がない
+        if !attended && !absent {
+            return Err(SELF_IN_MENU.into());
+        }
         if attended && side == Side::Floor {
             if absent {
                 return Err(FLOOR_LOGIN_FIRST.into());
@@ -4222,14 +4242,15 @@ impl Store {
     }
 
     /// 仕様 4.6：有人レジのトラブルのときだけ、セルフレジ `register` と有人レジ `with` の役割を交代する。
-    /// 有人レジの途中の取引は中止し、スタッフバーコードを読んだスタッフが新しい有人レジにログインする
+    /// 有人レジの途中の取引は中止し、セルフレジにログインしていたスタッフがそのまま新しい有人レジの担当になる
     fn swap_roles(&mut self, register: u8, with: u8) -> Result<Outcome, String> {
         let now = self.now;
         let r = self.reg_mut(register)?;
-        if r.busy() {
-            return Err(SWAP_BUSY.into());
-        }
-        let (staff, _) = r.swap_ask.ok_or(SWAP_NOT_ASKED)?;
+        let staff = r
+            .staff
+            .filter(|_| r.menu.is_some_and(|m| m.screen == MenuScreen::Swap))
+            .ok_or(SWAP_FROM_MENU)?
+            .account;
         if self.reg_mut(with)?.kind != RegisterKind::Attended {
             return Err(format!("レジ{with}は有人レジではありません"));
         }
@@ -4248,9 +4269,8 @@ impl Store {
         old.clear_last_txn();
         let r = self.reg_mut(register)?;
         r.kind = RegisterKind::Attended;
-        r.swap_ask = None;
+        r.menu = None;
         r.clear_last_txn();
-        r.staff = Some(StaffSession { account: staff });
         r.press_log.clear();
         r.touch = None;
         r.last_op = now;
@@ -4876,6 +4896,9 @@ impl Store {
         if r.staff_state() != StaffState::Ready {
             return Err("店舗メニューはログインしたスタッフだけが使えます".into());
         }
+        if screen.is_some_and(|s| !s.available(r.kind)) {
+            return Err(format!("{}の店舗メニューにはない項目です", r.kind.label()));
+        }
         let r = self.reg_mut(register)?;
         // 廃棄登録・FF鮮度管理の画面を離れるときは、登録しかけた明細がないこと（取消しで取り消す）
         if r.txn.purpose != TxnPurpose::Sale {
@@ -4924,6 +4947,13 @@ impl Store {
     ) -> Result<Outcome, String> {
         self.check_active(register, Action::CashOut)?;
         self.require_cash_menu(register)?;
+        if kind == CashOutKind::Refund
+            && self
+                .reg(register)
+                .is_some_and(|r| !MenuScreen::Refund.available(r.kind))
+        {
+            return Err(REFUND_ATTENDED.into());
+        }
         if amount == 0 {
             return Err("金額を入力してください".into());
         }
@@ -5293,7 +5323,6 @@ impl Store {
                 vec![]
             },
             kind: r.kind,
-            swap_ask: r.swap_ask.is_some(),
             kind_label: r.kind.label(),
             outlet: r.outlet.total(),
             outlet_detail: r.outlet.0.clone(),
@@ -5603,8 +5632,6 @@ pub struct RegisterView {
     /// スタッフがログインしていないレジの、まだ応答のない呼び出し。種類を問わず、最下段に呼び出し中の案内を出す
     pub waiting_calls: Vec<CallKind>,
     pub kind: RegisterKind,
-    /// セルフレジのレジカウンター側に、有人レジと役割を交代するか尋ねる画面を出す
-    pub swap_ask: bool,
     pub kind_label: &'static str,
     pub outlet: u32,
     pub outlet_detail: Vec<(u32, u32)>,

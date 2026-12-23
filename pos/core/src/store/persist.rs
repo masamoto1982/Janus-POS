@@ -513,7 +513,6 @@ impl SavedRegister {
         let mut r = Register {
             id: self.id,
             kind: self.kind,
-            swap_ask: None,
             staff,
             owner,
             closing: self.closing,

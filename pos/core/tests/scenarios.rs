@@ -5436,25 +5436,96 @@ fn register_roles_stay_fixed_in_normal_operation() {
     ok(&mut s, json!({"type":"logout","register":1}));
     assert_eq!(kinds(&s), NORMAL);
     let swap = json!({"type":"swap_roles","register":2,"with":1});
+    assert!(run(&mut s, swap).is_err(), "ログインするまで交代できない");
+    badge(&mut s, 2);
+    let swap = json!({"type":"swap_roles","register":2,"with":1});
     assert!(
         run(&mut s, swap).is_err(),
-        "スタッフバーコードを読むまで交代できない"
+        "ログインしただけでは交代できない"
+    );
+    ok(&mut s, json!({"type":"logout","register":2}));
+    assert_eq!(kinds(&s), NORMAL);
+}
+
+/// 仕様 4.2：セルフレジにログインすると店舗メニューが開く。役割はそのままで、閉じるとログアウトしてお客様のレジに戻る
+#[test]
+fn staff_login_on_a_self_register_opens_only_the_store_menu() {
+    use janus_pos_core::store::MenuScreen;
+    let mut s = Store::new(1, 1, 1, 3);
+    badge(&mut s, 2);
+    let v = reg(&s, 2);
+    assert_eq!(v.counter.state, StaffState::Ready);
+    assert_eq!(v.menu.map(|m| m.screen), Some(MenuScreen::Top));
+    assert_eq!(v.active_side, Some(Side::Counter));
+    let bread = json!({"type":"scan","register":2,"side":"floor","code":BREAD});
+    assert!(
+        run(&mut s, bread).is_err(),
+        "店舗メニューのあいだは商品を登録しない"
+    );
+    same_after_reload(&s);
+
+    open_menu_screen(&mut s, 2, "journal");
+    open_menu_screen(&mut s, 2, "exchange_plan");
+    ok(&mut s, json!({"type":"print_exchange_plan","register":2}));
+    open_menu_screen(&mut s, 2, "deposit");
+    let before = reg(&s, 2).counter.drawer_total;
+    ok(&mut s, json!({"type":"insert","register":2,"amount":1000}));
+    assert_eq!(reg(&s, 2).counter.drawer_total, before + 1000);
+
+    open_menu_screen(&mut s, 2, "swap");
+    open_menu_screen(&mut s, 2, "top");
+    ok(
+        &mut s,
+        json!({"type":"open_menu","register":2,"screen":null}),
+    );
+    let v = reg(&s, 2);
+    assert!(v.menu.is_none());
+    assert_eq!(v.counter.state, StaffState::Absent);
+    assert_eq!(kinds(&s), NORMAL);
+
+    scan(&mut s, 2, "floor", BREAD);
+    let again = json!({"type":"scan","register":2,"side":"counter","code":"ST001"});
+    assert!(
+        run(&mut s, again).is_err(),
+        "お買い物の途中はログインできない"
+    );
+    assert_eq!(reg(&s, 2).counter.lines.len(), 1);
+}
+
+/// 仕様 13：セルフレジの店舗メニューに返品返金・廃棄登録・FF鮮度管理はなく、役割の交代はセルフレジにだけある
+#[test]
+fn self_register_store_menu_leaves_out_refund_and_goods() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let open = |r: u8, screen: &str| json!({"type":"open_menu","register":r,"screen":screen});
+    let out = |kind: &str| json!({"type":"cash_out","register":2,"kind":kind,"amount":1000,"password":"7777"});
+    assert!(
+        run(&mut s, open(2, "top")).is_err(),
+        "ログインしないと開けない"
     );
     badge(&mut s, 2);
-    assert!(reg(&s, 2).swap_ask);
-    assert_eq!(reg(&s, 2).counter.state, StaffState::Absent);
-    ok(&mut s, json!({"type":"cancel_swap","register":2}));
-    assert!(!reg(&s, 2).swap_ask);
+    for screen in ["refund", "waste", "ff_fresh"] {
+        assert!(run(&mut s, open(2, screen)).is_err(), "{screen}");
+    }
+    assert!(run(&mut s, out("refund")).is_err());
+    ok(&mut s, out("emergency"));
+    assert_eq!(reg(&s, 2).outlet, 1000);
+    login(&mut s, 1);
+    assert!(run(&mut s, open(1, "swap")).is_err());
+}
+
+/// 仕様 12.3：セルフレジの休止は店舗メニューから。スタッフバーコードを読むとお客様のレジとして再開する
+#[test]
+fn self_register_pauses_from_the_store_menu() {
+    let mut s = Store::new(1, 1, 1, 1);
     badge(&mut s, 2);
-    advance(&mut s, janus_pos_core::store::SWAP_ASK_MS + 100);
-    assert!(!reg(&s, 2).swap_ask, "答えがなければ取りやめる");
+    ok(&mut s, json!({"type":"pause","register":2}));
+    assert!(reg(&s, 2).paused);
     badge(&mut s, 2);
+    let v = reg(&s, 2);
+    assert!(!v.paused);
+    assert!(v.menu.is_none());
+    assert_eq!(v.counter.state, StaffState::Absent);
     scan(&mut s, 2, "floor", BREAD);
-    advance(&mut s, 100);
-    assert!(!reg(&s, 2).swap_ask, "お客様が使い始めたら取りやめる");
-    let again = json!({"type":"scan","register":2,"side":"counter","code":"ST001"});
-    assert!(run(&mut s, again).is_err(), "お買い物の途中は尋ねない");
-    assert_eq!(kinds(&s), NORMAL);
 }
 
 /// 仕様 4.6：有人レジのトラブルのとき、セルフレジと役割を交代する。途中の取引は中止し、現金は代わりのレジで扱う
@@ -5476,7 +5547,9 @@ fn a_self_register_takes_over_when_the_attended_register_fails() {
         json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
     );
     badge(&mut s, 2);
+    open_menu_screen(&mut s, 2, "swap");
     ok(&mut s, json!({"type":"swap_roles","register":2,"with":1}));
+    assert!(reg(&s, 2).menu.is_none());
     assert_eq!(kinds(&s), SWAPPED);
     let old = reg(&s, 1);
     assert!(old.counter.lines.is_empty());
@@ -5508,11 +5581,12 @@ fn a_self_register_takes_over_when_the_attended_register_fails() {
     same_after_reload(&s);
 
     badge(&mut s, 1);
+    open_menu_screen(&mut s, 1, "swap");
     ok(&mut s, json!({"type":"swap_roles","register":1,"with":2}));
     assert_eq!(kinds(&s), NORMAL, "直ったら同じ手順で戻す");
 }
 
-/// 仕様 4.6：台数の多い店では、スタッフバーコードを読んだセルフレジが、選んだ有人レジの代わりになる
+/// 仕様 4.6：台数の多い店では、ログインしたセルフレジが、選んだ有人レジの代わりになる
 #[test]
 fn staff_choose_which_registers_swap_in_a_larger_store() {
     use RegisterKind::{Attended, SelfService};
@@ -5522,6 +5596,7 @@ fn staff_choose_which_registers_swap_in_a_larger_store() {
         [Attended, Attended, SelfService, SelfService, SelfService]
     );
     badge(&mut s, 4);
+    open_menu_screen(&mut s, 4, "swap");
     let not_attended = json!({"type":"swap_roles","register":4,"with":3});
     assert!(run(&mut s, not_attended).is_err());
     ok(&mut s, json!({"type":"swap_roles","register":4,"with":2}));

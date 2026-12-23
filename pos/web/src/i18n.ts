@@ -81,7 +81,8 @@ const DICT: Record<string, string> = {
   保留は有人レジだけで使えます: "Hold is available only at the staffed checkout",
   "FF のお渡し照合が済んでいません": "Hand-over check for FF is not done",
   お買い物の途中です: "A purchase is in progress",
-  "役割の交代は、お会計が済んでから行ってください": "Swap roles after the checkout is finished",
+  "スタッフのログインは、お会計が済んでから行ってください": "Staff can log in after the checkout is finished",
+  店舗メニューを操作中です: "The store menu is open",
   対応しました: "Done",
   対応を待っている呼び出しはありません: "No call is waiting",
 
@@ -109,7 +110,7 @@ const DICT: Record<string, string> = {
   お辞儀とご挨拶をしましょう: "Bow and greet the customer",
   ご用件をお伺いしてください: "Ask how you can help",
   休止中: "Closed",
-  空いているレジをお使い下さい: "Please use another register",
+  空いているレジをお使いください: "Please use another register",
   "有人レジと役割を交代しますか？": "Swap roles with the staffed register?",
   有人レジのトラブルのときだけ交代してください: "Only when the staffed register is out of order",
   レジ休止: "Close register",
@@ -469,6 +470,7 @@ const DICT: Record<string, string> = {
 
   // 店舗メニュー
   店舗メニュー: "Store Menu",
+  役割の交代: "Swap roles",
   メニュー: "Menu",
   返品返金: "Refund",
   緊急出金: "Emergency withdrawal",

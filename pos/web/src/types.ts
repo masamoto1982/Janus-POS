@@ -74,7 +74,7 @@ export type Command = { "type": "scan", register: number, side: Side, code: stri
 /**
  * 使うポイント数（how が amount のときだけ）
  */
-points?: number, } | { "type": "read_my_number", register: number, age: number, } | { "type": "answer_call", register: number, } | { "type": "swap_roles", register: number, with: number, } | { "type": "cancel_swap", register: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "logout", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "print_exchange_plan", register: number, unavailable?: Array<number>, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_self_ff", owner_id: string, password: string, tab: FfTab, on: boolean, } | { "type": "set_self_tobacco", owner_id: string, password: string, on: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
+points?: number, } | { "type": "read_my_number", register: number, age: number, } | { "type": "answer_call", register: number, } | { "type": "swap_roles", register: number, with: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "logout", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "print_exchange_plan", register: number, unavailable?: Array<number>, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_self_ff", owner_id: string, password: string, tab: FfTab, on: boolean, } | { "type": "set_self_tobacco", owner_id: string, password: string, on: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
 
 export type Confiscated = { name: string, qty: number, };
 
@@ -192,7 +192,7 @@ export type FloorView = { phase: Phase, lines: Array<FloorLine>, coupons: Array<
 
 export type Menu = { screen: MenuScreen, exchange_to: number, };
 
-export type MenuScreen = "top" | "refund" | "emergency" | "deposit" | "expense" | "changer" | "journal" | "waste" | "ff_fresh" | "exchange_plan";
+export type MenuScreen = "top" | "refund" | "emergency" | "deposit" | "expense" | "changer" | "journal" | "waste" | "ff_fresh" | "exchange_plan" | "swap";
 
 /**
  * 四段目のボタンと五段目のタブ
@@ -338,11 +338,7 @@ emergency_log: EmergencyLog | null, active_side: Side | null, lamp: boolean, cal
 /**
  * スタッフがログインしていないレジの、まだ応答のない呼び出し。種類を問わず、最下段に呼び出し中の案内を出す
  */
-waiting_calls: Array<CallKind>, kind: RegisterKind, 
-/**
- * セルフレジのレジカウンター側に、有人レジと役割を交代するか尋ねる画面を出す
- */
-swap_ask: boolean, kind_label: string, outlet: number, outlet_detail: Array<[number, number]>, menu: Menu | null, 
+waiting_calls: Array<CallKind>, kind: RegisterKind, kind_label: string, outlet: number, outlet_detail: Array<[number, number]>, menu: Menu | null, 
 /**
  * 明細画面で何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
  */

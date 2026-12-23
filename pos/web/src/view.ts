@@ -851,24 +851,23 @@ function emergencyEnded(snap: Snapshot, log: { started_at: number; ended_at: num
 export function callScreen(r: RegisterView): string {
   const v = r.counter;
   // 用件は最初の呼び出しの一件だけ（「＆」で繋がない）。スタッフがレジに着けば、残りはお客様との対話でわかる（user 2026-11-14）。
-  // セルフレジにはログインがないので、「対応しました」で鳴動を止める（スタッフバーコードを読んでも同じ）
+  // セルフレジの呼び出しはログインせずに「対応しました」で止める（スタッフバーコードを読んでも同じ）
   const first = [...v.calls].sort((a, b) => a.created_at - b.created_at || a.id - b.id)[0];
   const reason = first?.topic ?? "";
   return `<div class="call-screen">
       <b class="call-reason mode-big">${esc(reason)}</b>
-      ${r.kind === "self_service" ? `<div class="point-choices counter-only">${btn("対応しました", { type: "answer_call", register: r.id }, undefined, "primary")}</div>` : `<p class="small">鳴動を止めるにはログインしてください</p>`}
+      ${r.kind === "self_service" && v.calls.some((c) => c.kind === "customer_help") ? `<div class="point-choices counter-only">${btn("対応しました", { type: "answer_call", register: r.id }, undefined, "primary")}</div>` : `<p class="small">鳴動を止めるにはログインしてください</p>`}
     </div>`;
 }
 
-/** セルフレジのレジカウンター側でスタッフバーコードを読んだとき：有人レジのトラブルのときだけ、役割を交代する（仕様 4.6） */
-function swapScreen(r: RegisterView, snap: Snapshot): string {
-  const swaps = snap.registers
+/** セルフレジの店舗メニューの「役割の交代」：有人レジのトラブルのときだけ交代する（仕様 4.6） */
+function swapScreen(r: RegisterView, snap?: Snapshot): string {
+  const swaps = (snap?.registers ?? [])
     .filter((o) => o.kind === "attended")
-    .map((o) => btn(`レジ${o.id}と交代する`, { type: "swap_roles", register: r.id, with: o.id }, undefined, "primary"))
+    .map((o) => btn(`レジ${o.id}と交代する`, { type: "swap_roles", register: r.id, with: o.id }, undefined, "menu-item"))
     .join("");
-  return confirm(`${msg("有人レジと役割を交代しますか？", "有人レジのトラブルのときだけ交代してください")}
-      <div class="point-choices counter-only">${swaps}</div>
-      <div class="back-foot counter-only">${btn("バック", { type: "cancel_swap", register: r.id }, undefined, "md ghost back-btn")}</div>`);
+  return `${msg("有人レジと役割を交代しますか？", "有人レジのトラブルのときだけ交代してください")}
+      <div class="menu-list">${swaps}</div>`;
 }
 
 /** 売り場側の年齢確認（有人レジで「する」を選んだとき、セルフレジでたばこを買うとき）。お客様がマイナンバーカードを決済端末にかざす */
@@ -1456,12 +1455,12 @@ export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): strin
   if (r.paused) return pausedScreen(side === "counter" ? "スタッフバーコードを読むと再開します" : undefined);
   if (r.emergency) return emergencyScreen(r, side);
   if (r.emergency_log && side === "counter") return emergencyEnded(snap, r.emergency_log);
-  if (r.swap_ask && side === "counter") return swapScreen(r, snap);
   if (!r.menu && r.outlet_detail.some(([d]) => d === 2000)) return returned2000(side);
   if (r.waiting_calls.length && side === "counter") return callScreen(r);
   if (r.waiting_calls.length && side === "floor" && r.bell_dead) return bellDeadScreen();
   if (!r.menu && (r.emoney || r.emoney_short !== null || r.emoney_partial !== null)) return confirm(emoneyScreen(r, side));
-  return r.kind === "attended" ? attendedScreen(r, side, snap) : selfServiceScreen(r, side, snap.self_tobacco);
+  // セルフレジの店舗メニューも、有人レジと同じ画面（売り場側は休止中）
+  return r.kind === "attended" || r.menu ? attendedScreen(r, side, snap) : selfServiceScreen(r, side, snap.self_tobacco);
 }
 
 function emoneyScreen(r: RegisterView, side: Side): string {
@@ -1879,9 +1878,12 @@ const MENU_LABEL: Record<MenuScreen, string> = {
   waste: "廃棄登録",
   ff_fresh: "FF鮮度管理",
   exchange_plan: "釣銭管理",
+  swap: "役割の交代",
 };
 
 const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "exchange_plan", "journal", "waste", "ff_fresh"];
+/** 仕様 13：セルフレジの店舗メニューにない項目（お客様への返金と商品の登録は有人レジで行う） */
+const ATTENDED_MENU: readonly MenuScreen[] = ["refund", "waste", "ff_fresh"];
 
 export function storeMenuUsable(r: RegisterView): boolean {
   // 保留した取引があるあいだも取引中（user 2026-11-21：保留中にヘッダー中央で店舗メニューと呼び鈴が並んだ）
@@ -1904,12 +1906,13 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
   switch (m.screen) {
     case "top":
       return `<div class="menu-screen"><div class="menu-head"><span></span><b class="big">店舗メニュー</b><span class="muted">担当：スタッフ${esc(v.staff ?? "")}</span></div>
-        <div class="menu-list" data-law>${MENU_ITEMS
+        <div class="menu-list" data-law>${MENU_ITEMS.filter((k) => !selfService(r) || !ATTENDED_MENU.includes(k))
           .map((k) => btn(MENU_LABEL[k], go(k), undefined, "menu-item"))
           .join("")}</div>
         <div class="menu-list" data-law>
-          ${btn("ログアウト", { type: "logout", register: reg }, find(v.actions, "logout"), "menu-item")}
+          ${selfService(r) ? "" : btn("ログアウト", { type: "logout", register: reg }, find(v.actions, "logout"), "menu-item")}
           ${btn("レジ休止", { type: "pause", register: reg }, find(v.actions, "pause"), "menu-item")}
+          ${selfService(r) ? btn(MENU_LABEL.swap, go("swap"), undefined, "menu-item") : ""}
         </div>
         ${backFootRow(go(null))}</div>`;
     case "journal":
@@ -1951,6 +1954,8 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
     }
     case "exchange_plan":
       return screen(exchangePlanScreen(r, snap));
+    case "swap":
+      return screen(swapScreen(r, snap));
   }
 }
 
@@ -2467,7 +2472,7 @@ const STAFF_ONLY_SHELF = ["tobacco", "stamp", "voucher"];
 const STAFF_ONLY_OFF = "スタッフがログインしている有人レジでのみ扱えます";
 
 export function shelfPanel(s: Snapshot, extra = ""): string {
-  const anyStaffed = s.registers.some(staffed);
+  const anyStaffed = s.registers.some((r) => staffed(r) && !selfService(r));
   return SHELVES.map((g) => {
     const items = s.catalog.filter(g.match).sort((a, b) => itemRank(a.code) - itemRank(b.code));
     if (!items.length) return "";

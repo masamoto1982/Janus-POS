@@ -74,6 +74,23 @@ describe("有人レジとセルフレジ", () => {
     expect(callScreen(snap().registers[1])).toContain("対応しました");
   });
 
+  it("セルフレジにログインすると、店舗メニューだけが開く。返金と商品の登録はなく、役割の交代は項目の一つ", () => {
+    const { act, main, snap } = store();
+    act({ type: "scan", register: 2, side: "counter", code: "ST001" });
+    const top = main(2, "counter");
+    for (const t of ["ジャーナル確認", "釣銭管理", "レジ休止", "役割の交代"]) expect(top).toContain(`>${t}<`);
+    for (const t of ["返品返金", "廃棄登録", "FF鮮度管理", "ログアウト"]) expect(top).not.toContain(`>${t}<`);
+    expect(top).not.toContain("役割を交代しますか");
+    expect(main(2, "floor")).toContain("休止中");
+    expect(snap().registers.map((r) => r.kind)).toEqual(["attended", "self_service"]);
+    act({ type: "open_menu", register: 2, screen: "swap" });
+    expect(main(2, "counter")).toContain("レジ1と交代する");
+    act({ type: "open_menu", register: 2, screen: null });
+    expect(main(2, "floor")).not.toContain("休止中");
+    act({ type: "scan", register: 1, side: "counter", code: "ST001" }, { type: "open_menu", register: 1, screen: "top" });
+    expect(main(1, "counter")).not.toContain("役割の交代");
+  });
+
   it("お客様に見せる新しい文言には英訳がある", () => {
     for (const t of [
       "スタッフが承ります\n呼び鈴を押してお待ちください",
@@ -82,6 +99,8 @@ describe("有人レジとセルフレジ", () => {
       "電気料金は有人レジで承ります\n現金のみ取り扱いいたします",
       "アルコールは有人レジで承ります\n年齢確認が必要な商品です",
       "FF のお渡し照合が済んでいません",
+      "お買い物の途中です\nスタッフのログインは、お会計が済んでから行ってください",
+      "店舗メニューを操作中です\n空いているレジをお使いください",
     ])
       expect(trText(t), t).not.toMatch(/[ぁ-んァ-ヶ]/);
   });

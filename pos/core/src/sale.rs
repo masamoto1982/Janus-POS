@@ -72,8 +72,8 @@ pub struct SaleRecord {
     pub point_card: Option<String>,
     pub points_used: u32,
     pub points_earned: u32,
-    /// 公共料金の受け付け（返品返金できない）
-    pub bill: bool,
+    /// 返金できない取引（公共料金・電子マネーのチャージ・お支払いのない取引）
+    pub no_refund: bool,
     /// 済んだ返品返金の、返品レシートの伝票番号
     pub refund_slips: Vec<String>,
 }
@@ -200,6 +200,17 @@ impl RefundPlan {
     }
 }
 
+/// 最後に出した電子マネーのチャージのレシート
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChargeReceipt {
+    pub slip: String,
+    pub dated: String,
+    pub register: u8,
+    pub amount: u32,
+    pub balance: u32,
+}
+
 /// 最後に出した返品レシート
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -287,7 +298,7 @@ mod tests {
             point_card: Some("P".into()),
             points_used: 400,
             points_earned: 2,
-            bill: false,
+            no_refund: false,
             refund_slips: vec![],
         };
         // ポイントを使えない商品は、ポイントを使った取引でも現金で返す

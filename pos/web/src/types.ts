@@ -70,6 +70,11 @@ dates: Dates | null, };
 
 export type Category = "food" | "drink" | "daily" | "newspaper" | "magazine" | "alcohol" | "tobacco" | "smoking_goods" | "adult_book" | "adult_goods" | "lottery" | "fireworks" | "fast_food" | "bag" | "service" | "stamp" | "voucher";
 
+/**
+ * 最後に出した電子マネーのチャージのレシート
+ */
+export type ChargeReceipt = { slip: string, dated: string, register: number, amount: number, balance: number, };
+
 export type Command = { "type": "scan", register: number, side: Side, code: string, } | { "type": "register_ff", register: number, side?: Side, code: string, qty: number, force?: boolean, } | { "type": "check_ff", register: number, side: Side, line_id: number, handed: number, } | { "type": "complete_service", register: number, line_id: number, amount: number, } | { "type": "parcel_length", register: number, line_id: number, sum_cm: number, } | { "type": "parcel_size", register: number, line_id: number, sum_cm: number, weight_g: number, } | { "type": "parcel_postal", register: number, line_id: number, postal: string, } | { "type": "parcel_back", register: number, line_id: number, } | { "type": "parcel_next", register: number, more: boolean, } | { "type": "pickup_handover", register: number, } | { "type": "pickup_found", register: number, found?: boolean | null, } | { "type": "remove_line", register: number, side: Side, line_id: number, } | { "type": "cancel_item", register: number, side: Side, code: string, } | { "type": "set_qty", register: number, side: Side, line_id: number, qty: number, } | { "type": "remove_coupon", register: number, side: Side, coupon_id: number, } | { "type": "dismiss_returned", register: number, } | { "type": "touch", register: number, side?: Side, } | { "type": "checkout", register: number, side: Side, } | { "type": "back_to_registering", register: number, side: Side, } | { "type": "select_payment", register: number, side: Side, method: PaymentMethod, } | { "type": "choose_age_check", register: number, side?: Side, id_check: boolean, } | { "type": "early_age_check", register: number, side?: Side, start: boolean, } | { "type": "dismiss_confiscated", register: number, } | { "type": "dismiss_ff_collect", register: number, } | { "type": "dismiss_passed", register: number, } | { "type": "check_bill", register: number, side?: Side, line_id: number, checked: boolean, } | { "type": "affix_receipt_stamp", register: number, side?: Side, } | { "type": "affix_stamp", register: number, side?: Side, line_id: number, affixed: boolean, } | { "type": "hand_over_bills", register: number, side?: Side, } | { "type": "hand_tickets", register: number, side?: Side, handed: number, } | { "type": "receive_tickets", register: number, side?: Side, received: number, } | { "type": "insert_cash", register: number, denomination: number, count: number, } | { "type": "finish_insert", register: number, } | { "type": "tap_emoney", register: number, method?: PaymentMethod, 
 /**
  * クレジットカードの下四桁（返品で同じカードかを確かめる）
@@ -469,9 +474,9 @@ dated: string, register: number, total: number, items: Array<SaleItem>, parts: A
  */
 card: string | null, point_card: string | null, points_used: number, points_earned: number, 
 /**
- * 公共料金の受け付け（返品返金できない）
+ * 返金できない取引（公共料金・電子マネーのチャージ・お支払いのない取引）
  */
-bill: boolean, 
+no_refund: boolean, 
 /**
  * 済んだ返品返金の、返品レシートの伝票番号
  */
@@ -497,7 +502,7 @@ exchange_plan: PrintedPlan | null,
 /**
  * 最後に出した返品レシート
  */
-refund_receipt: RefundReceipt | null, 
+refund_receipt: RefundReceipt | null, charge_receipt: ChargeReceipt | null, 
 /**
  * 釣銭機の在高の目安（ニアエンプティ・ニアフル）
  */

@@ -840,6 +840,7 @@ impl Store {
             clock: s.clock,
             sales: s.sales,
             refunded: None,
+            charged: None,
             emoney_balance: s.emoney_balance,
             point_balances: s
                 .point_balances

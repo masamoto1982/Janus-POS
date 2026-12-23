@@ -17,7 +17,7 @@ use crate::catalog::{
 use crate::exchange_plan::{self, Band, ExchangePlan};
 use crate::parcel::{self, Parcel, Pickup};
 use crate::rng::Rng;
-use crate::sale::{self, RefundReceipt, RefundView, SaleItem, SalePart, SaleRecord};
+use crate::sale::{self, ChargeReceipt, RefundReceipt, RefundView, SaleItem, SalePart, SaleRecord};
 use crate::tax::{self, Rounding, TaxKind, TaxSettings};
 
 mod persist;
@@ -97,8 +97,7 @@ const CREDIT_WHOLE: &str = "クレジットカードのお支払いは、取引�
 const CARD_DIFFERS: &str = "お支払いに使ったクレジットカードを、決済端末にかざしてください";
 /// カードを指定しないときのクレジットカード（下四桁）
 const CREDIT_CARD: &str = "1234";
-const SALE_BILL: &str = "公共料金は返品返金できません";
-const SALE_FREE: &str = "お支払いのないお取引です";
+const SALE_NO_REFUND: &str = "返金できない取引です";
 /// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
 pub const SELF_AGE_NOTE_MS: u64 = 10_000;
 const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
@@ -1810,6 +1809,7 @@ pub struct Store {
     sales: Vec<SaleRecord>,
     /// 最後に出した返品レシート（保存しない：紙のレシートの代わり）
     refunded: Option<RefundReceipt>,
+    charged: Option<ChargeReceipt>,
 }
 
 /// レシートに出した両替の段取り
@@ -2026,6 +2026,7 @@ impl Store {
             clock: 0,
             sales: vec![],
             refunded: None,
+            charged: None,
         }
     }
 
@@ -4736,6 +4737,7 @@ impl Store {
                 }
                 self.emoney_balance += amount;
                 let now = self.emoney_balance;
+                self.record_charge(register, amount);
                 done(if paying_emoney {
                     format!("{amount}円チャージしました（残高 {now}円）\nもう一度電子マネーをかざしてください")
                 } else {
@@ -5014,7 +5016,7 @@ impl Store {
             point_card: txn.point_card.clone(),
             points_used,
             points_earned: earned,
-            bill: txn.bill_slips() > 0,
+            no_refund: txn.bill_slips() > 0 || total == 0,
             refund_slips: vec![],
         };
         let msg = if receipt.change_total > 0 {
@@ -5024,10 +5026,7 @@ impl Store {
         };
         let card = receipt.point_card.clone();
         r.last_receipt = Some(receipt);
-        self.sales.push(record);
-        if self.sales.len() > sale::SALES_KEPT {
-            self.sales.remove(0);
-        }
+        self.keep_sale(record);
         if let Some(no) = card {
             self.add_points(&no, earned);
         }
@@ -5036,6 +5035,52 @@ impl Store {
             self.issue_next_tickets();
         }
         done(msg)
+    }
+
+    /// 取引を記録に残す。残す数を超えた分は古いものから消す
+    fn keep_sale(&mut self, record: SaleRecord) {
+        self.sales.push(record);
+        if self.sales.len() > sale::SALES_KEPT {
+            self.sales.remove(0);
+        }
+    }
+
+    /// 仕様 13.2：電子マネーのチャージも取引なので、伝票番号を付けて記録し、レシートを出す（返金はできない）
+    fn record_charge(&mut self, register: u8, amount: u32) {
+        self.receipts += 1;
+        let slip = sale::new_slip(&mut self.rng, &self.sales);
+        let dated = self.dated();
+        self.charged = Some(ChargeReceipt {
+            slip: slip.clone(),
+            dated: dated.clone(),
+            register,
+            amount,
+            balance: self.emoney_balance,
+        });
+        self.keep_sale(SaleRecord {
+            no: self.receipts,
+            slip,
+            dated,
+            register,
+            total: amount,
+            items: vec![SaleItem {
+                name: "電子マネーのチャージ".into(),
+                qty: 1,
+                unit_price: amount,
+                discounts: vec![],
+                points: false,
+            }],
+            parts: vec![SalePart {
+                method: PaymentMethod::Cash,
+                amount,
+            }],
+            card: None,
+            point_card: None,
+            points_used: 0,
+            points_earned: 0,
+            no_refund: true,
+            refund_slips: vec![],
+        });
     }
 
     fn open_menu(
@@ -5099,16 +5144,11 @@ impl Store {
             .iter()
             .find(|s| s.slip == slip && s.dated == dated)
             .ok_or(SALE_NOT_FOUND)?;
-        if sale.bill {
-            return Err(SALE_BILL.into());
+        if sale.no_refund {
+            return Err(SALE_NO_REFUND.into());
         }
         if sale.total == 0 {
-            return Err(if sale.refund_slips.is_empty() {
-                SALE_FREE
-            } else {
-                SALE_REFUNDED
-            }
-            .into());
+            return Err(SALE_REFUNDED.into());
         }
         let refunding = Refunding {
             sale: sale.no,
@@ -5488,6 +5528,7 @@ impl Store {
             emoney_balance: self.emoney_balance,
             exchange_plan: self.exchange.clone(),
             refund_receipt: self.refunded.clone(),
+            charge_receipt: self.charged.clone(),
             cash_bands: exchange_plan::BANDS.to_vec(),
         }
     }
@@ -6212,6 +6253,7 @@ pub struct Snapshot {
     pub exchange_plan: Option<PrintedPlan>,
     /// 最後に出した返品レシート
     pub refund_receipt: Option<RefundReceipt>,
+    pub charge_receipt: Option<ChargeReceipt>,
     /// 釣銭機の在高の目安（ニアエンプティ・ニアフル）
     pub cash_bands: Vec<Band>,
 }

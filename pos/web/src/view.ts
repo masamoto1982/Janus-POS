@@ -18,6 +18,7 @@ import type {
   Command,
   PaymentMethod,
   RefundReceipt,
+  ChargeReceipt,
   RefundPlan,
   RefundView,
   FloorView,
@@ -1921,7 +1922,7 @@ function findSaleScreen(r: RegisterView): string {
   const slip = padValue.get(padValueKey(reg, "rsl")) ?? "";
   const ready = dated.length === PAD.rdt.max && slip.length === PAD.rsl.max;
   return `<div class="menu-screen"><div class="menu-body"><b class="big">${MENU_LABEL.refund}</b>
-      <p class="muted">レシートの取引日時と伝票番号を入力してください<br>ほかの店舗のレシートは受け付けられません<br>公共料金・電子マネーのチャージは返品返金できません</p>
+      <p class="muted">レシートの取引日時と伝票番号を入力してください<br>ほかの店舗のレシートは受け付けられません</p>
       <div class="menu-form">
         ${padField(reg, "counter", "rdt", dated, "取引日時", "取引日時")}
         ${padField(reg, "counter", "rsl", slip, "伝票番号", "伝票番号")}
@@ -2152,6 +2153,10 @@ export function refundReceiptText(rc: RefundReceipt): string {
     ...refundRows(rc.plan).map(([a, b]) => `${a}　${b}`),
   ].join("\n");
 }
+
+/** 仕様 15.10：電子マネーのチャージのレシート */
+export const chargeReceiptText = (rc: ChargeReceipt): string =>
+  [...slipHead("電子マネーのチャージ", rc.register, rc.dated, rc.slip), `チャージ金額　${yen(rc.amount)}`, `電子マネー残高　${yen(rc.balance)}`].join("\n");
 
 /** 仕様 15.10：お買い物のレシート */
 export function saleReceiptText(reg: number, rc: Receipt): string {

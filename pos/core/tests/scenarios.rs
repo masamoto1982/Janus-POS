@@ -5776,7 +5776,7 @@ fn other_sales_can_be_refunded_in_part() {
     assert!(run(&mut s, find).unwrap_err().contains("済んでいます"));
 }
 
-/// 仕様 13.2：公共料金と電子マネーのチャージは返品返金できない
+/// 仕様 13.2：公共料金と電子マネーのチャージにも伝票番号が付き、呼び出すと同じ文で返金を断る
 #[test]
 fn bills_and_charges_cannot_be_refunded() {
     let mut s = Store::new(1, 1, 1, 1);
@@ -5788,9 +5788,10 @@ fn bills_and_charges_cannot_be_refunded() {
     ] {
         ok(&mut s, c);
     }
-    assert!(
-        reg(&s, 1).last_receipt.is_none(),
-        "チャージは伝票番号の付いたレシートを出さない"
+    let charge = s.snapshot().charge_receipt.unwrap();
+    assert_eq!(
+        (charge.amount, charge.balance, charge.slip.len()),
+        (5000, 6000, 4)
     );
 
     login(&mut s, 1);
@@ -5807,8 +5808,10 @@ fn bills_and_charges_cannot_be_refunded() {
     let rc = reg(&s, 1).last_receipt.unwrap();
     badge(&mut s, 2);
     open_menu_screen(&mut s, 2, "refund");
-    let find = json!({"type":"find_sale","register":2,"dated":rc.dated,"slip":rc.slip});
-    assert!(run(&mut s, find).unwrap_err().contains("公共料金"));
+    for (dated, slip) in [(charge.dated, charge.slip), (rc.dated, rc.slip)] {
+        let find = json!({"type":"find_sale","register":2,"dated":dated,"slip":slip});
+        assert_eq!(run(&mut s, find).unwrap_err(), "返金できない取引です");
+    }
     assert!(run(&mut s, refund_cmd(2)).is_err());
 }
 

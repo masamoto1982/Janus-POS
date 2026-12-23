@@ -10,6 +10,7 @@ import {
   exchangeReceiptText,
   saleReceiptText,
   refundPage,
+  chargeReceiptText,
   refundReceiptText,
   emergencyStartReceiptText,
   emergencyEndReceiptText,
@@ -73,7 +74,7 @@ let sim: PosSimulator;
 let t0 = performance.now();
 let snap: Snapshot;
 /** 仕様 15.10：レシート出力イベント。出力済みのレシートを覚えておき、新しく出たものだけをブラウザのメッセージで見せる */
-const printed = { init: false, sale: new Map<number, number>(), sos: new Map<number, boolean>(), sosEnd: new Map<number, number>(), plan: null as number | null, refund: null as string | null };
+const printed = { init: false, sale: new Map<number, number>(), sos: new Map<number, boolean>(), sosEnd: new Map<number, number>(), plan: null as number | null, refund: null as string | null, charge: null as string | null };
 
 function receiptEvents(): void {
   const out: string[] = [];
@@ -101,6 +102,11 @@ function receiptEvents(): void {
   if (refund && printed.refund !== refund.slip) {
     if (fresh) out.push(refundReceiptText(refund));
     printed.refund = refund.slip;
+  }
+  const charge = snap.charge_receipt;
+  if (charge && printed.charge !== charge.slip) {
+    if (fresh) out.push(chargeReceiptText(charge));
+    printed.charge = charge.slip;
   }
   printed.init = true;
   // 画面を描き終えてから出す（alert は描画を止める）

@@ -9,6 +9,7 @@ import { type Lang, langOf, localize, resetLangs, toggleLang, trText } from "./i
 import {
   exchangeReceiptText,
   saleReceiptText,
+  refundPage,
   refundReceiptText,
   emergencyStartReceiptText,
   emergencyEndReceiptText,
@@ -629,6 +630,7 @@ function render(): void {
       el?.classList.toggle("items-tall", (side === "floor" && counterGoods) || tallSignage || tallFresh);
       const pad = padEntry.get(`${r.id}:${side}`);
       if (pad && pad.target !== "inlet" && !el?.querySelector(`[data-padopen="${r.id}:${side}:${pad.target}:${pad.line ?? ""}"]`)) padEntry.delete(`${r.id}:${side}`);
+      if (side === "counter" && !r.refund) refundPage.delete(r.id);
       if (side === "counter" && r.menu?.screen !== "refund") {
         padValue.delete(padValueKey(r.id, "rdt"));
         padValue.delete(padValueKey(r.id, "rsl"));
@@ -682,7 +684,7 @@ function render(): void {
     if (terminal) {
       // 決済端末は、電子マネー・クレジットカードを待っているあいだだけ青白くゆったり明滅する（スキャナは待機中は光らない）。
       // かざした直後に決済が終わっても、光が広がり終わるまでは待ち受けの見た目のまま
-      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || r.counter.id_pending || terminal.classList.contains("fx-tap");
+      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || r.counter.id_pending || !!r.refund?.card_wait || terminal.classList.contains("fx-tap");
       terminal.classList.toggle("reader", reader);
     }
   }
@@ -1286,6 +1288,11 @@ app.addEventListener("click", (e) => {
     ffTabs.set(register, { tab, page: 0 });
     return frame();
   }
+  if (b.dataset.refundpage) {
+    const [reg, page] = b.dataset.refundpage.split(":").map(Number);
+    refundPage.set(reg, page);
+    return frame();
+  }
   if (b.dataset.ffpage) {
     const [reg, d] = b.dataset.ffpage.split(":").map(Number);
     const u = ffUi(reg);
@@ -1447,14 +1454,14 @@ function deliver({ register, side, device, cashBox }: Dest, code?: string, walle
   if (device === "terminal" && toScanner) return toast("toast-store", "商品・決済用バーコード・ポイントカードは、スキャナにかざしてください", false);
   if (device === "scanner" && !toScanner && !wallet?.startsWith("cash")) return toast("toast-store", "電子マネー・クレジットカード・マイナンバーカードは、決済端末にかざしてください", false);
   if (code) return void send({ type: "scan", register, side, code });
-  const [kind, value] = wallet!.split(":");
+  const [kind, value, card] = wallet!.split(":");
   if (kind === "cash") {
     if (side === "floor") return toast("toast-store", "現金はレジカウンター側の入金ボックスに入れてください", false);
     send(cashDrop(register, Number(value)));
   } else {
     if (cashBox) return toast("toast-store", kind === "id" ? "マイナンバーカードは、売り場側の決済端末にかざしてください" : "キャッシュレスは、売り場側の決済端末かスキャナにかざしてください", false);
     if (kind === "id") return void send({ type: "read_my_number", register, age: Number(value) });
-    send({ type: "tap_emoney", register, method: value as PaymentMethod });
+    send({ type: "tap_emoney", register, method: value as PaymentMethod, card });
   }
 }
 

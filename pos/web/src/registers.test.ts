@@ -101,7 +101,10 @@ describe("有人レジとセルフレジ", () => {
     expect(main(2, "counter")).toContain("取引日時と伝票番号を入力してください");
     act({ type: "find_sale", register: 2, dated: rc.dated, slip: rc.slip });
     expect(main(2, "counter")).toContain("クレジットカードのお支払い：取引を取り消し");
+    expect(main(2, "counter")).not.toContain("すべて選ぶ");
     act({ type: "refund", register: 2, password: "7777" });
+    for (const side of ["counter", "floor"] as const) expect(main(2, side)).toContain("お支払いに使ったクレジットカードを");
+    act({ type: "tap_emoney", register: 2, method: "credit" });
     const refund = refundReceiptText(snap().refund_receipt!);
     expect(refund).toContain(`元のお取引　${datedText(rc.dated)}　${rc.slip}`);
     expect(datedText("20261224")).toBe("2026/12/24");

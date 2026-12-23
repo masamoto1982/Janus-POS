@@ -5509,7 +5509,10 @@ fn self_pay(s: &mut Store, method: &str) {
 fn find_last_sale(s: &mut Store, sold: u8, at: u8) -> Result<(), String> {
     let rc = reg(s, sold).last_receipt.unwrap();
     badge(s, at);
-    if reg(s, at).menu.is_none_or(|m| m.refund_sale.is_none()) {
+    if reg(s, at)
+        .menu
+        .is_none_or(|m| m.screen != janus_pos_core::store::MenuScreen::Refund)
+    {
         open_menu_screen(s, at, "refund");
     }
     run(
@@ -5517,6 +5520,17 @@ fn find_last_sale(s: &mut Store, sold: u8, at: u8) -> Result<(), String> {
         json!({"type":"find_sale","register":at,"dated":rc.dated,"slip":rc.slip.to_lowercase()}),
     )
     .map(|_| ())
+}
+
+fn choose_all(s: &mut Store, r: u8) {
+    ok(s, json!({"type":"set_refund_qty","register":r}));
+}
+
+fn choose(s: &mut Store, r: u8, item: usize, qty: u32) {
+    ok(
+        s,
+        json!({"type":"set_refund_qty","register":r,"item":item,"qty":qty}),
+    );
 }
 
 fn refund_cmd(r: u8) -> serde_json::Value {
@@ -5533,7 +5547,7 @@ fn refund_of_emoney_is_paid_in_cash_only_once() {
     assert_eq!(rc.dated, "202612240709");
     assert_eq!(rc.slip.len(), 4);
     find_last_sale(&mut s, 2, 2).unwrap();
-    assert_eq!(reg(&s, 2).refund_sale.unwrap().slip, rc.slip);
+    assert_eq!(reg(&s, 2).refund.unwrap().sale.slip, rc.slip);
     let before = reg(&s, 2).counter.drawer_total;
     let wrong = json!({"type":"refund","register":2,"password":"0000"});
     assert!(run(&mut s, wrong).is_err());
@@ -5559,6 +5573,12 @@ fn refund_of_cashless_payments_only_voids_the_sale() {
         find_last_sale(&mut s, 2, at).unwrap();
         let before = reg(&s, at).counter.drawer_total;
         ok(&mut s, refund_cmd(at));
+        if method == "credit" {
+            ok(
+                &mut s,
+                json!({"type":"tap_emoney","register":at,"method":"credit"}),
+            );
+        }
         assert_eq!(reg(&s, at).outlet, 0, "{method}");
         assert_eq!(reg(&s, at).counter.drawer_total, before);
         assert_eq!(s.snapshot().audit.last().unwrap().operation, "返品返金");
@@ -5590,6 +5610,7 @@ fn refund_returns_points_as_points() {
     assert!(rc.points > 0);
     ok(&mut s, json!({"type":"take_outlet","register":1}));
     find_last_sale_of(&mut s, 1, &rc.dated, &rc.slip);
+    choose_all(&mut s, 1);
     ok(&mut s, refund_cmd(1));
     assert_eq!(reg(&s, 1).outlet, total - 100);
     ok(
@@ -5660,8 +5681,99 @@ fn points_emoney_and_cash_are_returned_separately() {
     assert_eq!(rc.points_used, 100);
     ok(&mut s, json!({"type":"take_outlet","register":1}));
     find_last_sale_of(&mut s, 1, &rc.dated, &rc.slip);
+    choose_all(&mut s, 1);
     ok(&mut s, refund_cmd(1));
     assert_eq!(reg(&s, 1).outlet, rc.total - 100);
+}
+
+/// 有人レジでパンを `n` 点買い、レシートの取引を返品の画面に呼び出す
+fn buy_breads_and_find(s: &mut Store, n: u32, method: &str, card: Option<&str>) {
+    login(s, 1);
+    for code in [BREAD, "4900000000035"] {
+        for _ in 0..n {
+            scan(s, 1, "counter", code);
+        }
+    }
+    for c in [
+        json!({"type":"checkout","register":1,"side":"counter"}),
+        json!({"type":"confirm_point_card","register":1,"side":"counter"}),
+        json!({"type":"select_payment","register":1,"side":"counter","method":method}),
+    ] {
+        ok(s, c);
+    }
+    if method == "cash" {
+        pay_cash(s, 1);
+        run(s, json!({"type":"take_outlet","register":1})).ok();
+    } else {
+        ok(
+            s,
+            json!({"type":"tap_emoney","register":1,"method":method,"card":card}),
+        );
+    }
+    let rc = reg(s, 1).last_receipt.unwrap();
+    find_last_sale_of(s, 1, &rc.dated, &rc.slip);
+}
+
+/// 仕様 13.2：クレジットカードの決済は取引の一部だけを取り消せず、決済に使ったカードを決済端末にあてて取り消す
+#[test]
+fn credit_sales_are_voided_whole_with_the_same_card() {
+    let mut s = Store::new(1, 1, 1, 1);
+    buy_breads_and_find(&mut s, 2, "credit", Some("5678"));
+    let f = reg(&s, 1).refund.unwrap();
+    assert!(f.whole && f.plan.total == f.sale.total);
+    let part = json!({"type":"set_refund_qty","register":1,"item":0,"qty":1});
+    assert!(run(&mut s, part).unwrap_err().contains("一部だけ"));
+    ok(&mut s, refund_cmd(1));
+    assert!(reg(&s, 1).refund.unwrap().card_wait);
+    assert!(
+        s.snapshot().refund_receipt.is_none(),
+        "カードをあてるまで取り消さない"
+    );
+    for (method, card) in [("credit", "1234"), ("emoney", "5678")] {
+        let tap = json!({"type":"tap_emoney","register":1,"method":method,"card":card});
+        assert!(run(&mut s, tap)
+            .unwrap_err()
+            .contains("お支払いに使ったクレジットカード"));
+    }
+    let mut s = Store::load_json(&s.save_json()).unwrap();
+    ok(
+        &mut s,
+        json!({"type":"tap_emoney","register":1,"method":"credit","card":"5678"}),
+    );
+    assert_eq!(
+        s.snapshot().refund_receipt.unwrap().plan.total,
+        f.sale.total
+    );
+    assert_eq!(reg(&s, 1).outlet, 0);
+    assert!(reg(&s, 1).refund.is_none());
+}
+
+/// 仕様 13.2：クレジットカード以外は、商品と点数を選んで取引の一部を返品できる。残りはあとからでも返品できる
+#[test]
+fn other_sales_can_be_refunded_in_part() {
+    let mut s = Store::new(1, 1, 1, 1);
+    buy_breads_and_find(&mut s, 2, "cash", None);
+    let f = reg(&s, 1).refund.unwrap();
+    assert!(
+        run(&mut s, refund_cmd(1)).unwrap_err().contains("選んで"),
+        "何も選んでいない"
+    );
+    let too_many = json!({"type":"set_refund_qty","register":1,"item":0,"qty":3});
+    assert!(run(&mut s, too_many).is_err());
+    choose(&mut s, 1, 0, 1);
+    ok(&mut s, refund_cmd(1));
+    let bread = f.sale.items[0].unit_price;
+    assert_eq!(reg(&s, 1).outlet, bread);
+    ok(&mut s, json!({"type":"take_outlet","register":1}));
+
+    let find = json!({"type":"find_sale","register":1,"dated":f.sale.dated,"slip":f.sale.slip});
+    ok(&mut s, find.clone());
+    let rest = reg(&s, 1).refund.unwrap().sale;
+    assert_eq!((rest.items[0].qty, rest.total), (1, f.sale.total - bread));
+    choose_all(&mut s, 1);
+    ok(&mut s, refund_cmd(1));
+    assert_eq!(reg(&s, 1).outlet, f.sale.total - bread);
+    assert!(run(&mut s, find).unwrap_err().contains("済んでいます"));
 }
 
 /// 仕様 13.2：公共料金と電子マネーのチャージは返品返金できない
@@ -5723,7 +5835,7 @@ fn receipts_of_other_stores_are_refused() {
     find_last_sale_of(&mut s, 1, &ours.dated, &ours.slip);
     let s2 = Store::load_json(&s.save_json()).unwrap();
     assert_eq!(
-        reg(&s2, 1).refund_sale.unwrap().slip,
+        reg(&s2, 1).refund.unwrap().sale.slip,
         ours.slip,
         "取引の記録は保存して残る"
     );

@@ -18,7 +18,8 @@ import type {
   Command,
   PaymentMethod,
   RefundReceipt,
-  SaleRecord,
+  RefundPlan,
+  RefundView,
   FloorView,
   FfState,
   FfBatchView,
@@ -1469,6 +1470,8 @@ export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): strin
   if (r.waiting_calls.length && side === "counter") return callScreen(r);
   if (r.waiting_calls.length && side === "floor" && r.bell_dead) return bellDeadScreen();
   if (!r.menu && (r.emoney || r.emoney_short !== null || r.emoney_partial !== null)) return confirm(emoneyScreen(r, side));
+  // 仕様 13.2：クレジットカードの取り消しは、お客様に売り場側の決済端末へかざしてもらう
+  if (r.refund?.card_wait && side === "floor") return confirm(msg(`お支払いに使ったクレジットカードを${device("決済端末")}にかざしてください`, `お取引を取り消します<br>カードの下四桁 ${esc(r.refund.sale.card ?? "")}`));
   // セルフレジの店舗メニューも、有人レジと同じ画面（売り場側は休止中）
   return r.kind === "attended" || r.menu ? attendedScreen(r, side, snap) : selfServiceScreen(r, side, snap.self_tobacco);
 }
@@ -1930,34 +1933,53 @@ const METHOD_JA: Record<PaymentMethod, string> = { cash: "現金", emoney: "電�
 const byCash = (m: PaymentMethod): boolean => m === "cash" || m === "emoney";
 
 /** 返し方の一覧：[見出し, 額]。現金・電子マネーは現金で返し、ほかは取引の情報を取り消す。ポイントはポイントで返す */
-function refundRows(s: SaleRecord): [string, string][] {
-  const rows = s.parts.map((p): [string, string] => [byCash(p.method) ? `${METHOD_JA[p.method]}のお支払い：現金で返金` : `${METHOD_JA[p.method]}のお支払い：取引を取り消し`, yen(p.amount)]);
-  if (s.points_used) rows.push(["ポイント利用：ポイントを返却", pt(s.points_used)]);
-  if (s.points_earned) rows.push(["付与したポイント：取り消し", pt(s.points_earned)]);
+function refundRows(p: RefundPlan): [string, string][] {
+  const rows = p.parts.map((x): [string, string] => [byCash(x.method) ? `${METHOD_JA[x.method]}のお支払い：現金で返金` : `${METHOD_JA[x.method]}のお支払い：取引を取り消し`, yen(x.amount)]);
+  if (p.points_used) rows.push(["ポイント利用：ポイントを返却", pt(p.points_used)]);
+  if (p.points_earned) rows.push(["付与したポイント：取り消し", pt(p.points_earned)]);
   return rows;
 }
 
-/** 画面に並べる品名の数。残りは「ほか〇件」 */
-const REFUND_ITEMS_SHOWN = 4;
+/** 返品する商品を一画面に並べる行数。残りはページで送る */
+const REFUND_ROWS = 5;
+/** 返品返金の商品の一覧で開いているページ（レジごと） */
+export const refundPage = new Map<number, number>();
 
-/** 仕様 13.2：返品返金の二画面目。呼び出した取引と返し方を確かめ、店舗パスワードを入れて返品する */
-function refundScreen(r: RegisterView, s: SaleRecord): string {
+/** 仕様 13.2：返品返金の二画面目。返品する商品と返し方を確かめ、店舗パスワードを入れて返品する */
+function refundScreen(r: RegisterView, f: RefundView): string {
   const reg = r.id;
+  const s = f.sale;
+  const again: Command = { type: "find_sale", register: reg, dated: s.dated, slip: s.slip };
+  const head = `<p class="muted">${datedText(s.dated)}　伝票番号 ${esc(s.slip)}　レジ${s.register}</p>`;
+  if (f.card_wait)
+    return `<div class="menu-screen"><div class="menu-body">${msg(`お支払いに使ったクレジットカードを<br>${device("決済端末")}にかざしてもらってください`, `カードの下四桁 ${esc(s.card ?? "")}　取り消す金額 ${yen(f.plan.total)}`)}</div>${backFootRow(again)}</div>`;
   const pw = padValue.get(padValueKey(reg, "mpw")) ?? "";
   const cout = find(r.counter.actions, "cash_out");
-  const ready = cout.allowed && pw !== "";
-  const more = s.items.length - REFUND_ITEMS_SHOWN;
+  const chosen = f.qty.some((q) => q > 0);
+  const ready = cout.allowed && chosen && pw !== "";
+  const reason = !cout.allowed ? (cout.reason ?? "") : chosen ? "店舗パスワードを入れてください" : "返品する商品を選んでください";
   const row = (a: string, b: string) => `<tr><th>${esc(a)}</th><td class="num">${b}</td></tr>`;
-  return `<div class="menu-screen"><div class="menu-body"><b class="big">このお取引を返品しますか？</b>
-      <p class="muted">${datedText(s.dated)}　伝票番号 ${esc(s.slip)}　レジ${s.register}</p>
-      <table class="cash-table refund-table"><tbody>
-        ${s.items.slice(0, REFUND_ITEMS_SHOWN).map((i) => row(i.name, `${i.qty}点`)).join("")}${more > 0 ? row(`ほか${more}件`, "") : ""}
-        ${row("合計", yen(s.total))}
-      </tbody></table>
-      <table class="cash-table refund-table"><tbody>${refundRows(s).map(([a, b]) => row(a, b)).join("")}</tbody></table>
+  const step = (item: number, qty: number, label: string, on: boolean) => btn(label, { type: "set_refund_qty", register: reg, item, qty }, { allowed: on, reason: null }, "small neg");
+  const pages = Math.ceil(s.items.length / REFUND_ROWS);
+  const page = Math.min(refundPage.get(reg) ?? 0, pages - 1);
+  const rows = s.items
+    .map((i, n) => {
+      const q = f.qty[n];
+      return row(i.name, f.whole ? `${i.qty}点` : `<span class="qty-step">${step(n, q - 1, "−", q > 0)}<b class="refund-qty">${q}／${i.qty}点</b>${step(n, q + 1, "＋", q < i.qty)}</span>`);
+    })
+    .slice(page * REFUND_ROWS, (page + 1) * REFUND_ROWS)
+    .join("");
+  const turn = (d: number, label: string, aria: string) => `<button type="button" class="ff-arrow page-turn${page + d < 0 || page + d >= pages ? " off" : ""}" data-refundpage="${reg}:${page + d}" aria-label="${aria}">${label}</button>`;
+  const pager = pages > 1 ? `<div class="refund-pages">${turn(-1, "&lt;", "前のページ")}<span class="page-no">Page:${page + 1}/${pages}</span>${turn(1, "&gt;", "次のページ")}</div>` : "";
+  const all = f.whole || f.qty.every((q, n) => q === s.items[n].qty) ? "" : btn("すべて選ぶ", { type: "set_refund_qty", register: reg, qty: 0 }, undefined, "md");
+  return `<div class="menu-screen"><div class="menu-body"><b class="big">${f.whole ? "このお取引を取り消しますか？" : "返品する商品を選んでください"}</b>
+      ${head}
+      <table class="cash-table refund-table"><tbody>${rows}</tbody></table>${pager}${all}
+      ${f.whole ? `<p class="muted">クレジットカードは、取引の一部だけを取り消せません</p>` : ""}
+      ${chosen ? `<table class="cash-table refund-table"><tbody>${row(f.whole ? "合計" : "返品する商品の合計", yen(f.plan.total))}${refundRows(f.plan).map(([a, b]) => row(a, b)).join("")}</tbody></table>` : ""}
       <div class="menu-form">
         ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
-        <button class="primary" data-form="refund" data-reg="${reg}" ${ready ? "" : `disabled title="${esc(cout.allowed ? "店舗パスワードを入れてください" : (cout.reason ?? ""))}"`}>返品する</button>
+        <button class="primary" data-form="refund" data-reg="${reg}" ${ready ? "" : `disabled title="${esc(reason)}"`}>${f.whole ? "取り消す" : "返品する"}</button>
       </div></div>${backFootRow({ type: "open_menu", register: reg, screen: "refund" })}</div>`;
 }
 
@@ -1989,7 +2011,7 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
     case "ff_fresh":
       return "";
     case "refund":
-      return r.refund_sale ? refundScreen(r, r.refund_sale) : findSaleScreen(r);
+      return r.refund ? refundScreen(r, r.refund) : findSaleScreen(r);
     case "emergency":
     case "expense": {
       const cout = find(v.actions, "cash_out");
@@ -2121,13 +2143,13 @@ const slipHead = (title: string, reg: number, dated: string, slip: string): stri
 
 /** 仕様 13.2：返品レシート */
 export function refundReceiptText(rc: RefundReceipt): string {
-  const s = rc.sale;
   return [
     ...slipHead("返品", rc.register, rc.dated, rc.slip),
     `担当：スタッフ${rc.staff}`,
-    `元のお取引　${datedText(s.dated)}　${s.slip}`,
-    `合計　${yen(s.total)}`,
-    ...refundRows(s).map(([a, b]) => `${a}　${b}`),
+    `元のお取引　${datedText(rc.sale_dated)}　${rc.sale_slip}`,
+    ...rc.plan.items.map((i) => `${i.name}　${i.qty}点　${yen(i.amount)}`),
+    `合計　${yen(rc.plan.total)}`,
+    ...refundRows(rc.plan).map(([a, b]) => `${a}　${b}`),
   ].join("\n");
 }
 
@@ -2619,7 +2641,8 @@ const WALLET_PURPOSE: Record<string, string> = {
   CP0001: "ソフトドリンク1個無料の引換券、対象商品がないときの扱いも確かめる",
   CP0002: "サンドイッチ50円引きの割引券、明細に値引きが付くことを確かめる",
   "pay:qr": "バーコード決済、選んだ支払方法と違うものは受け付けないことを確かめる",
-  "pay:credit": "クレジットカード、選んだ支払方法と違うものは受け付けないことを確かめる",
+  "pay:credit:1234": "クレジットカード、選んだ支払方法と違うものは受け付けないことを確かめる",
+  "pay:credit:5678": "別のクレジットカード、返品のときに決済に使ったカードでなければ取り消せないことを確かめる",
   "id:35": "35歳のお客様のマイナンバーカード、年齢確認が済むことを確かめる",
   "id:19": "19歳のお客様のマイナンバーカード、酒・たばこがお会計から外れることを確かめる",
   "pay:emoney": "電子マネー、残高不足のときの案内や現金との併用、チャージ・残高照会を確かめる",
@@ -2638,7 +2661,8 @@ export function walletPanel(emoneyBalance: number): string {
   const pays = [
     walletItem("pay:emoney", "電子マネー", `残高 ${yen(emoneyBalance)}`, "pay"),
     walletItem("pay:qr", "バーコード決済", "", "pay"),
-    walletItem("pay:credit", "クレジットカード", "", "pay"),
+    walletItem("pay:credit:1234", "クレジットカード", "下四桁 1234", "pay"),
+    walletItem("pay:credit:5678", "クレジットカード", "下四桁 5678", "pay"),
   ];
   const coupons = [
     item("CP0001", "引換券", "ソフトドリンク", "coupon", WALLET_PURPOSE.CP0001),

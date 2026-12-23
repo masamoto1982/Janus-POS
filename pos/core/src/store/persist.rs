@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AgeMethod, AuditEntry, EmoneyTask, FfBatch, Line, LineKind, Menu, OnHold, Passed, Receipt,
-    ReceiptStamp, Register, StaffSession, Store, TicketRow, Txn, TxnPurpose,
+    ReceiptStamp, Refunding, Register, StaffSession, Store, TicketRow, Txn, TxnPurpose,
 };
 use crate::age_rules::{AgeRule, AgeRules, RuleChange};
 use crate::auth::{self, Authenticator, Guard};
@@ -180,6 +180,7 @@ struct SavedRegister {
     #[serde(default)]
     last_counter_op: Option<u64>,
     menu: Option<Menu>,
+    refunding: Option<Refunding>,
     paused: bool,
     touch: Option<(Side, u64)>,
     emoney: Option<EmoneyTask>,
@@ -442,6 +443,7 @@ impl SavedTxn {
             prepaid: self.prepaid,
             points_spent: self.points_spent,
             prepaid_method: self.prepaid_method,
+            card: None,
             emoney_short: self.emoney_short,
             emoney_partial: self.emoney_partial,
             emoney_partial_ok: self.emoney_partial_ok,
@@ -500,6 +502,7 @@ impl SavedRegister {
             idle_hold: r.idle_hold,
             last_counter_op: Some(r.last_counter_op),
             menu: r.menu,
+            refunding: r.refunding.clone(),
             paused: r.paused,
             touch: r.touch,
             emoney: r.emoney.clone(),
@@ -585,6 +588,7 @@ impl SavedRegister {
             idle_hold: self.idle_hold,
             last_counter_op: self.last_counter_op.unwrap_or(self.last_op),
             menu: self.menu,
+            refunding: self.refunding,
             paused: self.paused,
             touch: self.touch,
             pressing: false,

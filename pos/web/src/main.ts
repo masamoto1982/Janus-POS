@@ -1,6 +1,6 @@
 import { applyLaw, fitForms, fitText, MOBILE as MOBILE_MQ } from "./law";
 import init, { PosSimulator } from "./wasm/generated/janus_pos.js";
-import type { CashOutKind, Command, PaymentMethod, RegisterView, Rounding, Side, Snapshot, TaxKind } from "./types";
+import type { CashOutKind, Command, FfTab, PaymentMethod, RegisterView, Rounding, Side, Snapshot, TaxKind } from "./types";
 import type { CancelStage, GuideKind, RulesTab } from "./view";
 import { beepError, beepPress, beepScan, chimeOk, chimePay, setBellRinging, unlockAudio } from "./sound";
 import logoUrl from "./logo.jpg";
@@ -1105,6 +1105,11 @@ app.addEventListener("change", (e) => {
     if (!ok) for (const o of sel.options) o.selected = o.defaultSelected;
     return;
   }
+  if (sel.dataset.selfFf && ownerAuth) {
+    const ok = send({ type: "set_self_ff", ...ownerAuth, tab: sel.dataset.selfFf as FfTab, on: sel.value === "on" });
+    if (!ok) for (const o of sel.options) o.selected = o.defaultSelected;
+    return;
+  }
   if (sel.dataset.limit && ownerAuth) {
     const ok = send({
       type: "set_sale_limit",
@@ -1125,7 +1130,7 @@ app.addEventListener("change", (e) => {
 const RULES_GEAR = `<button type="button" class="icon-btn rules-open" data-open-rules aria-haspopup="dialog" aria-label="設定" title="設定">⚙</button>`;
 const rulesDlg = (): HTMLDialogElement => document.getElementById("rules-dlg") as HTMLDialogElement;
 
-const RULE_CMDS = ["verify_owner", "set_product_age", "set_sale_limit", "set_tax_rate", "add_tax_class", "set_product_tax", "set_invoice"];
+const RULE_CMDS = ["verify_owner", "set_product_age", "set_sale_limit", "set_self_ff", "set_tax_rate", "add_tax_class", "set_product_tax", "set_invoice"];
 let ownerAuth: { owner_id: string; password: string } | null = null;
 let rulesTab: RulesTab = "tax";
 

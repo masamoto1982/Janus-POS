@@ -459,7 +459,7 @@ pub struct NavTab {
     pub label: &'static str,
     /// タブの商品（FF のタブは FF_MENU から引くので空）
     pub codes: &'static [&'static str],
-    /// お客様がご自分でお取りになる商品で、セルフレジでも買える
+    /// 売り場に並ぶ商品で、いつもセルフレジでも買える（FF のタブは設定で決める、Store::self_ff）
     pub self_service: bool,
 }
 
@@ -489,7 +489,7 @@ pub const NAV: &[NavButton] = &[
         label: "FF",
         tabs: &[
             tab("fried", "フライヤー", &[]),
-            self_tab("drink", "ドリンク", &[]),
+            tab("drink", "ドリンク", &[]),
             tab("cold", "コールド", &[]),
             tab("bun", "中華まん", &[]),
             tab("oden", "おでん", &[]),
@@ -533,13 +533,15 @@ pub fn ff_tab(code: &str) -> Option<FfTab> {
     FF_MENU.iter().find(|(c, _)| *c == code).map(|&(_, t)| t)
 }
 
-/// セルフレジでも買える FF（お客様がご自分でお取りになるタブの品）
-pub fn is_self_service_ff(code: &str) -> bool {
-    ff_tab(code).is_some_and(|t| {
-        NAV.iter()
-            .flat_map(|b| b.tabs)
-            .any(|n| n.key == ff_tab_key(t) && n.self_service)
-    })
+/// セルフレジで扱う FF のタブの初期値：コーヒーなど、お客様がご自分でお取りになるドリンク
+pub const SELF_FF_DEFAULT: &[FfTab] = &[FfTab::Drink];
+
+/// FF のタブの名前
+pub fn ff_tab_label(t: FfTab) -> &'static str {
+    NAV.iter()
+        .flat_map(|b| b.tabs)
+        .find(|n| n.key == ff_tab_key(t))
+        .map_or("", |n| n.label)
 }
 
 pub fn is_made_to_order(code: &str) -> bool {

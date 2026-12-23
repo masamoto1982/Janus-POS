@@ -581,6 +581,13 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(optional = nullable))]
         limit: Option<u32>,
     },
+    /// 設定：FF のタブをセルフレジで扱うかどうかを決める（オーナー）
+    SetSelfFf {
+        owner_id: String,
+        password: String,
+        tab: FfTab,
+        on: bool,
+    },
     /// 設定を開くときのオーナー認証
     VerifyOwner { owner_id: String, password: String },
     /// 設定：税区分の税率を変える（オーナー）
@@ -811,6 +818,19 @@ pub enum LineKind {
     Item,
     Ff { state: FfState },
     Service { done: bool, confirm_pending: bool },
+}
+
+impl LineKind {
+    fn is_self_serve(self) -> bool {
+        self == LineKind::Ff {
+            state: FfState::SelfServe,
+        }
+    }
+
+    /// スタッフがお渡ししていない FF（取り消すと在庫に戻す）
+    fn is_unhanded_ff(self) -> bool {
+        matches!(self, LineKind::Ff { state } if state != FfState::Received)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1709,6 +1729,8 @@ pub struct Store {
     bells: Vec<Bell>,
     calls: Calls,
     age_rules: AgeRules,
+    /// セルフレジで扱う FF のタブ（設定）
+    self_ff: Vec<FfTab>,
     tax: TaxSettings,
     auth: Authenticator,
     /// 作り置きの FF（FF鮮度管理で登録した回ごと、古い順）。在庫の段階は、販売期限内の回の
@@ -1956,6 +1978,7 @@ impl Store {
             },
             calls: Calls::default(),
             age_rules: AgeRules::default(),
+            self_ff: catalog::SELF_FF_DEFAULT.to_vec(),
             tax: TaxSettings::default(),
             auth: Authenticator::default(),
             // 最初の在庫は、起動した時点で作り置きした回として持つ（販売期限もそこから数える）
@@ -2184,11 +2207,7 @@ impl Store {
             self.add_points(no, used);
         }
         for l in &txn.lines {
-            if l.kind
-                == (LineKind::Ff {
-                    state: FfState::Waiting,
-                })
-            {
+            if l.kind.is_unhanded_ff() {
                 self.restock(l.code, l.qty);
             }
         }
@@ -2645,11 +2664,7 @@ impl Store {
                 if received {
                     r.txn.ff_collect.push((l.name, l.qty));
                 }
-                if l.kind
-                    == (LineKind::Ff {
-                        state: FfState::Waiting,
-                    })
-                {
+                if l.kind.is_unhanded_ff() {
                     self.restock(l.code, l.qty);
                 }
                 done(format!("{}を取り消しました", l.name))
@@ -3348,6 +3363,25 @@ impl Store {
                 self.age_rules.set_limit(&code, limit, by, self.now)?;
                 done("販売個数の上限を変更しました")
             }
+            C::SetSelfFf {
+                owner_id,
+                password,
+                tab,
+                on,
+            } => {
+                let by = self.owner(&owner_id, &password)?;
+                self.self_ff.retain(|&t| t != tab);
+                if on {
+                    self.self_ff.push(tab);
+                }
+                let change = format!(
+                    "セルフレジの{}：{}",
+                    catalog::ff_tab_label(tab),
+                    if on { "扱う" } else { "扱わない" }
+                );
+                self.age_rules.record(by, change, self.now);
+                done("セルフレジの取り扱いを変更しました")
+            }
             C::VerifyOwner { owner_id, password } => {
                 self.owner(&owner_id, &password)?;
                 Ok(Outcome::default())
@@ -3634,7 +3668,12 @@ impl Store {
         if sale && matches!(kind, LineKind::Ff { .. }) && !catalog::is_made_to_order(code) {
             if qty > old {
                 if self.ff_left(code) < qty - old {
-                    return Err(format!("{name}{FF_OUT}"));
+                    let why = if kind.is_self_serve() {
+                        SELF_FF_OUT
+                    } else {
+                        FF_OUT
+                    };
+                    return Err(format!("{name}{why}"));
                 }
                 self.take_ff(code, qty - old);
             } else if !received {
@@ -4171,6 +4210,10 @@ impl Store {
     }
 
     /// 仕様 4.4：セルフレジで扱わない商品。明細に加えず、有人レジを案内する
+    fn sells_ff_at_self(&self, code: &str) -> bool {
+        catalog::ff_tab(code).is_some_and(|t| self.self_ff.contains(&t))
+    }
+
     fn self_refusal(&self, p: &Product) -> Option<String> {
         if p.expired() {
             return Some(format!(
@@ -4186,7 +4229,7 @@ impl Store {
             CASH_ONLY
         } else if p.needs_staff
             || p.category == Category::Voucher
-            || p.category == Category::FastFood && !catalog::is_self_service_ff(p.code)
+            || p.category == Category::FastFood && !self.sells_ff_at_self(p.code)
         {
             "スタッフがご用意する商品です"
         } else {
@@ -4400,6 +4443,10 @@ impl Store {
         let mut reserved = false;
         if !catalog::is_made_to_order(code) {
             reserved = self.ff_left(code) < qty;
+            // 予約注文はスタッフが後からお渡しするものなので、セルフレジでは受け付けない
+            if reserved && self_op {
+                return Err(format!("{}{SELF_FF_OUT}", p.name));
+            }
             if reserved && !force {
                 return Err(format!("{}{FF_OUT}", p.name));
             }
@@ -5070,7 +5117,11 @@ impl Store {
                         .map(|t| NavTabView {
                             key: t.key,
                             label: t.label,
-                            self_service: t.self_service,
+                            self_service: t.self_service
+                                || self
+                                    .self_ff
+                                    .iter()
+                                    .any(|&f| catalog::ff_tab_key(f) == t.key),
                             codes: t.codes.to_vec(),
                         })
                         .collect(),
@@ -5694,6 +5745,7 @@ pub struct AgeRulesView {
 
 /// 作り置きがこの数（二桁）以上なら豊富、1〜9 は希薄
 pub const FF_PLENTY_STOCK: u32 = 10;
+const SELF_FF_OUT: &str = "は売り切れです";
 const FF_OUT: &str = "は欠品です（FF ボタンの長押しで予約注文として登録できます）";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

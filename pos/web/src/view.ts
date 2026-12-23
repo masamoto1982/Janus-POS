@@ -1767,12 +1767,12 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
   if (r.paused || r.menu || r.emoney || r.emoney_short !== null || r.emoney_partial !== null || cancelAsk.has(reg)) return "";
   if (first) return signage(now);
   if (r.kind === "self_service") {
-    // お客様がご自分でお取りになる商品（ドリンク・生花）のタブだけ。レジカウンター側は同じものを表示だけ
+    // お客様がご自分でお取りになる商品（設定で扱う FF と生花）のタブだけ。レジカウンター側は同じものを表示だけ
     const a = (n: Action) => find(r.floor.actions, n);
     const tabs = snap.nav.flatMap((button) => button.tabs.filter((t) => t.self_service).map((tab) => ({ button, tab })));
     const cur = tabs.find(({ tab }) => tab.key === ui.tab) ?? tabs[0];
     const row = ffTabRow(reg, tabs.map(({ tab }) => [tab.key, tab.label] as const), cur.tab.key);
-    if (cur.button.key === "ff") return `${row}${ffPage(reg, side, snap, cur.tab.key, ui.page, a("register_ff"), r.floor.lines)}`;
+    if (cur.button.key === "ff") return `${row}${ffPage(reg, side, snap, cur.tab.key, ui.page, a("register_ff"), r.floor.lines, false, false, false)}`;
     return `${row}${goodsPage(reg, snap, cur.tab, ui.page, side, a("scan"), r.floor.lines)}`;
   }
   if (side === "floor" || !staffed(r)) return signage(now);
@@ -1788,7 +1788,7 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
 
 /** 四段目・五段目のナビゲーション。ボタン・タブの並びと、セルフレジにも出すタブはコア（snap.nav）が持つ。
  *  有人レジのレジカウンター側は四段目＝「FF」「金券」「その他」、押すと五段目のタブがそのボタンのタブに変わる。
- *  セルフレジはお客様がご自分でお取りになる商品のタブ（ドリンク・生花）だけを並べ、四段目は有人レジの案内 */
+ *  セルフレジはお客様がご自分でお取りになる商品のタブ（設定で扱う FF と生花）だけを並べ、四段目は有人レジの案内 */
 /// 仕様 5.7：四段目・五段目のナビゲーション
 
 /** 金券の単品ボタンの表記 [一行目, 添え字]。タブの名前で何の商品かは自明なので「切手」「はがき」の添え字は付けない（user 2026-11-26）。
@@ -1864,7 +1864,7 @@ const ffBadge = (n: number) => (n > 0 ? `<span class="ff-badge" aria-label="${n}
 
 /** cancel＝商品取消しの場面：押すと登録せず、その FF を1点取り消す（欠品の品も取り消せる） */
 /** stock＝廃棄登録・FF鮮度管理：欠品の品も押して登録する（長押しの予約注文ではない）。押せるのでグレーにしない */
-function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: number, can: Gate, lines: readonly { name: string; kind: string; qty: number }[] = [], cancel = false, stock = false): string {
+function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: number, can: Gate, lines: readonly { name: string; kind: string; qty: number }[] = [], cancel = false, stock = false, reserve = true): string {
   const items = snap.ff_stock.filter((f) => f.tab === tab);
   // 売り場側の明細には商品コードがないので、FF の名前で数える（FF の名前は重ならない）
   const ordered = (name: string) => lines.reduce((n, l) => n + (l.kind === "ff" && l.name === name ? l.qty : 0), 0);
@@ -1878,6 +1878,8 @@ function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: 
       const cmd: Command = { type: "register_ff", register: reg, side, code: f.code, qty: 1 };
       if (stock) return withBadge(btn(ffLabel(f.code, f.name), cmd, can, `ff-item ${f.level === "out" ? "low" : f.level}`), badge);
       if (f.level !== "out" || !can.allowed) return withBadge(btn(ffLabel(f.code, f.name), cmd, can, `ff-item ${f.level}`), badge);
+      // 予約注文はスタッフがお渡しするものなので、セルフレジでは受け付けない
+      if (!reserve) return withBadge(btn(ffLabel(f.code, f.name), cmd, { allowed: false, reason: `${f.name}は売り切れです` }, "ff-item out"), badge);
       return `<button type="button" class="ff-item out" aria-disabled="true" data-ffforce="${esc(JSON.stringify({ ...cmd, force: true }))}" title="欠品：長押しで予約注文として登録します">${twoLine(ffLabel(f.code, f.name))}${badge}</button>`;
     })
     .join("");
@@ -2254,7 +2256,7 @@ export function ownerAuthForm(): string {
     </div>`;
 }
 
-export type RulesTab = "age" | "limit" | "tax" | "bell";
+export type RulesTab = "age" | "limit" | "tax" | "self" | "bell";
 
 const RULES_TABS: { id: RulesTab; label: string; note: string }[] = [
   {
@@ -2268,6 +2270,11 @@ const RULES_TABS: { id: RulesTab; label: string; note: string }[] = [
     note: "年確は会計ボタンを押した時点で、カゴの中で最も厳しい年齢で1回だけ行います<br>酒・たばこは法令どおり20歳以上で固定され、変更できません",
   },
   { id: "limit", label: "個数制限", note: "1回のお会計で売れる販売個数の上限です<br>超える分はスキャンしても登録されません" },
+  {
+    id: "self",
+    label: "セルフレジ",
+    note: "セルフレジで売るFFを選びます<br>お客様がご自分でお取りになれる什器に並べたものだけ「扱う」にしてください",
+  },
   // Bell の鳴動は独立した「Bell の設定」から設定のタブに移した（user 2026-11-24）
   {
     id: "bell",
@@ -2353,6 +2360,15 @@ function taxPanel(s: Snapshot): string {
     <table class="lines rules"><thead><tr><th>商品</th><th>税区分</th></tr></thead><tbody>${products}</tbody></table>`;
 }
 
+/** セルフレジで扱う FF のタブ（仕様 14.4） */
+function selfRows(s: Snapshot): string {
+  const tabs = s.nav.find((b) => b.key === "ff")?.tabs ?? [];
+  const opt = (on: boolean, cur: boolean, label: string) => `<option value="${on ? "on" : ""}" ${on === cur ? "selected" : ""}>${label}</option>`;
+  return tabs
+    .map((t) => `<tr><td>${esc(t.label)}</td><td><select data-self-ff="${esc(t.key)}" aria-label="セルフレジの${esc(t.label)}">${opt(false, t.self_service, "扱わない")}${opt(true, t.self_service, "扱う")}</select></td></tr>`)
+    .join("");
+}
+
 export function ownerPanel(s: Snapshot, tab: RulesTab): string {
   const cur = RULES_TABS.find((x) => x.id === tab) ?? RULES_TABS[0];
   const body =
@@ -2360,6 +2376,8 @@ export function ownerPanel(s: Snapshot, tab: RulesTab): string {
       ? `<table class="lines rules"><thead><tr><th>商品</th><th>法令</th><th>店舗の年確</th><th class="num">会計時の年確</th></tr></thead><tbody>${ageRows(s)}</tbody></table>`
       : cur.id === "limit"
         ? `<table class="lines rules"><thead><tr><th>商品</th><th>販売個数</th></tr></thead><tbody>${shelfRows(s, 2, (p) => `<tr><td>${esc(p.name)}</td><td>${limitSelect(p)}</td></tr>`)}</tbody></table>`
+        : cur.id === "self"
+          ? `<table class="lines rules"><thead><tr><th>FF</th><th>セルフレジ</th></tr></thead><tbody>${selfRows(s)}</tbody></table>`
         : cur.id === "bell"
           ? `<div class="bell-settings">${bellSettings(s)}</div>`
           : taxPanel(s);

@@ -12,7 +12,7 @@ use crate::authority::{PaymentMethod, RegisterKind, Side};
 use crate::bell::{Bell, BellKind, BellSignal, Packet};
 use crate::calls::{Call, CallKind, Calls, ResolvedCall};
 use crate::cash::{Cash, Drawer};
-use crate::catalog::{self, COUPONS};
+use crate::catalog::{self, FfTab, COUPONS};
 use crate::parcel::{Parcel, Pickup};
 use crate::rng::Rng;
 use crate::tax::{Rounding, TaxClass, TaxSettings};
@@ -41,6 +41,7 @@ struct Saved {
     presses: u64,
     calls: SavedCalls,
     age_rules: SavedAgeRules,
+    self_ff: Vec<FfTab>,
     tax: SavedTax,
     auth: [Guard; 2],
     ff_batches: Vec<SavedBatch>,
@@ -646,6 +647,7 @@ impl Store {
                     .collect(),
                 raised: self.calls.raised,
             },
+            self_ff: self.self_ff.clone(),
             age_rules: SavedAgeRules {
                 rules: self.age_rules.rules.clone(),
                 history: self.age_rules.history.clone(),
@@ -776,6 +778,7 @@ impl Store {
                     .collect(),
                 raised: s.calls.raised,
             },
+            self_ff: s.self_ff,
             age_rules: AgeRules {
                 rules: s.age_rules.rules,
                 history: s.age_rules.history,

@@ -5728,6 +5728,48 @@ fn self_register_refuses_staff_goods_at_the_first_scan() {
     assert_eq!(reg(&s, 2).floor.lines.len(), 2, "続けて買い物ができる");
 }
 
+/// 仕様 14.4：設定でセルフレジに足した FF は、お客様がお渡しの照合なしで買える。欠品の予約注文は受け付けない
+#[test]
+fn the_owner_can_open_ff_to_the_self_register() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let out = |s: &Store| {
+        let v = serde_json::to_value(s.snapshot().ff_stock).unwrap();
+        let ff = v.as_array().unwrap().iter().find(|f| f["code"] == "FF01");
+        ff.unwrap()["level"] == "out"
+    };
+    let set = |pw: &str, on: bool| json!({"type":"set_self_ff","owner_id":"000","password":pw,"tab":"fried","on":on});
+    let buy = |force: bool| json!({"type":"register_ff","register":2,"side":"floor","code":"FF01","qty":1,"force":force});
+    assert!(run(&mut s, buy(false)).is_err(), "初期値では扱わない");
+    assert!(run(&mut s, set("1111", true)).is_err(), "オーナーだけ");
+    ok(&mut s, set("9999", true));
+    while !out(&s) {
+        ok(&mut s, buy(false));
+    }
+    let e = run(&mut s, buy(true)).unwrap_err();
+    assert!(e.contains("売り切れ"), "{e}");
+    let v = reg(&s, 2);
+    assert_eq!(v.floor.lines.len(), 1);
+    assert!(open_calls(&s, 2).is_empty());
+    let line = v.floor.lines[0].id;
+    ok(
+        &mut s,
+        json!({"type":"remove_line","register":2,"side":"floor","line_id":line}),
+    );
+    assert!(!out(&s), "取り消すと在庫に戻る");
+    ok(&mut s, buy(false));
+    let mut s = same_after_reload(&s);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"floor"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"back_to_registering","register":2,"side":"floor"}),
+    );
+    ok(&mut s, set("9999", false));
+    assert!(run(&mut s, buy(false)).is_err());
+}
+
 /// 仕様 4.4：セルフレジは現金を扱わない
 #[test]
 fn self_register_takes_no_cash() {

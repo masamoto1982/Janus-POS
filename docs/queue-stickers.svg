@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="700" viewBox="0 0 960 700" font-family="'Hiragino Sans','Noto Sans JP',sans-serif" role="img" aria-labelledby="t">
+<title id="t">並び順シールの置き方。列ごとに先頭の大きな丸を置き、そこから受け持つレジへ小さな丸の枝を伸ばす</title>
+<rect width="960" height="700" fill="#ffffff"/>
+<g transform="translate(10 10)">
+<text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">最小構成（2 台）</text>
+<rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
+<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="92" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="114" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="136" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="170" r="13" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="72" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="98" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">有人</text>
+<circle cx="202" cy="92" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="114" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="136" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="170" r="13" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="198" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="220" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="242" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="176" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="202" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">セルフ</text>
+</g>
+<g transform="translate(330 10)">
+<text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：有人 2・セルフ 1</text>
+<rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
+<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="92" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="114" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="136" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="170" r="13" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="85.2727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="72.5455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="59.8182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="30" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="56" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">有人</text>
+<circle cx="110.727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="123.455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="136.182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="114" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="140" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">有人</text>
+<circle cx="202" cy="92" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="114" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="136" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="170" r="13" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="214.727" cy="198" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="227.455" cy="220" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="240.182" cy="242" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="218" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="244" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">セルフ</text>
+</g>
+<g transform="translate(650 10)">
+<text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：セルフ 2・有人 1</text>
+<rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
+<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="92" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="114" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="136" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="170" r="13" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="85.2727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="72.5455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="59.8182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="30" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="56" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">セルフ</text>
+<circle cx="110.727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="123.455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="136.182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="114" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="140" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">セルフ</text>
+<circle cx="202" cy="92" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="114" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="136" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="170" r="13" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="214.727" cy="198" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="227.455" cy="220" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="240.182" cy="242" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="218" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="244" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">有人</text>
+</g>
+<g transform="translate(10 360)">
+<text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：すべて有人</text>
+<rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
+<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="92" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="114" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="136" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="170" r="13" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="85.2727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="72.5455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="59.8182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="30" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="56" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">有人</text>
+<circle cx="110.727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="123.455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="136.182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="114" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="140" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">有人</text>
+<circle cx="202" cy="92" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="114" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="136" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="170" r="13" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="214.727" cy="198" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="227.455" cy="220" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="240.182" cy="242" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="218" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="244" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">有人</text>
+</g>
+<g transform="translate(330 360)">
+<text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：すべてセルフ</text>
+<rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
+<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="92" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="114" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="136" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="98" cy="170" r="13" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="85.2727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="72.5455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="59.8182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="30" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="56" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">セルフ</text>
+<circle cx="110.727" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="123.455" cy="220" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="136.182" cy="242" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="114" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="140" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">セルフ</text>
+<circle cx="202" cy="92" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="114" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="136" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="202" cy="170" r="13" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="214.727" cy="198" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="227.455" cy="220" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="240.182" cy="242" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<rect x="218" y="265" width="52" height="34" rx="8" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="244" y="287" font-size="13" font-weight="700" text-anchor="middle" fill="#4a4a4a">セルフ</text>
+</g>
+<g transform="translate(650 360)">
+<text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">シールの読み方</text>
+<circle cx="30" cy="66" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="62" cy="66" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="90" y="71" font-size="13" font-weight="700" text-anchor="start" fill="#4a4a4a">並ぶ位置（列）</text>
+<text x="90" y="91" font-size="11" font-weight="400" text-anchor="start" fill="#4a4a4a">棚のあいだの小さな丸。後ろへ続ける</text>
+<circle cx="30" cy="132" r="13" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="62" cy="132" r="13" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="90" y="137" font-size="13" font-weight="700" text-anchor="start" fill="#4a4a4a">先頭</text>
+<text x="90" y="157" font-size="11" font-weight="400" text-anchor="start" fill="#4a4a4a">大きな丸。空くまでここで待つ</text>
+<circle cx="30" cy="198" r="5" fill="#9ef7ff" stroke="#4a4a4a" stroke-width="1.5"/>
+<circle cx="62" cy="198" r="5" fill="#ffc9f7" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="90" y="203" font-size="13" font-weight="700" text-anchor="start" fill="#4a4a4a">枝</text>
+<text x="90" y="223" font-size="11" font-weight="400" text-anchor="start" fill="#4a4a4a">レジへの道筋。ここでは待たない</text>
+<text x="16" y="268" font-size="11" font-weight="400" text-anchor="start" fill="#4a4a4a">灰色の四角は棚、下の長い四角はレジカウンター</text>
+<text x="16" y="288" font-size="11" font-weight="400" text-anchor="start" fill="#4a4a4a">シールはどの図でも同じ考え方で、役割を書かない</text>
+</g>
+</svg>

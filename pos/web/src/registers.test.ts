@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initSync, PosSimulator } from "./wasm/generated/janus_pos.js";
-import { callScreen, datedText, firstWelcome, itemsPanel, navFoot, refundReceiptText, saleReceiptText, screenHead, sharedScreen } from "./view";
+import { callScreen, datedText, firstWelcome, itemsPanel, navFoot, padEntry, padPopup, refundReceiptText, saleReceiptText, screenHead, sharedScreen } from "./view";
 import { trText } from "./i18n";
 import type { Command, Snapshot } from "./types";
 
@@ -106,6 +106,14 @@ describe("有人レジとセルフレジ", () => {
     expect(refund).toContain(`元のお取引　${datedText(rc.dated)}　${rc.slip}`);
     expect(datedText("20261224")).toBe("2026/12/24");
     expect(datedText("202612240709")).toBe("2026/12/24 07:09");
+  });
+
+  it("伝票番号のキーは、数字の段の下に Qwerty 配列の三段を並べる", () => {
+    padEntry.set("2:counter", { target: "rsl", digits: "" });
+    const pad = padPopup(store().snap().registers[1], "counter");
+    padEntry.clear();
+    const rows = pad.split('class="key-row').slice(1).map((row) => [...row.matchAll(/data-pad="2:counter:([0-9A-Z])"/g)].map((m) => m[1]).join(""));
+    expect(rows).toEqual(["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", ""]);
   });
 
   it("お客様に見せる新しい文言には英訳がある", () => {

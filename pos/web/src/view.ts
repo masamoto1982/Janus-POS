@@ -798,9 +798,10 @@ export function padPopup(r: RegisterView, side: Side): string {
     </div>`;
 }
 
-/** 伝票番号のキー：0〜9・A〜Z を 6 列に並べ、最下段はテンキーと同じ「バック」「←」「決定」 */
+/** 伝票番号のキー：数字の段の下に Qwerty 配列の三段（user 2026-12-24）。最下段はテンキーと同じ「バック」「←」「決定」 */
 function letterKeys(k: (key: string, label?: string, cls?: string) => string, ok: string): string {
-  return `<div class="qty-pop-keys letters">${[..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((x) => k(x)).join("")}${k("cancel", "バック", "pad-key pad-fn ghost back-btn")}${k("back", "←", "pad-key pad-fn neg")}${ok}</div>`;
+  const rows = ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"].map((row) => `<div class="key-row">${[...row].map((x) => k(x)).join("")}</div>`).join("");
+  return `<div class="qty-pop-keys letters">${rows}<div class="key-row fn">${k("cancel", "バック", "pad-key pad-fn ghost back-btn")}${k("back", "←", "pad-key pad-fn neg")}${ok}</div></div>`;
 }
 
 /** 二千円札は取り扱わないので、自動釣銭機がそのまま出金ボックスに返す。なぜ戻ってきたかを両画面に出し、出金ボックスから取り出すと消える。

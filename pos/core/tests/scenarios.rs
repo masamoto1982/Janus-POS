@@ -5658,6 +5658,27 @@ fn a_self_register_takes_over_when_the_attended_register_fails() {
     assert_eq!(kinds(&s), NORMAL, "直ったら同じ手順で戻す");
 }
 
+/// 仕様 4.6：台数の多い店では、スタッフバーコードを読んだセルフレジが、選んだ有人レジの代わりになる
+#[test]
+fn staff_choose_which_registers_swap_in_a_larger_store() {
+    use RegisterKind::{Attended, SelfService};
+    let mut s = Store::new(1, 2, 3, 1);
+    assert_eq!(
+        kinds(&s),
+        [Attended, Attended, SelfService, SelfService, SelfService]
+    );
+    badge(&mut s, 4);
+    let not_attended = json!({"type":"swap_roles","register":4,"with":3});
+    assert!(run(&mut s, not_attended).is_err());
+    ok(&mut s, json!({"type":"swap_roles","register":4,"with":2}));
+    assert_eq!(
+        kinds(&s),
+        [Attended, SelfService, SelfService, Attended, SelfService],
+        "選んだ二台だけが入れ替わる"
+    );
+    assert_eq!(reg(&s, 4).counter.state, StaffState::Ready);
+}
+
 /// 仕様 4.2：有人レジはスタッフがログインしてから商品を登録する。売り場側では商品を登録しない
 #[test]
 fn attended_register_sells_only_with_staff() {

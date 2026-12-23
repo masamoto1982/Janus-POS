@@ -17,6 +17,8 @@ import type {
   ReturnedCoupon as Returned,
   Command,
   PaymentMethod,
+  RefundReceipt,
+  SaleRecord,
   FloorView,
   FfState,
   FfBatchView,
@@ -733,13 +735,13 @@ export function qtyPopup(r: RegisterView, side: Side): string {
     </div>`;
 }
 
-export type PadTarget = "pcm" | "pkg" | "post" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn";
+export type PadTarget = "pcm" | "pkg" | "post" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn" | "rdt" | "rsl";
 /** error：テンキーの「決定」で送った入力が受け付けられなかった理由。テンキーを開いたまま表示し、次のキーで消す */
 export type PadEntry = { target: PadTarget; line?: number; digits: string; error?: string };
 export const padEntry = new Map<string, PadEntry>();
 export const padValue = new Map<string, string>();
 export const padValueKey = (reg: number, target: PadTarget, line?: number): string => `${reg}:${target}:${line ?? ""}`;
-export const PAD: Record<PadTarget, { title: string; unit: string; max: number; decimal?: boolean; code?: boolean }> = {
+export const PAD: Record<PadTarget, { title: string; unit: string; max: number; decimal?: boolean; code?: boolean; letters?: boolean }> = {
   pcm: { title: "三辺の長さの合計", unit: "cm", max: 3 },
   pkg: { title: "荷物の重さ", unit: "kg", max: 3, decimal: true },
   post: { title: "お届け先の郵便番号（7桁）", unit: "", max: 7, code: true },
@@ -751,11 +753,13 @@ export const PAD: Record<PadTarget, { title: string; unit: string; max: number; 
   mpw: { title: "店舗パスワード", unit: "", max: 8, code: true },
   ppt: { title: "使うポイント数", unit: "P", max: 5 },
   cpn: { title: "取り消す枚数", unit: "枚", max: 3 },
+  rdt: { title: "取引日時（年月日・時分）", unit: "", max: 12, code: true },
+  rsl: { title: "伝票番号", unit: "", max: 4, code: true, letters: true },
 };
 /** 入力フォームの幅の見本：いちばん長く打ち込んだときの表示（law.ts fitForms が幅を決める） */
 const padFit = (target: PadTarget): string => padShow(target, "0".repeat(PAD[target].max)) + (PAD[target].decimal ? "." : "");
 export const padShow = (target: PadTarget, digits: string): string =>
-  target === "mpw" ? "●".repeat(digits.length) : target === "post" && digits.length > 3 ? `${digits.slice(0, 3)}-${digits.slice(3)}` : digits;
+  target === "mpw" ? "●".repeat(digits.length) : target === "rdt" ? datedText(digits) : target === "post" && digits.length > 3 ? `${digits.slice(0, 3)}-${digits.slice(3)}` : digits;
 
 /** 入力欄。st を渡した欄はテンキーの「決定」でそのまま送信する（画面側に決定ボタンを置かない）ので、操作できないときは欄ごと押せなくする */
 function padField(reg: number, side: Side, target: PadTarget, value: string, placeholder: string, aria: string, line?: number, cls = "", st?: Gate): string {
@@ -789,9 +793,14 @@ export function padPopup(r: RegisterView, side: Side): string {
         <div class="qty-pop-name">${esc(title)}</div>
         <div class="qty-pop-value">${shown ? `${esc(shown)}${d.unit ? `<small> ${d.unit}</small>` : ""}` : `<span class="muted">${d.unit || "　"}</span>`}</div>
         ${now}${e.error ? `<div class="pad-error" role="alert">${esc(e.error)}</div>` : ""}
-        <div class="qty-pop-keys">${["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((x) => k(x)).join("")}${last}</div>
+        ${d.letters ? letterKeys(k, `<button type="button" class="pad-key pad-fn primary" data-pad="${reg}:${side}:ok"${ok ? "" : " disabled"}>決定</button>`) : `<div class="qty-pop-keys">${["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((x) => k(x)).join("")}${last}</div>`}
       </div>
     </div>`;
+}
+
+/** 伝票番号のキー：0〜9・A〜Z を 6 列に並べ、最下段はテンキーと同じ「バック」「←」「決定」 */
+function letterKeys(k: (key: string, label?: string, cls?: string) => string, ok: string): string {
+  return `<div class="qty-pop-keys letters">${[..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((x) => k(x)).join("")}${k("cancel", "バック", "pad-key pad-fn ghost back-btn")}${k("back", "←", "pad-key pad-fn neg")}${ok}</div>`;
 }
 
 /** 二千円札は取り扱わないので、自動釣銭機がそのまま出金ボックスに返す。なぜ戻ってきたかを両画面に出し、出金ボックスから取り出すと消える。
@@ -1884,8 +1893,6 @@ const MENU_LABEL: Record<MenuScreen, string> = {
 const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "exchange_plan", "journal", "waste", "ff_fresh"];
 /** 仕様 13：セルフレジの店舗メニューにない項目（商品の登録は有人レジで行う） */
 const ATTENDED_MENU: readonly MenuScreen[] = ["waste", "ff_fresh"];
-/** 仕様 13：セルフレジの返品返金で選ぶ、お買い物のときの支払方法 */
-const REFUND_METHODS: readonly (readonly [PaymentMethod, string])[] = [["emoney", "電子マネー"], ["qr", "バーコード決済"], ["credit", "クレジットカード"]];
 
 export function storeMenuUsable(r: RegisterView): boolean {
   // 保留した取引があるあいだも取引中（user 2026-11-21：保留中にヘッダー中央で店舗メニューと呼び鈴が並んだ）
@@ -1897,11 +1904,67 @@ function inTransaction(r: RegisterView): boolean {
   return r.counter.lines.length > 0 || r.counter.coupons.length > 0 || r.counter.phase === "paying" || r.emoney !== null;
 }
 
+/** 取引日時（年月日時分の 12 桁）の表示。打ちかけでも区切りを入れる */
+export function datedText(d: string): string {
+  const at = (i: number, sep: string): string => (d.length > i ? sep + d.slice(i, i + 2) : "");
+  return `${d.slice(0, 4)}${at(4, "/")}${at(6, "/")}${at(8, " ")}${at(10, ":")}`;
+}
+
+/** 仕様 13.2：返品返金の一画面目。レシートの取引日時と伝票番号で取引を呼び出す */
+function findSaleScreen(r: RegisterView): string {
+  const reg = r.id;
+  const dated = padValue.get(padValueKey(reg, "rdt")) ?? "";
+  const slip = padValue.get(padValueKey(reg, "rsl")) ?? "";
+  const ready = dated.length === PAD.rdt.max && slip.length === PAD.rsl.max;
+  return `<div class="menu-screen"><div class="menu-body"><b class="big">${MENU_LABEL.refund}</b>
+      <p class="muted">レシートの取引日時と伝票番号を入力してください<br>ほかの店舗のレシートは受け付けられません</p>
+      <div class="menu-form">
+        ${padField(reg, "counter", "rdt", dated, "取引日時", "取引日時")}
+        ${padField(reg, "counter", "rsl", slip, "伝票番号", "伝票番号")}
+        ${btn("呼び出す", { type: "find_sale", register: reg, dated, slip }, { allowed: ready, reason: "取引日時と伝票番号を入れてください" }, "primary")}
+      </div></div>${backFootRow({ type: "open_menu", register: reg, screen: "top" })}</div>`;
+}
+
+const METHOD_JA: Record<PaymentMethod, string> = { cash: "現金", emoney: "電子マネー", qr: "バーコード決済", credit: "クレジットカード", points: "ポイント利用" };
+const byCash = (m: PaymentMethod): boolean => m === "cash" || m === "emoney";
+
+/** 返し方の一覧：[見出し, 額]。現金・電子マネーは現金で返し、ほかは取引の情報を取り消す。ポイントはポイントで返す */
+function refundRows(s: SaleRecord): [string, string][] {
+  const rows = s.parts.map((p): [string, string] => [byCash(p.method) ? `${METHOD_JA[p.method]}のお支払い：現金で返金` : `${METHOD_JA[p.method]}のお支払い：取引を取り消し`, yen(p.amount)]);
+  if (s.points_used) rows.push(["ポイント利用：ポイントを返却", pt(s.points_used)]);
+  if (s.points_earned) rows.push(["付与したポイント：取り消し", pt(s.points_earned)]);
+  return rows;
+}
+
+/** 画面に並べる品名の数。残りは「ほか〇件」 */
+const REFUND_ITEMS_SHOWN = 4;
+
+/** 仕様 13.2：返品返金の二画面目。呼び出した取引と返し方を確かめ、店舗パスワードを入れて返品する */
+function refundScreen(r: RegisterView, s: SaleRecord): string {
+  const reg = r.id;
+  const pw = padValue.get(padValueKey(reg, "mpw")) ?? "";
+  const cout = find(r.counter.actions, "cash_out");
+  const ready = cout.allowed && pw !== "";
+  const more = s.items.length - REFUND_ITEMS_SHOWN;
+  const row = (a: string, b: string) => `<tr><th>${esc(a)}</th><td class="num">${b}</td></tr>`;
+  return `<div class="menu-screen"><div class="menu-body"><b class="big">このお取引を返品しますか？</b>
+      <p class="muted">${datedText(s.dated)}　伝票番号 ${esc(s.slip)}　レジ${s.register}</p>
+      <table class="cash-table refund-table"><tbody>
+        ${s.items.slice(0, REFUND_ITEMS_SHOWN).map((i) => row(i.name, `${i.qty}点`)).join("")}${more > 0 ? row(`ほか${more}件`, "") : ""}
+        ${row("合計", yen(s.total))}
+      </tbody></table>
+      <table class="cash-table refund-table"><tbody>${refundRows(s).map(([a, b]) => row(a, b)).join("")}</tbody></table>
+      <div class="menu-form">
+        ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
+        <button class="primary" data-form="refund" data-reg="${reg}" ${ready ? "" : `disabled title="${esc(cout.allowed ? "店舗パスワードを入れてください" : (cout.reason ?? ""))}"`}>返品する</button>
+      </div></div>${backFootRow({ type: "open_menu", register: reg, screen: "refund" })}</div>`;
+}
+
 export function storeMenu(r: RegisterView, snap?: Snapshot): string {
   const v = r.counter;
   const reg = r.id;
   const m = r.menu!;
-  const go = (screen: MenuScreen | null, extra: { exchange_to?: number; refund_to?: PaymentMethod } = {}): Command => ({ type: "open_menu", register: reg, screen, ...extra });
+  const go = (screen: MenuScreen | null, extra: { exchange_to?: number } = {}): Command => ({ type: "open_menu", register: reg, screen, ...extra });
   const head = (title: string) => `<b class="big">${esc(title)}</b>`;
   // 見出し・説明・入力欄は一つのまとまりとして中央に、バックは左下に置く（レイアウトの法則）
   const screen = (body: string) => `<div class="menu-screen"><div class="menu-body">${body}</div>${backFootRow(go("top"))}</div>`;
@@ -1925,29 +1988,19 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
     case "ff_fresh":
       return "";
     case "refund":
+      return r.refund_sale ? refundScreen(r, r.refund_sale) : findSaleScreen(r);
     case "emergency":
     case "expense": {
       const cout = find(v.actions, "cash_out");
       const amt = padValue.get(padValueKey(reg, "mamt")) ?? "";
       const pw = padValue.get(padValueKey(reg, "mpw")) ?? "";
-      // セルフレジの返品返金は、お買い物のときの支払方法を選ぶ。クレジットカード・バーコード決済には直接、電子マネーは現金で返す
-      const selfRefund = selfService(r) && m.screen === "refund";
-      const cashless = selfRefund && m.refund_to !== null && m.refund_to !== "emoney";
-      const ready = cout.allowed && Number(amt) > 0 && pw !== "" && (!selfRefund || m.refund_to !== null);
-      const paidBy = REFUND_METHODS.find(([k]) => k === m.refund_to)?.[1];
-      const where = !selfRefund
-        ? "お金は下の「出金」ボックスに出ます"
-        : !paidBy ? "お買い物のときの支払方法を選んでください" : cashless ? `${paidBy}に返金します` : "現金で返金します、お金は下の「出金」ボックスに出ます";
-      const methods = selfRefund
-        ? `<p class="muted">お買い物のときの支払方法</p><div class="row wrap center method-row">${REFUND_METHODS.map(([k, label]) => btn(label, go("refund", { refund_to: k }), undefined, `seg ${m.refund_to === k ? "on" : ""}`)).join("")}</div>`
-        : "";
+      const ready = cout.allowed && Number(amt) > 0 && pw !== "";
       return screen(`${head(MENU_LABEL[m.screen])}
-        ${methods}
-        <p class="muted">${selfRefund ? "" : "お金を抜く操作です<br>"}操作のたびに店舗パスワードが要ります<br>${where}<br>記録は担当者名つきで残ります</p>
+        <p class="muted">お金を抜く操作です<br>操作のたびに店舗パスワードが要ります<br>お金は下の「出金」ボックスに出ます<br>記録は担当者名つきで残ります</p>
         <div class="menu-form">
-          ${padField(reg, "counter", "mamt", amt, "金額（円）", selfRefund ? "返金する金額" : "出金する金額")}
+          ${padField(reg, "counter", "mamt", amt, "金額（円）", "出金する金額")}
           ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
-          <button class="primary" data-form="cashout" data-reg="${reg}" data-kind="${m.screen}" ${ready ? "" : `disabled title="${esc(cout.allowed ? (selfRefund && !paidBy ? "お買い物のときの支払方法を選んでください" : "金額と店舗パスワードを入れてください") : (cout.reason ?? ""))}"`}>${selfRefund ? "返金" : "出金"}</button>
+          <button class="primary" data-form="cashout" data-reg="${reg}" data-kind="${m.screen}" ${ready ? "" : `disabled title="${esc(cout.allowed ? "金額と店舗パスワードを入れてください" : (cout.reason ?? ""))}"`}>出金</button>
         </div>`);
     }
     case "deposit":
@@ -2059,9 +2112,27 @@ export function exchangeReceiptText(snap: Snapshot, p: PrintedPlan): string {
   return out.join("\n");
 }
 
+/** 店舗名（見本）。ほかの店舗のレシートと見分けるために、取引のレシートに必ず記載する */
+const STORE_NAME = "Janus〇〇店";
+
+/** 仕様 15.10：取引のレシートの頭（見出し・店舗名・取引日時・伝票番号・レジ） */
+const slipHead = (title: string, reg: number, dated: string, slip: string): string[] => [title, STORE_NAME, `取引日時　${datedText(dated)}`, `伝票番号　${slip}`, `レジ${reg}`, RC_RULE];
+
+/** 仕様 13.2：返品レシート */
+export function refundReceiptText(rc: RefundReceipt): string {
+  const s = rc.sale;
+  return [
+    ...slipHead("返品", rc.register, rc.dated, rc.slip),
+    `担当：スタッフ${rc.staff}`,
+    `元のお取引　${datedText(s.dated)}　${s.slip}`,
+    `合計　${yen(s.total)}`,
+    ...refundRows(s).map(([a, b]) => `${a}　${b}`),
+  ].join("\n");
+}
+
 /** 仕様 15.10：お買い物のレシート */
-export function saleReceiptText(snap: Snapshot, reg: number, rc: Receipt): string {
-  const out = receiptHead(snap, "領収書", reg, rc.at, rc.no);
+export function saleReceiptText(reg: number, rc: Receipt): string {
+  const out = slipHead("領収書", reg, rc.dated, rc.slip);
   out.push(`お買上点数　${rc.items}点`, `合計　${yen(rc.total)}`, `${rc.method}　${yen(rc.paid)}`);
   if (rc.change_total) out.push(`お釣り　${yen(rc.change_total)}`);
   if (rc.point_balance !== null) {

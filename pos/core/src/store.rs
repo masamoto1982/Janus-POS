@@ -17,6 +17,7 @@ use crate::catalog::{
 use crate::exchange_plan::{self, Band, ExchangePlan};
 use crate::parcel::{self, Parcel, Pickup};
 use crate::rng::Rng;
+use crate::sale::{self, RefundReceipt, SaleItem, SalePart, SaleRecord};
 use crate::tax::{self, Rounding, TaxKind, TaxSettings};
 
 mod persist;
@@ -86,7 +87,12 @@ const SELF_BUSY: &str =
     "お買い物の途中です\nスタッフのログインは、お会計が済んでから行ってください";
 const SELF_IN_MENU: &str = "店舗メニューを操作中です\n空いているレジをお使いください";
 const SWAP_FROM_MENU: &str = "役割の交代は、セルフレジの店舗メニューから行ってください";
-const REFUND_METHOD_FIRST: &str = "お買い物のときの支払方法を選んでください";
+const REFUND_FROM_MENU: &str = "返品返金は、店舗メニューの「返品返金」で行ってください";
+const SALE_NOT_FOUND: &str =
+    "この店舗のお取引に見つかりません\n取引日時と伝票番号、レシートの店舗名を確かめてください";
+const SALE_FIRST: &str = "取引日時と伝票番号で、お取引を呼び出してください";
+const SALE_REFUNDED: &str = "このお取引は、返品返金が済んでいます";
+const SALE_FREE: &str = "お支払いのないお取引です";
 /// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
 pub const SELF_AGE_NOTE_MS: u64 = 10_000;
 const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
@@ -108,7 +114,6 @@ pub enum PointsUse {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CashOutKind {
-    Refund,
     Expense,
     Emergency,
     Pickup,
@@ -199,8 +204,8 @@ const STOCK_LEAVE: &str = "登録した商品を取り消してから戻って�
 pub struct Menu {
     pub screen: MenuScreen,
     pub exchange_to: u32,
-    /// セルフレジの返品返金：お買い物のときの支払方法。選ぶまでは返金できない（仕様 13）
-    pub refund_to: Option<PaymentMethod>,
+    /// 返品返金：呼び出した取引（SaleRecord の番号）
+    pub refund_sale: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,7 +228,6 @@ impl CashInKind {
 impl CashOutKind {
     pub fn label(self) -> &'static str {
         match self {
-            CashOutKind::Refund => "返品返金",
             CashOutKind::Expense => "経費支出",
             CashOutKind::Emergency => "緊急出金",
             CashOutKind::Pickup => "途中集金",
@@ -521,7 +525,7 @@ pub enum Command {
     Logout { register: u8 },
     /// レジを休止する（店舗メニューの「レジ休止」）
     Pause { register: u8 },
-    /// 店舗メニュー：お金を抜く（返品返金・緊急出金・経費支出など、店舗パスワードが要る）
+    /// 店舗メニュー：お金を抜く（緊急出金・経費支出など、店舗パスワードが要る）
     CashOut {
         register: u8,
         kind: CashOutKind,
@@ -554,11 +558,15 @@ pub enum Command {
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional))]
         exchange_to: Option<u32>,
-        /// セルフレジの返品返金：お買い物のときの支払方法
-        #[serde(default)]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        refund_to: Option<PaymentMethod>,
     },
+    /// 店舗メニューの返品返金：レシートの取引日時（年月日時分の 12 桁）と伝票番号で取引を呼び出す
+    FindSale {
+        register: u8,
+        dated: String,
+        slip: String,
+    },
+    /// 店舗メニューの返品返金：呼び出した取引を返品する（店舗パスワードが要る）
+    Refund { register: u8, password: String },
     /// 入金ボックスに金額で現金を入れる（テンキー）
     Insert { register: u8, amount: u32 },
     /// 出金ボックスのお金を取り出す
@@ -704,6 +712,8 @@ impl Command {
             | C::CashIn { register, .. }
             | C::PrintExchangePlan { register, .. }
             | C::OpenMenu { register, .. }
+            | C::FindSale { register, .. }
+            | C::Refund { register, .. }
             | C::WasteExpiredFf { register, .. }
             | C::Insert { register, .. }
             | C::TakeOutlet { register, .. }
@@ -744,7 +754,10 @@ impl Command {
             C::CashOut { .. } | C::CashIn { .. } | C::PrintExchangePlan { .. } => {
                 Some(Side::Counter)
             }
-            C::OpenMenu { .. } | C::WasteExpiredFf { .. } => Some(Side::Counter),
+            C::OpenMenu { .. }
+            | C::WasteExpiredFf { .. }
+            | C::FindSale { .. }
+            | C::Refund { .. } => Some(Side::Counter),
             C::CompleteService { .. }
             | C::ParcelLength { .. }
             | C::ParcelSize { .. }
@@ -998,6 +1011,8 @@ struct Txn {
     inserted: Cash,
     inserted_at: u64,
     prepaid: u32,
+    /// 先に払った分のうち、ポイントで払った分
+    points_spent: u32,
     prepaid_method: Option<PaymentMethod>,
     emoney_short: bool,
     emoney_partial: bool,
@@ -1105,11 +1120,7 @@ impl Txn {
 
     /// ポイントで払った分（ポイント）
     fn points_used(&self) -> u32 {
-        if self.prepaid_method == Some(PaymentMethod::Points) {
-            self.prepaid
-        } else {
-            0
-        }
+        self.points_spent
     }
 
     /// ポイントを充てられる金額（残高は見ない）
@@ -1389,6 +1400,10 @@ pub struct Receipt {
     pub points_used: u32,
     /// 付与・利用のあとのポイント残高（カードを読んでいなければなし）
     pub point_balance: Option<u32>,
+    /// 伝票番号（0〜9・A〜Z の 4 桁）。返品返金のとき、取引日時と合わせて取引を呼び出す
+    pub slip: String,
+    /// 取引日時（年月日時分の 12 桁）
+    pub dated: String,
 }
 
 /// 通常のお買い物でレシート（金銭の受取書）に収入印紙が要るとき。
@@ -1747,6 +1762,12 @@ pub struct Store {
     ticket_queue: VecDeque<u8>,
     /// 最後にレシートに出した両替の段取り（保存しない：紙のレシートなので、作り直したら出し直す）
     exchange: Option<PrintedPlan>,
+    /// 店舗の現地時刻とシミュレーターの時刻の差。レシートの取引日時に使う（画面側が set_clock で合わせる）
+    clock: u64,
+    /// 返品返金のために残しておく取引の記録（古い順）
+    sales: Vec<SaleRecord>,
+    /// 最後に出した返品レシート（保存しない：紙のレシートの代わり）
+    refunded: Option<RefundReceipt>,
 }
 
 /// レシートに出した両替の段取り
@@ -1959,11 +1980,23 @@ impl Store {
             point_balances: initial_point_balances(),
             ticket_queue: VecDeque::new(),
             exchange: None,
+            clock: 0,
+            sales: vec![],
+            refunded: None,
         }
     }
 
     pub fn now(&self) -> u64 {
         self.now
+    }
+
+    /// 店舗の現地時刻（1970-01-01 00:00 からのミリ秒）に合わせる
+    pub fn set_clock(&mut self, local_ms: u64) {
+        self.clock = local_ms.saturating_sub(self.now);
+    }
+
+    fn dated(&self) -> String {
+        sale::dated(self.clock + self.now)
     }
 
     pub fn tick(&mut self, now: u64) {
@@ -2149,7 +2182,7 @@ impl Store {
         }
         r.emoney = None;
         if txn.prepaid_method == Some(PaymentMethod::Emoney) {
-            self.emoney_balance += txn.prepaid;
+            self.emoney_balance += txn.prepaid - txn.points_used();
         }
         if let Some(no) = &txn.point_card {
             let used = txn.points_used();
@@ -2215,6 +2248,7 @@ impl Store {
             return out;
         }
         r.txn.prepaid += used;
+        r.txn.points_spent += used;
         r.txn.prepaid_method = Some(PaymentMethod::Points);
         let cash = r.txn.cashless_due() == 0;
         r.txn.method = cash.then_some(PaymentMethod::Cash);
@@ -3240,12 +3274,13 @@ impl Store {
                 register,
                 screen,
                 exchange_to,
-                refund_to,
-            } => {
-                let out = self.open_menu(register, screen, exchange_to)?;
-                self.set_refund_to(register, refund_to)?;
-                Ok(out)
-            }
+            } => self.open_menu(register, screen, exchange_to),
+            C::FindSale {
+                register,
+                dated,
+                slip,
+            } => self.find_sale(register, &dated, &slip),
+            C::Refund { register, password } => self.refund(register, &password),
             C::WasteExpiredFf { register, code } => self.waste_expired_ff(register, &code),
             C::Insert { register, amount } => self.insert(register, amount),
             C::TakeOutlet { register } => {
@@ -3929,7 +3964,7 @@ impl Store {
                     r.menu = Some(Menu {
                         screen: MenuScreen::Top,
                         exchange_to: 1_000,
-                        refund_to: None,
+                        refund_sale: None,
                     });
                 }
                 self.release_empty_registers(register, acc.id, now);
@@ -4791,6 +4826,9 @@ impl Store {
                 return Err(format!("{e}\nスタッフをお呼びください"));
             }
         };
+        let slip = sale::new_slip(&mut self.rng, &self.sales);
+        let dated = self.dated();
+        let r = self.reg_mut(register)?;
         // チケットはお渡しの確認が済むまでレシートもお釣りも出さない
         if r.txn.lines.iter().any(|l| l.tickets() > 0) {
             r.held_change.merge(&change);
@@ -4877,7 +4915,44 @@ impl Store {
             points: earned,
             points_used,
             point_balance: txn.point_card.as_ref().map(|_| point_before + earned),
-            point_card: txn.point_card,
+            point_card: txn.point_card.clone(),
+            slip: slip.clone(),
+            dated: dated.clone(),
+        };
+        // ポイントのあとに電子マネー・現金を使った分も、支払方法ごとに分けて残す
+        let mut parts = vec![];
+        let first = txn.prepaid - txn.points_used();
+        if let (Some(m), true) = (txn.prepaid_method, first > 0) {
+            parts.push(SalePart {
+                method: m,
+                amount: first,
+            });
+        }
+        if method != PaymentMethod::Points && due > 0 {
+            parts.push(SalePart {
+                method,
+                amount: due,
+            });
+        }
+        let record = SaleRecord {
+            no,
+            slip,
+            dated,
+            register,
+            total,
+            items: txn
+                .lines
+                .iter()
+                .map(|l| SaleItem {
+                    name: l.name.to_string(),
+                    qty: l.qty,
+                })
+                .collect(),
+            parts,
+            point_card: txn.point_card.clone(),
+            points_used,
+            points_earned: earned,
+            refund_slip: None,
         };
         let msg = if receipt.change_total > 0 {
             format!("お支払いが完了しました\nおつり {}円", receipt.change_total)
@@ -4886,6 +4961,10 @@ impl Store {
         };
         let card = receipt.point_card.clone();
         r.last_receipt = Some(receipt);
+        self.sales.push(record);
+        if self.sales.len() > sale::SALES_KEPT {
+            self.sales.remove(0);
+        }
         if let Some(no) = card {
             self.add_points(&no, earned);
         }
@@ -4935,28 +5014,101 @@ impl Store {
         r.menu = Some(Menu {
             screen,
             exchange_to: to,
-            refund_to: None,
+            refund_sale: None,
         });
         Ok(Outcome::default())
     }
 
-    /// 仕様 13：セルフレジの返品返金で、お買い物のときの支払方法を選ぶ（セルフレジで使えるキャッシュレスだけ）
-    fn set_refund_to(&mut self, register: u8, method: Option<PaymentMethod>) -> Result<(), String> {
-        let r = self.reg_mut(register)?;
-        let (kind, Some(menu), Some(method)) = (r.kind, r.menu.as_mut(), method) else {
-            return Ok(());
-        };
-        if kind != RegisterKind::SelfService
-            || menu.screen != MenuScreen::Refund
-            || !matches!(
-                method,
-                PaymentMethod::Credit | PaymentMethod::Qr | PaymentMethod::Emoney
-            )
-        {
-            return Err("この支払方法には返金できません".into());
+    fn require_refund_menu(&self, register: u8) -> Result<Menu, String> {
+        self.check_active(register, Action::CashOut)?;
+        self.reg(register)
+            .and_then(|r| r.menu)
+            .filter(|m| m.screen == MenuScreen::Refund)
+            .ok_or_else(|| REFUND_FROM_MENU.into())
+    }
+
+    /// 仕様 13.2：レシートの取引日時と伝票番号の両方が合う、この店舗の取引を呼び出す
+    fn find_sale(&mut self, register: u8, dated: &str, slip: &str) -> Result<Outcome, String> {
+        self.require_refund_menu(register)?;
+        let slip = slip.trim().to_ascii_uppercase();
+        let sale = self
+            .sales
+            .iter()
+            .find(|s| s.slip == slip && s.dated == dated)
+            .ok_or(SALE_NOT_FOUND)?;
+        if sale.refund_slip.is_some() {
+            return Err(SALE_REFUNDED.into());
         }
-        menu.refund_to = Some(method);
-        Ok(())
+        if sale.total == 0 {
+            return Err(SALE_FREE.into());
+        }
+        let no = sale.no;
+        if let Some(m) = self.reg_mut(register)?.menu.as_mut() {
+            m.refund_sale = Some(no);
+        }
+        done("お取引を呼び出しました")
+    }
+
+    /// 仕様 13.2：呼び出した取引を丸ごと取り消す。現金・電子マネーの分は現金で返し、ほかの支払方法は取引の情報だけを取り消す。
+    /// ポイント利用の分はポイントを返し、付与したポイントは取り消す
+    fn refund(&mut self, register: u8, password: &str) -> Result<Outcome, String> {
+        let menu = self.require_refund_menu(register)?;
+        let i = self
+            .sales
+            .iter()
+            .position(|s| Some(s.no) == menu.refund_sale)
+            .ok_or(SALE_FIRST)?;
+        if self.sales[i].refund_slip.is_some() {
+            return Err(SALE_REFUNDED.into());
+        }
+        self.auth.verify_store(password, self.now)?;
+        let sale = self.sales[i].clone();
+        let cash = sale.cash_back();
+        let now = self.now;
+        let r = self.reg_mut(register)?;
+        let staff = r.staff.map(|s| s.account);
+        let taken = r.drawer.take(cash, false);
+        let mut log = |result: String| {
+            self.audit.push(AuditEntry {
+                at: now,
+                register,
+                staff: staff.map_or("?", |a| a.name),
+                operation: "返品返金",
+                amount: sale.total,
+                result,
+            });
+        };
+        let out = match taken {
+            Ok(c) => c,
+            Err(e) => {
+                log(format!("失敗：{e}"));
+                return Err(e);
+            }
+        };
+        log(format!("{} {}（現金 {cash}円）", sale.dated, sale.slip));
+        if let Some(no) = &sale.point_card {
+            self.add_points(no, sale.points_used);
+            self.take_points(no, sale.points_earned);
+        }
+        let slip = sale::new_slip(&mut self.rng, &self.sales);
+        self.sales[i].refund_slip = Some(slip.clone());
+        self.refunded = Some(RefundReceipt {
+            slip,
+            dated: self.dated(),
+            register,
+            staff: staff.map_or("?", |a| a.id),
+            sale,
+        });
+        let r = self.reg_mut(register)?;
+        r.outlet.merge(&out);
+        if let Some(m) = r.menu.as_mut() {
+            m.refund_sale = None;
+        }
+        done(if cash > 0 {
+            format!("返品返金が済みました\n{cash}円を出金ボックスから取り出してください")
+        } else {
+            "お取引を取り消しました".to_string()
+        })
     }
 
     fn require_cash_menu(&self, register: u8) -> Result<(), String> {
@@ -4977,15 +5129,6 @@ impl Store {
     ) -> Result<Outcome, String> {
         self.check_active(register, Action::CashOut)?;
         self.require_cash_menu(register)?;
-        // 仕様 13：セルフレジの返品返金は、お買い物のときの支払方法で返し方が決まる
-        let refund_to = match self.reg(register) {
-            Some(r) if r.kind == RegisterKind::SelfService && kind == CashOutKind::Refund => Some(
-                r.menu
-                    .and_then(|m| m.refund_to)
-                    .ok_or(REFUND_METHOD_FIRST)?,
-            ),
-            _ => None,
-        };
         if amount == 0 {
             return Err("金額を入力してください".into());
         }
@@ -5006,21 +5149,10 @@ impl Store {
             });
         };
         let r = self.reg_mut(register)?;
-        // キャッシュレスでのお買い物はキャッシュレスで返す。電子マネーだけは現金で返す
-        if let Some(m) = refund_to.filter(|m| *m != PaymentMethod::Emoney) {
-            log(self, format!("{}に返金", m.label()));
-            return done(format!("{}に {amount}円を返金しました", m.label()));
-        }
         match r.drawer.take(amount, false) {
             Ok(c) => {
                 r.outlet.merge(&c);
-                log(
-                    self,
-                    match refund_to {
-                        Some(m) => format!("{}のお買い物を現金で返金", m.label()),
-                        None => "実行".into(),
-                    },
-                );
+                log(self, "実行".into());
                 done(format!(
                     "{} {amount}円を出金しました\n出金ボックスから取り出してください",
                     kind.label()
@@ -5217,6 +5349,7 @@ impl Store {
             categories: Category::ALL.iter().map(|c| (*c, c.label())).collect(),
             emoney_balance: self.emoney_balance,
             exchange_plan: self.exchange.clone(),
+            refund_receipt: self.refunded.clone(),
             cash_bands: exchange_plan::BANDS.to_vec(),
         }
     }
@@ -5370,6 +5503,10 @@ impl Store {
             outlet: r.outlet.total(),
             outlet_detail: r.outlet.0.clone(),
             menu: r.menu,
+            refund_sale: r
+                .menu
+                .and_then(|m| m.refund_sale)
+                .and_then(|no| self.sales.iter().find(|s| s.no == no).cloned()),
             purpose: t.purpose,
             paused: r.paused,
             idle_voids: !r.idle() || r.on_hold.is_some(),
@@ -5679,6 +5816,8 @@ pub struct RegisterView {
     pub outlet: u32,
     pub outlet_detail: Vec<(u32, u32)>,
     pub menu: Option<Menu>,
+    /// 返品返金で呼び出した取引
+    pub refund_sale: Option<SaleRecord>,
     /// 明細画面で何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
     pub purpose: TxnPurpose,
     pub paused: bool,
@@ -5927,6 +6066,8 @@ pub struct Snapshot {
     pub emoney_balance: u32,
     /// 最後にレシートに出した両替の段取り
     pub exchange_plan: Option<PrintedPlan>,
+    /// 最後に出した返品レシート
+    pub refund_receipt: Option<RefundReceipt>,
     /// 釣銭機の在高の目安（ニアエンプティ・ニアフル）
     pub cash_bands: Vec<Band>,
 }

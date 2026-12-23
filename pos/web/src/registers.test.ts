@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initSync, PosSimulator } from "./wasm/generated/janus_pos.js";
-import { callScreen, firstWelcome, itemsPanel, navFoot, screenHead, sharedScreen } from "./view";
+import { callScreen, datedText, firstWelcome, itemsPanel, navFoot, refundReceiptText, saleReceiptText, screenHead, sharedScreen } from "./view";
 import { trText } from "./i18n";
 import type { Command, Snapshot } from "./types";
 
@@ -83,18 +83,29 @@ describe("有人レジとセルフレジ", () => {
     expect(top).not.toContain("役割を交代しますか");
     expect(main(2, "floor")).toContain("休止中");
     expect(snap().registers.map((r) => r.kind)).toEqual(["attended", "self_service"]);
-    act({ type: "open_menu", register: 2, screen: "refund" });
-    expect(main(2, "counter")).toContain("お買い物のときの支払方法を選んでください");
-    act({ type: "open_menu", register: 2, screen: "refund", refund_to: "credit" });
-    expect(main(2, "counter")).toContain("クレジットカードに返金します");
-    act({ type: "open_menu", register: 2, screen: "refund", refund_to: "emoney" });
-    expect(main(2, "counter")).toContain("現金で返金します");
     act({ type: "open_menu", register: 2, screen: "swap" });
     expect(main(2, "counter")).toContain("レジ1と交代する");
     act({ type: "open_menu", register: 2, screen: null });
     expect(main(2, "floor")).not.toContain("休止中");
     act({ type: "scan", register: 1, side: "counter", code: "ST001" }, { type: "open_menu", register: 1, screen: "top" });
     expect(main(1, "counter")).not.toContain("役割の交代");
+  });
+
+  it("返品返金は、レシートの取引日時と伝票番号で取引を呼び出し、支払方法ごとの返し方を示す", () => {
+    const { act, main, snap } = store();
+    act(...selfPay, { type: "select_payment", register: 2, side: "floor", method: "credit" }, { type: "tap_emoney", register: 2, method: "credit" });
+    const rc = snap().registers[1].last_receipt!;
+    const receipt = saleReceiptText(2, rc);
+    for (const t of [datedText(rc.dated), `伝票番号　${rc.slip}`, "Janus"]) expect(receipt).toContain(t);
+    act({ type: "scan", register: 2, side: "counter", code: "ST001" }, { type: "open_menu", register: 2, screen: "refund" });
+    expect(main(2, "counter")).toContain("取引日時と伝票番号を入力してください");
+    act({ type: "find_sale", register: 2, dated: rc.dated, slip: rc.slip });
+    expect(main(2, "counter")).toContain("クレジットカードのお支払い：取引を取り消し");
+    act({ type: "refund", register: 2, password: "7777" });
+    const refund = refundReceiptText(snap().refund_receipt!);
+    expect(refund).toContain(`元のお取引　${datedText(rc.dated)}　${rc.slip}`);
+    expect(datedText("20261224")).toBe("2026/12/24");
+    expect(datedText("202612240709")).toBe("2026/12/24 07:09");
   });
 
   it("お客様に見せる新しい文言には英訳がある", () => {

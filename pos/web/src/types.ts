@@ -52,7 +52,7 @@ export type Cash = Array<[number, number]>;
 
 export type CashInKind = "deposit" | "changer_refill";
 
-export type CashOutKind = "refund" | "expense" | "emergency" | "pickup" | "changer_collect";
+export type CashOutKind = "expense" | "emergency" | "pickup" | "changer_collect";
 
 export type CatalogItem = { code: string, name: string, price: number, category: Category, category_label: string, age: number | null, legal_age: number | null, store_age: number | null, limit: number | null, tax_class: string, 
 /**
@@ -74,11 +74,7 @@ export type Command = { "type": "scan", register: number, side: Side, code: stri
 /**
  * 使うポイント数（how が amount のときだけ）
  */
-points?: number, } | { "type": "read_my_number", register: number, age: number, } | { "type": "answer_call", register: number, } | { "type": "swap_roles", register: number, with: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "logout", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "print_exchange_plan", register: number, unavailable?: Array<number>, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, 
-/**
- * セルフレジの返品返金：お買い物のときの支払方法
- */
-refund_to?: PaymentMethod, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_self_ff", owner_id: string, password: string, tab: FfTab, on: boolean, } | { "type": "set_self_tobacco", owner_id: string, password: string, on: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
+points?: number, } | { "type": "read_my_number", register: number, age: number, } | { "type": "answer_call", register: number, } | { "type": "swap_roles", register: number, with: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "logout", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "print_exchange_plan", register: number, unavailable?: Array<number>, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, } | { "type": "find_sale", register: number, dated: string, slip: string, } | { "type": "refund", register: number, password: string, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_self_ff", owner_id: string, password: string, tab: FfTab, on: boolean, } | { "type": "set_self_tobacco", owner_id: string, password: string, on: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
 
 export type Confiscated = { name: string, qty: number, };
 
@@ -196,9 +192,9 @@ export type FloorView = { phase: Phase, lines: Array<FloorLine>, coupons: Array<
 
 export type Menu = { screen: MenuScreen, exchange_to: number, 
 /**
- * セルフレジの返品返金：お買い物のときの支払方法。選ぶまでは返金できない（仕様 13）
+ * 返品返金：呼び出した取引（SaleRecord の番号）
  */
-refund_to: PaymentMethod | null, };
+refund_sale: number | null, };
 
 export type MenuScreen = "top" | "refund" | "emergency" | "deposit" | "expense" | "changer" | "journal" | "waste" | "ff_fresh" | "exchange_plan" | "swap";
 
@@ -312,7 +308,15 @@ points_used: number,
 /**
  * 付与・利用のあとのポイント残高（カードを読んでいなければなし）
  */
-point_balance: number | null, };
+point_balance: number | null, 
+/**
+ * 伝票番号（0〜9・A〜Z の 4 桁）。返品返金のとき、取引日時と合わせて取引を呼び出す
+ */
+slip: string, 
+/**
+ * 取引日時（年月日時分の 12 桁）
+ */
+dated: string, };
 
 /**
  * 通常のお買い物でレシート（金銭の受取書）に収入印紙が要るとき。
@@ -323,6 +327,11 @@ export type ReceiptStamp = { stamp: number,
  * 印紙税の判定に使う税抜の金額
  */
 base: number, };
+
+/**
+ * 最後に出した返品レシート
+ */
+export type RefundReceipt = { slip: string, dated: string, register: number, staff: string, sale: SaleRecord, };
 
 export type RegisterKind = "attended" | "self_service";
 
@@ -347,6 +356,10 @@ emergency_log: EmergencyLog | null, active_side: Side | null, lamp: boolean, cal
  * スタッフがログインしていないレジの、まだ応答のない呼び出し。種類を問わず、最下段に呼び出し中の案内を出す
  */
 waiting_calls: Array<CallKind>, kind: RegisterKind, kind_label: string, outlet: number, outlet_detail: Array<[number, number]>, menu: Menu | null, 
+/**
+ * 返品返金で呼び出した取引
+ */
+refund_sale: SaleRecord | null, 
 /**
  * 明細画面で何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
  */
@@ -392,6 +405,27 @@ export type RuleChange = { at: number, by: string, change: string, };
 
 export type RuleTarget = { "kind": "category", category: Category, } | { "kind": "product", code: string, };
 
+export type SaleItem = { name: string, qty: number, };
+
+/**
+ * 支払方法ごとの支払額（お釣りは除く。ポイント利用は points_used に持つ）
+ */
+export type SalePart = { method: PaymentMethod, amount: number, };
+
+export type SaleRecord = { no: number, 
+/**
+ * 伝票番号
+ */
+slip: string, 
+/**
+ * 取引日時（年月日時分の 12 桁）
+ */
+dated: string, register: number, total: number, items: Array<SaleItem>, parts: Array<SalePart>, point_card: string | null, points_used: number, points_earned: number, 
+/**
+ * 返品返金が済んでいれば、その返品レシートの伝票番号
+ */
+refund_slip: string | null, };
+
 export type ShortChoice = "cancel" | "cash" | "cash_confirmed" | "charge";
 
 export type Side = "counter" | "floor";
@@ -409,6 +443,10 @@ ff_batches: Array<FfBatchView>, nav: Array<NavButtonView>, bell_loss: number, ac
  * 最後にレシートに出した両替の段取り
  */
 exchange_plan: PrintedPlan | null, 
+/**
+ * 最後に出した返品レシート
+ */
+refund_receipt: RefundReceipt | null, 
 /**
  * 釣銭機の在高の目安（ニアエンプティ・ニアフル）
  */

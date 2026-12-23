@@ -15,10 +15,11 @@ use crate::cash::{Cash, Drawer};
 use crate::catalog::{self, FfTab, COUPONS};
 use crate::parcel::{Parcel, Pickup};
 use crate::rng::Rng;
+use crate::sale::SaleRecord;
 use crate::tax::{Rounding, TaxClass, TaxSettings};
 
 /// 保存の形式。既定の販売規則（年齢制限・個数制限）や商品を変えたら上げ、古い保存を捨てて新しい既定値で始める
-pub const SCHEMA: u32 = 9;
+pub const SCHEMA: u32 = 10;
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -48,6 +49,8 @@ struct Saved {
     ff_batches: Vec<SavedBatch>,
     audit: Vec<SavedAudit>,
     receipts: u32,
+    clock: u64,
+    sales: Vec<SaleRecord>,
     emoney_balance: u32,
     /// ポイントカードの残高（なければシミュレーターの初期値）
     #[serde(default)]
@@ -200,6 +203,8 @@ struct SavedReceipt {
     points_used: u32,
     #[serde(default)]
     point_balance: Option<u32>,
+    slip: String,
+    dated: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -237,6 +242,7 @@ struct SavedTxn {
     inserted: Cash,
     inserted_at: u64,
     prepaid: u32,
+    points_spent: u32,
     prepaid_method: Option<PaymentMethod>,
     emoney_short: bool,
     emoney_partial: bool,
@@ -383,6 +389,7 @@ impl SavedTxn {
             inserted: t.inserted.clone(),
             inserted_at: t.inserted_at,
             prepaid: t.prepaid,
+            points_spent: t.points_spent,
             prepaid_method: t.prepaid_method,
             emoney_short: t.emoney_short,
             emoney_partial: t.emoney_partial,
@@ -433,6 +440,7 @@ impl SavedTxn {
             inserted: self.inserted,
             inserted_at: self.inserted_at,
             prepaid: self.prepaid,
+            points_spent: self.points_spent,
             prepaid_method: self.prepaid_method,
             emoney_short: self.emoney_short,
             emoney_partial: self.emoney_partial,
@@ -471,6 +479,8 @@ impl SavedRegister {
                 points: rc.points,
                 points_used: rc.points_used,
                 point_balance: rc.point_balance,
+                slip: rc.slip.clone(),
+                dated: rc.dated.clone(),
             }),
             bill_handover: r.bill_handover,
             parcel_handover: r.parcel_handover,
@@ -545,6 +555,8 @@ impl SavedRegister {
                 points: rc.points,
                 points_used: rc.points_used,
                 point_balance: rc.point_balance,
+                slip: rc.slip,
+                dated: rc.dated,
             }),
             bill_handover: self.bill_handover,
             parcel_handover: self.parcel_handover,
@@ -687,6 +699,8 @@ impl Store {
                 })
                 .collect(),
             receipts: self.receipts,
+            clock: self.clock,
+            sales: self.sales.clone(),
             emoney_balance: self.emoney_balance,
             point_balances: Some(self.point_balances.clone()),
             ticket_queue: self.ticket_queue.iter().copied().collect(),
@@ -819,6 +833,9 @@ impl Store {
             rung_presses: 0,
             reminds: 0,
             receipts: s.receipts,
+            clock: s.clock,
+            sales: s.sales,
+            refunded: None,
             emoney_balance: s.emoney_balance,
             point_balances: s
                 .point_balances

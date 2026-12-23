@@ -83,7 +83,6 @@ pub enum Action {
     ConfirmPointCard,
     ChooseAgeCheck,
     EarlyAgeCheck,
-    CheckId,
     CheckBill,
     AffixStamp,
     AffixReceiptStamp,
@@ -116,7 +115,6 @@ pub const ACTIONS: &[Action] = &[
     Action::ConfirmPointCard,
     Action::ChooseAgeCheck,
     Action::EarlyAgeCheck,
-    Action::CheckId,
     Action::CheckBill,
     Action::AffixStamp,
     Action::AffixReceiptStamp,
@@ -194,7 +192,7 @@ impl Context {
         } else if self.age_choice_pending {
             Some("スタッフが年齢確認をするか選んでいません")
         } else if self.id_pending {
-            Some("スタッフが身分証の生年月日を入力していません")
+            Some("マイナンバーカードでの年齢確認が済んでいません")
         } else if self.point_pending {
             Some(POINT_UNCONFIRMED)
         } else if self.coupon_unmatched {
@@ -270,7 +268,6 @@ pub fn is_counter_only(action: Action) -> bool {
         action,
         Action::ChooseAgeCheck
             | Action::EarlyAgeCheck
-            | Action::CheckId
             | Action::CheckBill
             | Action::AffixStamp
             | Action::AffixReceiptStamp
@@ -309,12 +306,6 @@ fn early_age_check(c: &Context) -> Result<(), Denial> {
         c.age_unchecked || c.age_early,
         "年齢確認の済んでいない商品はありません",
     )
-}
-
-fn check_id(c: &Context) -> Result<(), Denial> {
-    require(c.phase == Phase::Paying || c.age_early, "お会計前です")?;
-    require(!c.age_choice_pending, "先に年齢確認をするか選んでください")?;
-    require(c.id_pending, "生年月日の入力は不要です")
 }
 
 fn confirm_point(c: &Context) -> Result<(), Denial> {
@@ -468,7 +459,6 @@ fn attended(action: Action, c: &Context) -> Result<(), Denial> {
         Action::ConfirmPointCard => confirm_point(c),
         Action::ChooseAgeCheck => choose_age_check(c),
         Action::EarlyAgeCheck => early_age_check(c),
-        Action::CheckId => check_id(c),
         Action::CheckBill => check_bill(c),
         Action::AffixStamp => affix_stamp(c),
         Action::AffixReceiptStamp => affix_receipt_stamp(c),
@@ -514,7 +504,6 @@ fn self_service(action: Action, c: &Context) -> Result<(), Denial> {
         | Action::ParcelNext
         | Action::ChooseAgeCheck
         | Action::EarlyAgeCheck
-        | Action::CheckId
         | Action::CheckBill
         | Action::AffixStamp
         | Action::AffixReceiptStamp

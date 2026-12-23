@@ -42,6 +42,7 @@ struct Saved {
     calls: SavedCalls,
     age_rules: SavedAgeRules,
     self_ff: Vec<FfTab>,
+    self_tobacco: bool,
     tax: SavedTax,
     auth: [Guard; 2],
     ff_batches: Vec<SavedBatch>,
@@ -222,7 +223,7 @@ struct SavedTxn {
     age_method: Option<AgeMethod>,
     verified_age: Option<u8>,
     #[serde(default)]
-    age_done: Vec<(u8, bool)>,
+    age_done: Vec<u8>,
     #[serde(default)]
     age_early: bool,
     confiscated: Vec<(String, u32)>,
@@ -648,6 +649,7 @@ impl Store {
                 raised: self.calls.raised,
             },
             self_ff: self.self_ff.clone(),
+            self_tobacco: self.self_tobacco,
             age_rules: SavedAgeRules {
                 rules: self.age_rules.rules.clone(),
                 history: self.age_rules.history.clone(),
@@ -779,6 +781,7 @@ impl Store {
                 raised: s.calls.raised,
             },
             self_ff: s.self_ff,
+            self_tobacco: s.self_tobacco,
             age_rules: AgeRules {
                 rules: s.age_rules.rules,
                 history: s.age_rules.history,

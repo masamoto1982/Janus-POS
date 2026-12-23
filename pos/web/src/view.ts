@@ -189,10 +189,6 @@ function changeDue(side: Side, amount: number, tendered: number): string {
   return `<div class="thanks"><div class="big">${msg}</div>${tendered ? `<p class="small">お預かり ${yen(tendered)}</p>` : ""}</div>`;
 }
 
-export function isoDate(t: Date): string {
-  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
-}
-
 function idCard(reg: number, age: number, v: CounterView, a: (n: Action) => Gate): string {
   const choose = (idCheck: boolean, label: string, cls = "") =>
     btn(label, { type: "choose_age_check", register: reg, side: "counter", id_check: idCheck }, a("choose_age_check"), cls);
@@ -202,14 +198,8 @@ function idCard(reg: number, age: number, v: CounterView, a: (n: Action) => Gate
         <div class="point-choices">${choose(true, "する", "primary")}</div>
       </div>${skipCorner({ type: "choose_age_check", register: reg, side: "counter", id_check: false }, a("choose_age_check"))}`;
   }
-  const st = a("check_id");
-  // 法令の年齢制限（酒・たばこ）は免許証・マイナンバーカード、店舗が任意で決めた年齢制限だけなら学生証など顔写真付きの身分証も可。
-  // デジタル身分証は偽造が容易なので、どちらでも認めない
-  // 外国人の在留カード・特別永住者証明書・パスポートは法令の年確でも認める
-  const ids = v.age_official_id ? "運転免許証またはマイナンバーカードで確認してください<br>在留カード・特別永住者証明書・パスポートも可" : "学生証など顔写真付きの身分証で確認できます<br>デジタル身分証は不可";
-  return `<div class="point-screen id-entry">
-      ${msg("身分証の生年月日を入力してください", ids)}
-      ${padField(reg, "counter", "birth", padValue.get(padValueKey(reg, "birth")) ?? "", "例 19821002", "身分証の生年月日（西暦8桁）", undefined, "birth-field", st)}
+  return `<div class="point-screen">
+      ${msg("マイナンバーカードをお願いしてください", `お客様が${device("決済端末")}にかざすと、年齢を確かめます`)}
     </div>${skipCorner({ type: "choose_age_check", register: reg, side: "counter", id_check: false }, a("choose_age_check"))}`;
 }
 
@@ -333,7 +323,7 @@ function passedCard(reg: number, side: Side, v: CounterView): string {
   const next = `<div class="point-choices">${btn("次へ", { type: "dismiss_passed", register: reg }, { allowed: true, reason: null }, "primary")}</div>`;
   if (p.kind === "age")
     return side === "counter"
-      ? `<div class="point-screen passed">${mark}${msg(`${p.age}歳以上であることを確認しました`, "身分証をお返しください")}${next}</div>`
+      ? `<div class="point-screen passed">${mark}${msg(`${p.age}歳以上であることを確認しました`)}${next}</div>`
       : `<div class="point-screen passed">${mark}${msg("年齢確認が完了しました", "ご協力ありがとうございました")}</div>`;
   // FF はスタッフが取り仕切るので、売り場側には出さない
   if (side !== "counter") return "";
@@ -743,7 +733,7 @@ export function qtyPopup(r: RegisterView, side: Side): string {
     </div>`;
 }
 
-export type PadTarget = "pcm" | "pkg" | "post" | "birth" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn";
+export type PadTarget = "pcm" | "pkg" | "post" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn";
 /** error：テンキーの「決定」で送った入力が受け付けられなかった理由。テンキーを開いたまま表示し、次のキーで消す */
 export type PadEntry = { target: PadTarget; line?: number; digits: string; error?: string };
 export const padEntry = new Map<string, PadEntry>();
@@ -753,7 +743,6 @@ export const PAD: Record<PadTarget, { title: string; unit: string; max: number; 
   pcm: { title: "三辺の長さの合計", unit: "cm", max: 3 },
   pkg: { title: "荷物の重さ", unit: "kg", max: 3, decimal: true },
   post: { title: "お届け先の郵便番号（7桁）", unit: "", max: 7, code: true },
-  birth: { title: "身分証の生年月日（西暦8桁）", unit: "", max: 8, code: true },
   ffv: { title: "お渡し数", unit: "", max: 3, code: true },
   tkh: { title: "お渡し枚数", unit: "枚", max: 3, code: true },
   tkr: { title: "受け取り枚数", unit: "枚", max: 3, code: true },
@@ -882,24 +871,12 @@ function swapScreen(r: RegisterView, snap: Snapshot): string {
       <div class="back-foot counter-only">${btn("バック", { type: "cancel_swap", register: r.id }, undefined, "md ghost back-btn")}</div>`);
 }
 
-/** 外国人の身分証（法令の年確でも認める）。並べると日本人にも外国人にも冗長なので、日本語の案内の下に英語で添える。
- *  店舗が任意で決めた年確（花火など）には添えない：日本語を介さない外国人の小中高生が買うのはまれ */
-const FOREIGN_IDS = `<span lang="en" data-i18n-skip>Also OK: Residence Card, Special Permanent Resident Certificate, Passport</span>`;
+/** 売り場側の年齢確認（有人レジで「する」を選んだとき、セルフレジでたばこを買うとき）。お客様がマイナンバーカードを決済端末にかざす */
+const myNumberNote = (v: CounterView, extra = ""): string =>
+  `<div class="point-screen pair-note">${msg("マイナンバーカードをかざしてください", `${device("決済端末")}で、${v.required_age}歳以上であることを確かめます<br>個人情報は保存しません${extra}`)}</div>`;
 
-/** 年確のあいだの売り場側。スタッフが「する」を選んだら身分証の提示をお願いし、
- *  スタッフが生年月日を打ち始めたら（テンキーを開いたら）判定中であることと、個人情報を残さないことを伝える */
-function ageNote(reg: number, v: CounterView): string {
-  if (!v.id_pending) return pairNote("年齢確認が必要な商品が含まれています");
-  const typing = padEntry.get(`${reg}:counter`)?.target === "birth" || !!padValue.get(padValueKey(reg, "birth"));
-  return typing
-    ? pairNote("生年月日から年齢を判定しています", "端末は個人情報を保存しません")
-    : `<div class="point-screen pair-note">${msg(
-        "年齢確認が必要な商品が含まれています",
-        v.age_official_id
-          ? `免許証またはマイナンバーカードの提示をお願いいたします<br>${FOREIGN_IDS}`
-          : "学生証など顔写真付きの身分証の提示をお願いいたします<br>デジタル身分証はご利用いただけません",
-      )}</div>`;
-}
+/** 年確のあいだの売り場側 */
+const ageNote = (v: CounterView): string => (v.id_pending ? myNumberNote(v) : pairNote("年齢確認が必要な商品が含まれています"));
 
 function ageStep(reg: number, v: CounterView, side: Side, a: (n: Action) => Gate): string {
   const age = v.required_age;
@@ -1056,12 +1033,12 @@ function welcomeBand(r: RegisterView, side: Side, emoney: Gate, emoneyRo: boolea
   return `<div class="reg-top welcome-band"><div class="band-row" data-law>${lang}${bell ? `<span class="bell-slot">${bell}</span>` : ""}${money}</div></div>`;
 }
 
-export function welcome(r: RegisterView, side: Side, emoney?: Gate): string {
+export function welcome(r: RegisterView, side: Side, emoney?: Gate, tobacco = false): string {
   const reg = r.id;
   const on = scanGuide.get(`${reg}:${side}`);
   const guide = GUIDES.find(([k]) => k === on);
   return `<div class="welcome${emoney ? " scan-welcome" : ""}">
-      ${msg("バーコードをスキャンしてください", "現金・お酒・たばこ・公共料金・宅配便は有人レジで承ります")}
+      ${msg("バーコードをスキャンしてください", tobacco ? "現金・お酒・公共料金・宅配便は有人レジで承ります" : "現金・お酒・たばこ・公共料金・宅配便は有人レジで承ります")}
       <div class="guide-row" data-law>${GUIDES.map(([k, label]) => `<button type="button" class="guide-btn ${k === on ? "on" : ""}" data-guide="${reg}:${side}:${k}">${label}</button>`).join("")}</div>
       ${guide ? `<p class="guide">${guide[2]}</p>` : ""}
     </div>`;
@@ -1245,7 +1222,7 @@ export function attendedScreen(r: RegisterView, side: Side = r.active_side ?? "c
   if (paying && slips && v.stamp_pending)
     return screen(side === "counter" ? stampVerifyScreen(reg, side, v.bills, a("affix_stamp"), false) : billNote(slips, "スタッフが領収証に収入印紙を貼り付けています"));
   if (paying && slips) return screen(side === "floor" ? billPayCard(slips) : billNote(slips, "お客様に受付点数、合計金額をお伝えください"));
-  if (agePending) return screen(side === "counter" ? pay : ageNote(reg, v));
+  if (agePending) return screen(side === "counter" ? pay : ageNote(v));
   // 回収イベント・照合の済んだ案内は、それぞれのボタン（回収しました・次へ）だけで閉じる（バックで登録画面に戻っても同じ案内が残るだけなので出さない）
   const held = firstOf([confiscatedCard(reg, side, v), passedCard(reg, side, v), side === "counter" ? ffCollectCard(reg, v) : ffReturnCard(v)]);
   if (held) return `${top}${confirm(held)}`;
@@ -1388,7 +1365,7 @@ const ON_SCREEN: RegExp[] = [
   /^スタッフが公共料金の内容を確認していません$/,
   /^収入印紙の貼り付けが確認できていません$/,
   /^スタッフが年齢確認をするか選んでいません$/,
-  /^スタッフが身分証の生年月日を入力していません$/,
+  /^マイナンバーカードでの年齢確認が済んでいません$/,
   /^ポイントカードの確認が済んでいません$/,
   /^適用先のないクーポンがあります\n/,
   /^FF のお渡し照合が済んでいません$/,
@@ -1484,7 +1461,7 @@ export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): strin
   if (r.waiting_calls.length && side === "counter") return callScreen(r);
   if (r.waiting_calls.length && side === "floor" && r.bell_dead) return bellDeadScreen();
   if (!r.menu && (r.emoney || r.emoney_short !== null || r.emoney_partial !== null)) return confirm(emoneyScreen(r, side));
-  return r.kind === "attended" ? attendedScreen(r, side, snap) : selfServiceScreen(r, side);
+  return r.kind === "attended" ? attendedScreen(r, side, snap) : selfServiceScreen(r, side, snap.self_tobacco);
 }
 
 function emoneyScreen(r: RegisterView, side: Side): string {
@@ -2090,7 +2067,7 @@ export function emergencyEndReceiptText(snap: Snapshot, reg: number, log: { star
   return out.join("\n");
 }
 
-export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ?? "floor"): string {
+export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ?? "floor", tobacco = false): string {
   const c: FloorView = r.floor;
   const reg = r.id;
   const a = (n: Action) => find(c.actions, n);
@@ -2123,7 +2100,7 @@ export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ??
   );
 
   if (!c.lines.length && !c.coupons.length && !c.point_card) cancelAsk.delete(reg);
-  if (!c.lines.length && !c.coupons.length && !c.point_card && !c.returned.length && !zeroDone.has(`${reg}:${side}`)) return `${welcomeBand(r, side, a("emoney"), false)}${welcome(r, side, a("emoney"))}`;
+  if (!c.lines.length && !c.coupons.length && !c.point_card && !c.returned.length && !r.counter.confiscated.length && !zeroDone.has(`${reg}:${side}`)) return `${welcomeBand(r, side, a("emoney"), false)}${welcome(r, side, a("emoney"), tobacco)}`;
   const back = c.phase === "paying" ? backFoot(reg, side, a("back_to_registering")) : "";
   const screen = (body: string) => `${top}${confirm(body + (cancelAsk.has(reg) ? "" : back))}`;
   if (cancelAsk.has(reg)) return screen(cancelScreen(r, side, c));
@@ -2132,6 +2109,8 @@ export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ??
   const cancelling = couponCancelTarget(reg, side, c.coupons);
   if (cancelling) return `${top}${confirm(couponCancelScreen(reg, side, c.lines.find((l) => l.id === cancelling[0].line_id)?.name ?? "", cancelling, a("remove_coupon")))}`;
   const card = firstOf([
+    selfConfiscatedCard(reg, r.counter),
+    r.counter.id_pending ? myNumberNote(r.counter, `<br>${esc("たばこを取り消すときは「バック」を押してください")}`) : "",
     c.coupon_unmatched ? unmatchedCard(reg, side, c.coupons, a("remove_coupon")) : "",
     returnedCard(reg, side, c.returned, true),
   ]);
@@ -2273,7 +2252,7 @@ const RULES_TABS: { id: RulesTab; label: string; note: string }[] = [
   {
     id: "self",
     label: "セルフレジ",
-    note: "セルフレジで売るFFを選びます<br>お客様がご自分でお取りになれる什器に並べたものだけ「扱う」にしてください",
+    note: "セルフレジで売る商品を選びます<br>お客様がご自分でお取りになれる什器に並べたものだけ「扱う」にしてください<br>たばこは、お会計のときにお客様がマイナンバーカードをかざして年齢を確かめます",
   },
   // Bell の鳴動は独立した「Bell の設定」から設定のタブに移した（user 2026-11-24）
   {
@@ -2360,13 +2339,13 @@ function taxPanel(s: Snapshot): string {
     <table class="lines rules"><thead><tr><th>商品</th><th>税区分</th></tr></thead><tbody>${products}</tbody></table>`;
 }
 
-/** セルフレジで扱う FF のタブ（仕様 14.4） */
+/** セルフレジで扱う FF のタブとたばこ（仕様 14.4） */
 function selfRows(s: Snapshot): string {
   const tabs = s.nav.find((b) => b.key === "ff")?.tabs ?? [];
   const opt = (on: boolean, cur: boolean, label: string) => `<option value="${on ? "on" : ""}" ${on === cur ? "selected" : ""}>${label}</option>`;
-  return tabs
-    .map((t) => `<tr><td>${esc(t.label)}</td><td><select data-self-ff="${esc(t.key)}" aria-label="セルフレジの${esc(t.label)}">${opt(false, t.self_service, "扱わない")}${opt(true, t.self_service, "扱う")}</select></td></tr>`)
-    .join("");
+  const row = (key: string, label: string, on: boolean) =>
+    `<tr><td>${esc(label)}</td><td><select data-self-goods="${esc(key)}" aria-label="セルフレジの${esc(label)}">${opt(false, on, "扱わない")}${opt(true, on, "扱う")}</select></td></tr>`;
+  return tabs.map((t) => row(t.key, t.label, t.self_service)).join("") + row("tobacco", "たばこ", s.self_tobacco);
 }
 
 export function ownerPanel(s: Snapshot, tab: RulesTab): string {
@@ -2377,7 +2356,7 @@ export function ownerPanel(s: Snapshot, tab: RulesTab): string {
       : cur.id === "limit"
         ? `<table class="lines rules"><thead><tr><th>商品</th><th>販売個数</th></tr></thead><tbody>${shelfRows(s, 2, (p) => `<tr><td>${esc(p.name)}</td><td>${limitSelect(p)}</td></tr>`)}</tbody></table>`
         : cur.id === "self"
-          ? `<table class="lines rules"><thead><tr><th>FF</th><th>セルフレジ</th></tr></thead><tbody>${selfRows(s)}</tbody></table>`
+          ? `<table class="lines rules"><thead><tr><th>商品</th><th>セルフレジ</th></tr></thead><tbody>${selfRows(s)}</tbody></table>`
         : cur.id === "bell"
           ? `<div class="bell-settings">${bellSettings(s)}</div>`
           : taxPanel(s);
@@ -2476,6 +2455,12 @@ const itemRank = (code: string) => {
   return i < 0 ? -1 : i;
 };
 
+/** セルフレジ：年齢によりお売りできないたばこを、お会計から外した */
+const selfConfiscatedCard = (reg: number, v: CounterView): string =>
+  v.confiscated.length
+    ? collectScreen("年齢制限によりお売りできない商品があります", v.confiscated, "お会計から外しました、商品は元の場所にお戻しください", btn("次へ", { type: "dismiss_confiscated", register: reg }, { allowed: true, reason: null }, "primary"))
+    : "";
+
 /** スタッフがログインしている有人レジでだけ扱えるカテゴリ（たばこ・切手・金券）。
  *  どのレジにもスタッフがいないあいだは選ぶ画面の Item でグレーアウトする */
 const STAFF_ONLY_SHELF = ["tobacco", "stamp", "voucher"];
@@ -2497,7 +2482,7 @@ export function shelfPanel(s: Snapshot, extra = ""): string {
           :
             PARCEL_CODES.includes(p.code)
             ? item(p.code, p.name.split(" ")[0], esc(p.name.split(" ")[1] ?? ""))
-            : STAFF_ONLY_SHELF.includes(p.category) && !anyStaffed
+            : STAFF_ONLY_SHELF.includes(p.category) && !anyStaffed && !(p.category === "tobacco" && s.self_tobacco)
               ? item(p.code, ITEM_LABEL[p.code]?.[0] ?? p.name, ITEM_LABEL[p.code] ? ITEM_LABEL[p.code][1] : `${yen(p.price)}${p.age ? ` ・<b>年確${p.age}</b>` : ""}${p.limit ? ` ・<b>限定${p.limit}</b>` : ""}`, "off", p.code === "4910000000090" ? `トレーディングカード、${STAFF_ONLY_OFF}` : STAFF_ONLY_OFF)
               : item(
                 p.code,
@@ -2545,6 +2530,8 @@ const WALLET_PURPOSE: Record<string, string> = {
   CP0002: "サンドイッチ50円引きの割引券、明細に値引きが付くことを確かめる",
   "pay:qr": "バーコード決済、選んだ支払方法と違うものは受け付けないことを確かめる",
   "pay:credit": "クレジットカード、選んだ支払方法と違うものは受け付けないことを確かめる",
+  "id:35": "35歳のお客様のマイナンバーカード、年齢確認が済むことを確かめる",
+  "id:19": "19歳のお客様のマイナンバーカード、酒・たばこがお会計から外れることを確かめる",
   "pay:emoney": "電子マネー、残高不足のときの案内や現金との併用、チャージ・残高照会を確かめる",
 };
 
@@ -2571,13 +2558,14 @@ export function walletPanel(emoneyBalance: number): string {
     item("PC12345678", "ポイントカード", "", "card", WALLET_PURPOSE.PC12345678),
     item("PC87654321", "ポイントアプリ", "", "card", WALLET_PURPOSE.PC87654321),
   ];
+  const ids = [walletItem("id:35", "マイナンバーカード", "35歳", "card"), walletItem("id:19", "マイナンバーカード", "19歳", "card")];
   const row = (xs: string[], cls = "") => `<div class="items${cls}">${xs.join("")}</div>`;
-  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points].map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
+  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points, ids].map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
 }
 
 export function sideOf(cmd: Command): "counter" | "floor" | "store" {
   if ("side" in cmd && cmd.side) return cmd.side;
-  if (["insert_cash", "tap_emoney", "call_staff"].includes(cmd.type)) return "floor";
+  if (["insert_cash", "tap_emoney", "read_my_number", "call_staff"].includes(cmd.type)) return "floor";
   if ("register" in cmd) return "counter";
   return "store";
 }

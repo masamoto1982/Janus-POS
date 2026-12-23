@@ -271,8 +271,8 @@ button {
 /* レジ画面の中のボタンは、大きさを指定していなければ極小ボタンの白銀比の 2 倍（user 2026-11-17）。
    行の高さは文字の高さそのもの・上下の余白なし。大きさを決めている規則（クラス付き）が優先する。
    入力フォーム（数字を打つ欄）はボタンではないので除く */
-:where(.screen) button:where(:not(.pad-field, .birth-field, .ffv-input)) { box-sizing: border-box; width: calc(var(--btn-sm-w) * 2); height: var(--btn-sm-h); padding: 0 var(--s15, 2px); line-height: 1; }
-:where(.screen) button:where(.pad-field, .birth-field, .ffv-input) { line-height: 1; }
+:where(.screen) button:where(:not(.pad-field, .ffv-input)) { box-sizing: border-box; width: calc(var(--btn-sm-w) * 2); height: var(--btn-sm-h); padding: 0 var(--s15, 2px); line-height: 1; }
+:where(.screen) button:where(.pad-field, .ffv-input) { line-height: 1; }
 /* 入力フォーム・セレクタの大きさはボタンと同じ理屈（user 2026-11-20、law.ts fitForms）：高さはボタンの四段から選び、
    文字＝高さ÷2、幅＝文字（いちばん長く打ったときの見本 data-fit か入力例）＋左右の余白 高さ÷4＋枠、一文字差は同じ幅。
    ここで決めるのは高さの段だけ。指定がなければ小（W/16） */
@@ -653,9 +653,9 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .parcel-fields { display: flex; flex-wrap: wrap; gap: var(--s11, 8px) var(--s9, 16px); justify-content: center; }
 .parcel-fields label { display: flex; align-items: center; gap: var(--s11, 8px); font-size: var(--text-sm); }
 .points-amount { align-items: center; }
-/* 案内画面の入力フォーム（宅配便の長さ・重さ・郵便番号、年確の生年月日、チケット枚数・ポイント数・取り消す枚数）は
+/* 案内画面の入力フォーム（宅配便の長さ・重さ・郵便番号、チケット枚数・ポイント数・取り消す枚数）は
    打ち込む数字が大テキストなので高さは大（W/11.3＝大テキストの 2 倍、user 2026-11-20）。幅は law.ts fitForms */
-.screen :is(.parcel-fields, .parcel-entry, .id-entry) button.pad-field { height: var(--btn-h); }
+.screen :is(.parcel-fields, .parcel-entry) button.pad-field { height: var(--btn-h); }
 .parcel-entry p, .parcel-ask p { margin: 0; }
 .parcel-no { margin-right: var(--s11, 8px); }
 .parcel-fee { margin-left: var(--s11, 8px); }

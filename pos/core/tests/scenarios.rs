@@ -2050,9 +2050,13 @@ fn store_menu_cannot_open_during_a_transaction() {
     assert_eq!(reg(&s, 1).counter.state, StaffState::Absent);
 }
 
-/// 仕様 9：生年月日を入力し、販売できない商品は回収する
+fn my_number(register: u8, age: u8) -> Value {
+    json!({"type":"read_my_number","register":register,"age":age})
+}
+
+/// 仕様 9：「する」を選ぶとマイナンバーカードで年齢を確かめ、販売できない商品は回収する
 #[test]
-fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
+fn staff_choose_the_my_number_check_and_unsellable_items_are_confiscated() {
     let mut s = Store::new(1, 1, 1, 1);
     ok(
         &mut s,
@@ -2070,8 +2074,7 @@ fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
     advance(&mut s, 1_000);
     let v = reg(&s, 1);
     assert!(v.counter.age_choice_pending);
-    let birth = |b: &str| json!({"type":"check_id","register":1,"birth":b,"today":"2026-10-19"});
-    assert!(run(&mut s, birth("20070501")).is_err());
+    assert!(run(&mut s, my_number(1, 19)).is_err(), "「する」を選ぶ前");
     assert!(run(
         &mut s,
         json!({"type":"choose_age_check","register":1,"side":"floor","id_check":true})
@@ -2085,8 +2088,7 @@ fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
     assert!(v.counter.id_pending && !v.counter.age_choice_pending);
     let cash = json!({"type":"insert_cash","register":1,"denomination":1000,"count":1});
     assert!(run(&mut s, cash.clone()).is_err());
-    assert!(run(&mut s, birth("20270101")).is_err());
-    let msg = run(&mut s, birth("20070501")).unwrap().unwrap();
+    let msg = run(&mut s, my_number(1, 19)).unwrap().unwrap();
     assert!(msg.contains("19歳") && msg.contains("アルコール"), "{msg}");
     let v = reg(&s, 1);
     let codes: Vec<&str> = v.counter.lines.iter().map(|l| l.line.code).collect();
@@ -2103,18 +2105,6 @@ fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
         json!({"type":"select_payment","register":1,"side":"counter","method":"cash"}),
     );
     ok(&mut s, cash);
-}
-
-/// 仕様 9：年齢は誕生日の当日に加算する
-#[test]
-fn age_counts_the_birthday() {
-    use janus_pos_core::store::age_on;
-    assert_eq!(age_on("20061019", "2026-10-19"), Ok(20));
-    assert_eq!(age_on("20061020", "2026-10-19"), Ok(19));
-    assert_eq!(age_on("19821002", "2026-10-19"), Ok(44));
-    for bad in ["2006/10/19", "20070231", "570102", "S57.10.2", "2006101"] {
-        assert!(age_on(bad, "2026-10-19").is_err(), "{bad}");
-    }
 }
 
 /// 仕様 5.4：クーポンは対象商品がいつ登録されても効く
@@ -3350,10 +3340,7 @@ fn staff_can_check_age_early_and_new_age_goods_need_it_again() {
         &mut s,
         json!({"type":"choose_age_check","register":1,"id_check":true}),
     );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20100101","today":"2026-11-09"}),
-    );
+    ok(&mut s, my_number(1, 16));
     let v = reg(&s, 1);
     assert!(!v.counter.age_early);
     assert_eq!(v.counter.lines.len(), 1, "beer is removed early");
@@ -4446,10 +4433,7 @@ fn passing_age_or_ff_check_is_shown_until_staff_moves_on() {
         json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
     );
     assert_eq!(reg(&s, 1).counter.passed, None);
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"19900101","today":"2026-11-14"}),
-    );
+    ok(&mut s, my_number(1, 36));
     assert_eq!(reg(&s, 1).counter.passed, Some(Passed::Age { age: 20 }));
     ok(&mut s, json!({"type":"dismiss_passed","register":1}));
     assert_eq!(reg(&s, 1).counter.passed, None);
@@ -4467,10 +4451,7 @@ fn passing_age_or_ff_check_is_shown_until_staff_moves_on() {
         &mut s,
         json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
     );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20100101","today":"2026-11-14"}),
-    );
+    ok(&mut s, my_number(1, 16));
     let v = reg(&s, 1);
     assert_eq!(v.counter.passed, None);
     assert_eq!(v.counter.confiscated.len(), 1);
@@ -4493,36 +4474,6 @@ fn passing_age_or_ff_check_is_shown_until_staff_moves_on() {
         json!({"type":"check_ff","register":1,"side":"counter","line_id":ff,"handed":2}),
     );
     assert_eq!(reg(&s, 1).counter.passed, Some(Passed::Handover));
-}
-
-/// 仕様 9：店舗の年齢制限は顔写真付きの身分証、法令の年齢制限は公的な身分証
-#[test]
-fn store_set_age_limits_accept_photo_ids_but_legal_ones_need_official_ids() {
-    const FIREWORKS: &str = "4910000000076";
-    let mut s = Store::new(1, 1, 1, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert!(
-        !reg(&s, 1).counter.age_official_id,
-        "fireworks is a store rule"
-    );
-    ok(
-        &mut s,
-        json!({"type":"back_to_registering","register":1,"side":"counter"}),
-    );
-    scan(&mut s, 1, "counter", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert!(
-        reg(&s, 1).counter.age_official_id,
-        "alcohol is a legal rule"
-    );
 }
 
 /// 仕様 15.3：受け付けなかった操作は理由を返し、続く操作は妨げない（ソフトドリンクの後の荷物の伝票）（B-2）
@@ -4627,129 +4578,32 @@ fn idle_countdown_is_frozen_for_a_self_service_call() {
     );
 }
 
-/// 仕様 9：学生証など（店舗の年齢制限だけの年確）で確かめた年齢は、同じ年齢の法令の商品（酒・たばこ）には使わない
+/// 仕様 9：最も高い年齢を一度確かめれば、低い年齢の商品も済む。届かない商品だけを取り除く
 #[test]
-fn an_age_confirmed_with_a_student_id_does_not_cover_alcohol_or_tobacco() {
+fn one_check_covers_every_age_and_removes_only_what_is_too_high() {
     const FIREWORKS: &str = "4910000000076";
-    // 登録の途中で年確を始め、身分証の生年月日（2000年生まれ＝26歳）で確かめる
-    let id_check = |s: &mut Store| {
+    let buy = |age: u8| {
+        let mut s = Store::new(1, 1, 1, 1);
+        login(&mut s, 1);
+        scan(&mut s, 1, "counter", TOBACCO);
+        scan(&mut s, 1, "counter", FIREWORKS);
         ok(
-            s,
-            json!({"type":"early_age_check","register":1,"side":"counter","start":true}),
+            &mut s,
+            json!({"type":"checkout","register":1,"side":"counter"}),
         );
+        assert_eq!(reg(&s, 1).counter.required_age, Some(20));
         ok(
-            s,
+            &mut s,
             json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
         );
-        ok(
-            s,
-            json!({"type":"check_id","register":1,"birth":"20000101","today":"2026-11-19"}),
-        );
-        ok(s, json!({"type":"dismiss_passed","register":1}));
+        ok(&mut s, my_number(1, age));
+        reg(&s, 1)
     };
-    let line = |s: &Store, name: &str| {
-        reg(s, 1)
-            .counter
-            .lines
-            .iter()
-            .find(|l| l.line.name == name)
-            .map(|l| l.age_checked)
-            .unwrap()
-    };
-
-    // ライター（店舗の 20 歳）を学生証で確かめたあとに、たばこ（法令の 20 歳）が加わる：公的な身分証でやり直す
-    let mut s = Store::new(1, 1, 1, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", LIGHTER);
-    assert!(!reg(&s, 1).counter.age_official_id);
-    id_check(&mut s);
-    assert!(line(&s, "ライター"));
-    scan(&mut s, 1, "counter", TOBACCO);
-    let v = reg(&s, 1);
-    assert!(v.counter.age_official_id, "tobacco needs an official ID");
-    let tobacco = v
-        .counter
-        .lines
-        .iter()
-        .find(|l| l.age.is_some() && !l.age_checked);
-    assert!(
-        tobacco.is_some(),
-        "tobacco is not covered by the student ID"
-    );
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert_eq!(reg(&s, 1).counter.required_age, Some(20));
-    assert!(reg(&s, 1).counter.age_official_id);
-
-    // 公的な身分証で 20 歳を確かめたあとなら、ライターが加わってもやり直さない
-    let mut s = Store::new(1, 1, 1, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", BEER);
-    assert!(reg(&s, 1).counter.age_official_id);
-    id_check(&mut s);
-    scan(&mut s, 1, "counter", LIGHTER);
-    assert!(line(&s, "ライター"), "an official ID covers the store rule");
-
-    // たばこ（20・法令）と花火（18・店舗）を一緒に：厳しい方の 20 歳を公的な身分証で確かめれば両方済む
-    let mut s = Store::new(1, 1, 1, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", TOBACCO);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert_eq!(reg(&s, 1).counter.required_age, Some(20));
-    assert!(reg(&s, 1).counter.age_official_id);
-    ok(
-        &mut s,
-        json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20000101","today":"2026-11-19"}),
-    );
-    let v = reg(&s, 1);
+    let v = buy(26);
+    assert_eq!(v.counter.lines.len(), 2);
     assert!(v.counter.lines.iter().all(|l| l.age_checked));
-
-    // 花火（18・店舗）を学生証で確かめたあとに酒（20・法令）：20 歳を公的な身分証でやり直す
-    let mut s = Store::new(1, 1, 1, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    id_check(&mut s);
-    scan(&mut s, 1, "counter", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert_eq!(reg(&s, 1).counter.required_age, Some(20));
-    assert!(reg(&s, 1).counter.age_official_id);
-
-    // 19 歳とわかったら、たばこだけを取り除き花火は残す
-    let mut s = Store::new(1, 1, 1, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", TOBACCO);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20070101","today":"2026-11-19"}),
-    );
-    let names: Vec<_> = reg(&s, 1)
-        .counter
-        .lines
-        .iter()
-        .map(|l| l.line.name)
-        .collect();
+    let v = buy(19);
+    let names: Vec<_> = v.counter.lines.iter().map(|l| l.line.name).collect();
     assert_eq!(names, vec!["花火"]);
 }
 
@@ -5768,6 +5622,74 @@ fn the_owner_can_open_ff_to_the_self_register() {
     );
     ok(&mut s, set("9999", false));
     assert!(run(&mut s, buy(false)).is_err());
+}
+
+fn sell_tobacco_at_self(s: &mut Store) {
+    ok(
+        s,
+        json!({"type":"set_self_tobacco","owner_id":"000","password":"9999","on":true}),
+    );
+}
+
+/// 仕様 9：設定で「扱う」にしたたばこは、セルフレジでお客様がマイナンバーカードをかざすと買える
+#[test]
+fn tobacco_at_the_self_register_needs_a_my_number_card() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let tobacco = json!({"type":"scan","register":2,"side":"floor","code":TOBACCO});
+    assert!(run(&mut s, tobacco.clone()).is_err(), "初期値では扱わない");
+    sell_tobacco_at_self(&mut s);
+    ok(&mut s, tobacco);
+    for code in [BEER, LIGHTER] {
+        let e = run(
+            &mut s,
+            json!({"type":"scan","register":2,"side":"floor","code":code}),
+        );
+        assert!(e.is_err(), "ほかの年確商品は扱わない");
+    }
+    assert!(run(&mut s, my_number(2, 35)).is_err(), "お会計の案内の前");
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"floor"}),
+    );
+    let mut s = same_after_reload(&s);
+    let credit = json!({"type":"select_payment","register":2,"side":"floor","method":"credit"});
+    let tap = json!({"type":"tap_emoney","register":2,"method":"credit"});
+    assert!(reg(&s, 2).counter.id_pending);
+    assert!(run(&mut s, tap.clone()).is_err(), "確認の前には払えない");
+    ok(&mut s, my_number(2, 35));
+    let v = reg(&s, 2);
+    assert!(!v.counter.id_pending && v.counter.passed.is_none());
+    assert!(open_calls(&s, 2).is_empty(), "スタッフは呼ばない");
+    ok(&mut s, credit);
+    ok(&mut s, tap);
+    assert!(reg(&s, 2).last_receipt.is_some());
+}
+
+/// 仕様 9：年齢に届かなければ、たばこだけをお会計から外す。案内は閉じるか、しばらくたつと消える
+#[test]
+fn tobacco_is_removed_when_the_customer_is_too_young() {
+    let mut s = Store::new(1, 1, 1, 1);
+    sell_tobacco_at_self(&mut s);
+    let checkout = json!({"type":"checkout","register":2,"side":"floor"});
+    scan(&mut s, 2, "floor", BREAD);
+    scan(&mut s, 2, "floor", TOBACCO);
+    ok(&mut s, checkout.clone());
+    ok(&mut s, my_number(2, 19));
+    let v = reg(&s, 2);
+    assert_eq!(v.floor.lines.len(), 1);
+    assert_eq!(v.counter.confiscated.len(), 1);
+    assert_eq!(v.floor.phase, Phase::Paying, "残りの商品はそのまま払える");
+    ok(&mut s, json!({"type":"dismiss_confiscated","register":2}));
+    assert!(reg(&s, 2).counter.confiscated.is_empty());
+    ok(&mut s, json!({"type":"void_transaction","register":2}));
+
+    scan(&mut s, 2, "floor", TOBACCO);
+    ok(&mut s, checkout);
+    ok(&mut s, my_number(2, 19));
+    assert_eq!(reg(&s, 2).counter.confiscated.len(), 1);
+    advance(&mut s, janus_pos_core::store::SELF_AGE_NOTE_MS + 100);
+    let v = reg(&s, 2);
+    assert!(v.counter.confiscated.is_empty() && v.floor.lines.is_empty());
 }
 
 /// 仕様 4.4：セルフレジは現金を扱わない

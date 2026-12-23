@@ -44,7 +44,6 @@ import {
   type PadTarget,
   screenHead,
   idleText,
-  isoDate,
   scanGuide,
   cancelAsk,
   navFoot,
@@ -666,7 +665,7 @@ function render(): void {
     if (terminal) {
       // 決済端末は、電子マネー・クレジットカードを待っているあいだだけ青白くゆったり明滅する（スキャナは待機中は光らない）。
       // かざした直後に決済が終わっても、光が広がり終わるまでは待ち受けの見た目のまま
-      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || terminal.classList.contains("fx-tap");
+      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || r.counter.id_pending || terminal.classList.contains("fx-tap");
       terminal.classList.toggle("reader", reader);
     }
   }
@@ -753,7 +752,6 @@ function toast(where: string, text: string, error: boolean): void {
 /** テンキーの「決定」でそのまま送る入力欄（画面側に決定・判定ボタンを置かない）。
  *  テンキーの「決定」が画面の決定ボタンとほぼ同じ位置に重なり、二度押しが要るように見えたため（動作試験 第2回） */
 const SUBMIT: Partial<Record<PadTarget, (register: number, side: Side, digits: string, line?: number) => Command | null>> = {
-  birth: (register, side, birth) => ({ type: "check_id", register, side, birth, today: isoDate(new Date()) }),
   pcm: (register, _side, digits, line) => ({ type: "parcel_length", register, line_id: line!, sum_cm: Number(digits) }),
   pkg: (register, _side, digits, line) => {
     const sum = snap.registers.find((r) => r.id === register)?.counter.lines.find((l) => l.id === line)?.parcel?.sum_cm;
@@ -977,7 +975,7 @@ function send(cmd: Command, quiet = false): boolean {
   const emoneyShort = cmd.type === "tap_emoney" && !!res.message?.startsWith("電子マネーの残高が足りません");
   if (["scan", "cancel_item", "register_ff", "tap_emoney"].includes(cmd.type)) (res.ok && !expired && !emoneyShort ? (paidAtTerminal ? chimePay : beepScan) : beepError)();
   // 照合イベント（年確・FFのお渡し）が済んだら「ピンポン」
-  if (res.ok && ((cmd.type === "check_id" && !!res.message?.includes("年齢確認が済みました")) || (cmd.type === "check_ff" && !!res.message?.includes("すべてのお渡しを確認しました")))) chimeOk();
+  if (res.ok && ((cmd.type === "read_my_number" && !!res.message?.includes("年齢確認が済みました")) || (cmd.type === "check_ff" && !!res.message?.includes("すべてのお渡しを確認しました")))) chimeOk();
   frame();
   fx?.();
   if (res.ok) save();
@@ -1105,8 +1103,10 @@ app.addEventListener("change", (e) => {
     if (!ok) for (const o of sel.options) o.selected = o.defaultSelected;
     return;
   }
-  if (sel.dataset.selfFf && ownerAuth) {
-    const ok = send({ type: "set_self_ff", ...ownerAuth, tab: sel.dataset.selfFf as FfTab, on: sel.value === "on" });
+  if (sel.dataset.selfGoods && ownerAuth) {
+    const goods = sel.dataset.selfGoods;
+    const on = sel.value === "on";
+    const ok = send(goods === "tobacco" ? { type: "set_self_tobacco", ...ownerAuth, on } : { type: "set_self_ff", ...ownerAuth, tab: goods as FfTab, on });
     if (!ok) for (const o of sel.options) o.selected = o.defaultSelected;
     return;
   }
@@ -1130,7 +1130,7 @@ app.addEventListener("change", (e) => {
 const RULES_GEAR = `<button type="button" class="icon-btn rules-open" data-open-rules aria-haspopup="dialog" aria-label="設定" title="設定">⚙</button>`;
 const rulesDlg = (): HTMLDialogElement => document.getElementById("rules-dlg") as HTMLDialogElement;
 
-const RULE_CMDS = ["verify_owner", "set_product_age", "set_sale_limit", "set_self_ff", "set_tax_rate", "add_tax_class", "set_product_tax", "set_invoice"];
+const RULE_CMDS = ["verify_owner", "set_product_age", "set_sale_limit", "set_self_ff", "set_self_tobacco", "set_tax_rate", "add_tax_class", "set_product_tax", "set_invoice"];
 let ownerAuth: { owner_id: string; password: string } | null = null;
 let rulesTab: RulesTab = "tax";
 
@@ -1420,14 +1420,15 @@ type Dest = { register: number; side: Side; device?: Device; cashBox?: boolean }
 function deliver({ register, side, device, cashBox }: Dest, code?: string, wallet?: string): void {
   const toScanner = !!code || wallet === "pay:qr" || wallet === "pay:points";
   if (device === "terminal" && toScanner) return toast("toast-store", "商品・決済用バーコード・ポイントカードは、スキャナにかざしてください", false);
-  if (device === "scanner" && !toScanner && !wallet?.startsWith("cash")) return toast("toast-store", "電子マネー・クレジットカードは、決済端末にかざしてください", false);
+  if (device === "scanner" && !toScanner && !wallet?.startsWith("cash")) return toast("toast-store", "電子マネー・クレジットカード・マイナンバーカードは、決済端末にかざしてください", false);
   if (code) return void send({ type: "scan", register, side, code });
   const [kind, value] = wallet!.split(":");
   if (kind === "cash") {
     if (side === "floor") return toast("toast-store", "現金はレジカウンター側の入金ボックスに入れてください", false);
     send(cashDrop(register, Number(value)));
   } else {
-    if (cashBox) return toast("toast-store", "キャッシュレスは、売り場側の決済端末かスキャナにかざしてください", false);
+    if (cashBox) return toast("toast-store", kind === "id" ? "マイナンバーカードは、売り場側の決済端末にかざしてください" : "キャッシュレスは、売り場側の決済端末かスキャナにかざしてください", false);
+    if (kind === "id") return void send({ type: "read_my_number", register, age: Number(value) });
     send({ type: "tap_emoney", register, method: value as PaymentMethod });
   }
 }

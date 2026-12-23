@@ -86,6 +86,8 @@ const SWAP_BUSY: &str = "お買い物の途中です\n役割の交代は、お�
 const SWAP_NOT_ASKED: &str = "役割を交代するレジで、スタッフバーコードを読み取ってください";
 /// 役割を交代するか尋ねる画面を、答えのないまま出しておく時間
 pub const SWAP_ASK_MS: u64 = 30_000;
+/// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
+pub const SELF_AGE_NOTE_MS: u64 = 10_000;
 const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
 const FLOOR_SCAN_STAFF: &str = "商品の登録はスタッフが承ります";
 /// 仕様 4.4：収入印紙の要る金額をセルフレジで受け取れるのは、レシートに印紙の要らないクレジットカードだけ
@@ -364,7 +366,7 @@ pub enum Command {
         side: Side,
         method: PaymentMethod,
     },
-    /// 年齢確認を「する」（生年月日の入力）か「スキップ」か選ぶ
+    /// 年齢確認を「する」（マイナンバーカード）か「スキップ」か選ぶ
     ChooseAgeCheck {
         register: u8,
         #[serde(default = "counter_side")]
@@ -379,15 +381,6 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(as = "Option<Side>", optional))]
         side: Side,
         start: bool,
-    },
-    /// 身分証の生年月日で年齢を判定する
-    CheckId {
-        register: u8,
-        #[serde(default = "counter_side")]
-        #[cfg_attr(feature = "ts", ts(as = "Option<Side>", optional))]
-        side: Side,
-        birth: String,
-        today: String,
     },
     /// 年齢に届かない商品の回収の案内を閉じる
     DismissConfiscated { register: u8 },
@@ -492,6 +485,8 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(optional))]
         points: Option<u32>,
     },
+    /// 年齢確認のため、お客様が決済端末にマイナンバーカードをかざす（読み取れるのは年齢だけ）
+    ReadMyNumber { register: u8, age: u8 },
     /// セルフレジ：呼び出しに対応した（レジカウンター側のボタン）
     AnswerCall { register: u8 },
     /// セルフレジ：有人レジ `with` のトラブルのとき、役割を交代する（スタッフバーコードを読んでから）
@@ -588,6 +583,12 @@ pub enum Command {
         tab: FfTab,
         on: bool,
     },
+    /// 設定：たばこをセルフレジで扱うかどうかを決める（オーナー）
+    SetSelfTobacco {
+        owner_id: String,
+        password: String,
+        on: bool,
+    },
     /// 設定を開くときのオーナー認証
     VerifyOwner { owner_id: String, password: String },
     /// 設定：税区分の税率を変える（オーナー）
@@ -653,7 +654,6 @@ impl Command {
             | C::SelectPayment { register, .. }
             | C::ChooseAgeCheck { register, .. }
             | C::EarlyAgeCheck { register, .. }
-            | C::CheckId { register, .. }
             | C::DismissConfiscated { register }
             | C::DismissFfCollect { register }
             | C::DismissPassed { register }
@@ -670,6 +670,7 @@ impl Command {
             | C::CloseEmoney { register, .. }
             | C::ResolveEmoneyShort { register, .. }
             | C::CallStaff { register, .. }
+            | C::ReadMyNumber { register, .. }
             | C::AnswerCall { register }
             | C::SwapRoles { register, .. }
             | C::CancelSwap { register }
@@ -885,6 +886,10 @@ fn mix(seed: u64) -> u64 {
 }
 
 impl Line {
+    fn is_tobacco(&self) -> bool {
+        self.category == Category::Tobacco
+    }
+
     pub fn amount(&self) -> u32 {
         self.unit_price * self.qty
     }
@@ -958,10 +963,9 @@ struct Txn {
     returned: Vec<(&'static str, bool)>,
     age_method: Option<AgeMethod>,
     verified_age: Option<u8>,
-    /// 確認を済ませた年確の年齢（20・18 など）と、公的な身分証（免許証・マイナンバーカードなど）で確かめたか。
+    /// 確認を済ませた年確の年齢（20・18 など）。
     /// 同じ年齢の年確商品があとから加わってもやり直さず、まだ確認していない年齢の年確商品が加わったときだけやり直す。
-    /// ただし学生証など（店舗が任意で決めた年齢制限だけの年確）で確かめた年齢は、法令の年齢制限（酒・たばこ）の商品には使わない
-    age_done: Vec<(u8, bool)>,
+    age_done: Vec<u8>,
     /// スタッフが登録の途中で年齢確認を始めた
     age_early: bool,
     confiscated: Vec<(&'static str, u32)>,
@@ -1248,75 +1252,42 @@ impl Txn {
             && self.age_method == Some(AgeMethod::Id)
     }
 
-    /// 明細の年確：求める年齢と、法令の年齢制限（公的な身分証が要る）か
-    fn line_needs(&self, rules: &AgeRules) -> Vec<(u8, bool)> {
-        let mut needs: Vec<(u8, bool)> = self
-            .lines
+    /// 明細の年確商品が求める年齢
+    fn line_ages(&self, rules: &AgeRules) -> Vec<u8> {
+        self.lines
             .iter()
-            .filter_map(|l| {
-                rules
-                    .age_for(l.code, l.category)
-                    .map(|a| (a, rules.legal_age_for(l.code, l.category).is_some()))
-            })
-            .collect();
-        needs.sort_unstable();
-        needs.dedup();
-        needs
+            .filter_map(|l| rules.age_for(l.code, l.category))
+            .collect()
     }
 
-    /// その年齢を確認済みか。法令の年齢制限には公的な身分証での確認（またはスタッフの判断での省略）が要る
-    fn age_is_done(&self, age: u8, legal: bool) -> bool {
-        self.age_done
-            .iter()
-            .any(|&(a, official)| a == age && (official || !legal))
-    }
-
-    /// 確認を済ませた年齢に、いま明細にある年確の年齢を加える。official＝公的な身分証で確かめた（または省略した）
-    fn mark_ages_done(&mut self, rules: &AgeRules, official: bool) {
-        for (a, _) in self.line_needs(rules) {
-            match self.age_done.iter_mut().find(|(d, _)| *d == a) {
-                Some(e) => e.1 |= official,
-                None => self.age_done.push((a, official)),
+    /// 確認を済ませた年齢に、いま明細にある年確の年齢を加える
+    fn mark_ages_done(&mut self, rules: &AgeRules) {
+        for a in self.line_ages(rules) {
+            if !self.age_done.contains(&a) {
+                self.age_done.push(a);
             }
         }
     }
 
-    fn unmet_ages(&self, rules: &AgeRules) -> Vec<(u8, bool)> {
-        self.line_needs(rules)
+    fn unmet_age(&self, rules: &AgeRules) -> Option<u8> {
+        self.line_ages(rules)
             .into_iter()
-            .filter(|&(a, legal)| !self.age_is_done(a, legal))
-            .collect()
+            .filter(|a| !self.age_done.contains(a))
+            .max()
     }
 
     /// 求める年齢：まだ確認していない年齢があればそのうち最も高いもの、なければ明細の最も高いもの
     fn age_to_check(&self, rules: &AgeRules) -> Option<u8> {
-        self.unmet_ages(rules)
-            .into_iter()
-            .map(|(a, _)| a)
-            .max()
-            .or_else(|| self.max_age(rules))
-    }
-
-    fn max_age(&self, rules: &AgeRules) -> Option<u8> {
-        self.lines
-            .iter()
-            .filter_map(|l| rules.age_for(l.code, l.category))
-            .max()
+        self.unmet_age(rules)
+            .or_else(|| self.line_ages(rules).into_iter().max())
     }
 
     fn age_unchecked(&self, rules: &AgeRules) -> bool {
-        !self.unmet_ages(rules).is_empty()
+        self.unmet_age(rules).is_some()
     }
 
-    /// まだ確認していない年確商品に法令の年齢制限（酒・たばこ）があるか。あれば免許証・マイナンバーカード、
-    /// 店舗が任意で決めた年齢制限だけなら学生証など顔写真付きの身分証も認める（デジタル身分証は不可）。
-    /// 学生証で確かめた年齢と同じ年齢の法令の商品（ライターのあとのたばこ）が加わっても、公的な身分証でやり直す
-    fn age_official_id(&self, rules: &AgeRules) -> bool {
-        self.unmet_ages(rules).iter().any(|&(_, legal)| legal)
-    }
-
-    fn line_age_checked(&self, age: Option<u8>, legal: bool) -> bool {
-        age.is_some_and(|a| self.age_is_done(a, legal))
+    fn line_age_checked(&self, age: Option<u8>) -> bool {
+        age.is_some_and(|a| self.age_done.contains(&a))
     }
 
     fn coupon_unmatched(&self) -> bool {
@@ -1731,6 +1702,8 @@ pub struct Store {
     age_rules: AgeRules,
     /// セルフレジで扱う FF のタブ（設定）
     self_ff: Vec<FfTab>,
+    /// セルフレジでたばこを扱う（設定）。年齢はお客様がマイナンバーカードをかざして確かめる
+    self_tobacco: bool,
     tax: TaxSettings,
     auth: Authenticator,
     /// 作り置きの FF（FF鮮度管理で登録した回ごと、古い順）。在庫の段階は、販売期限内の回の
@@ -1800,7 +1773,7 @@ pub struct ReturnedCoupon {
     pub unmatched: bool,
 }
 
-/// 照合イベントの結果（済んだもの）。年確＝身分証の生年月日で確かめた年齢、FF＝すべてのお渡し数が一致
+/// 照合イベントの結果（済んだもの）。年確＝マイナンバーカードで確かめた年齢、FF＝すべてのお渡し数が一致
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1817,47 +1790,6 @@ pub enum Passed {
 pub struct Confiscated {
     pub name: &'static str,
     pub qty: u32,
-}
-
-fn ymd(s: &str) -> Option<(u32, u32, u32)> {
-    let s = s.trim();
-    let (y, m, d) = if s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit()) {
-        (
-            s[..4].parse().ok()?,
-            s[4..6].parse().ok()?,
-            s[6..].parse().ok()?,
-        )
-    } else {
-        let mut it = s.split('-').map(|x| x.parse::<u32>().ok());
-        let ymd = (it.next()??, it.next()??, it.next()??);
-        if it.next().is_some() {
-            return None;
-        }
-        ymd
-    };
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days = match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    (y >= 1900 && (1..=days).contains(&d)).then_some((y, m, d))
-}
-
-pub fn age_on(birth: &str, today: &str) -> Result<u8, String> {
-    let birth = birth.trim();
-    if birth.len() != 8 || !birth.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("西暦8桁で入力してください".into());
-    }
-    let (by, bm, bd) = ymd(birth).ok_or("存在しない日付です")?;
-    let (ty, tm, td) = ymd(today).ok_or("日付が正しくありません")?;
-    if (by, bm, bd) > (ty, tm, td) {
-        return Err("生年月日が今日より後です".into());
-    }
-    let age = ty - by - u32::from((tm, td) < (bm, bd));
-    Ok(age.min(150) as u8)
 }
 
 fn counter_side() -> Side {
@@ -1979,6 +1911,7 @@ impl Store {
             calls: Calls::default(),
             age_rules: AgeRules::default(),
             self_ff: catalog::SELF_FF_DEFAULT.to_vec(),
+            self_tobacco: false,
             tax: TaxSettings::default(),
             auth: Authenticator::default(),
             // 最初の在庫は、起動した時点で作り置きした回として持つ（販売期限もそこから数える）
@@ -2092,6 +2025,10 @@ impl Store {
                 .is_some_and(|(_, end)| end + EMERGENCY_LOG_MS <= now)
             {
                 r.emergency_log = None;
+            }
+            // セルフレジでは、お売りできないたばこの案内をお客様が閉じなくても、しばらくたてば消す
+            if r.kind == RegisterKind::SelfService && r.last_op + SELF_AGE_NOTE_MS <= now {
+                r.txn.confiscated.clear();
             }
             // お客様が使い始めたか、答えのないまましばらくたてば、役割の交代は取りやめる
             if r.swap_ask
@@ -2329,7 +2266,7 @@ impl Store {
             let floor_op = match &cmd {
                 Command::Scan { side, .. } => *side == Side::Floor,
                 Command::Touch { side, .. } => *side == Some(Side::Floor),
-                Command::TapEmoney { .. } => true,
+                Command::TapEmoney { .. } | Command::ReadMyNumber { .. } => true,
                 c => c.screen() == Some(Side::Floor),
             };
             if let Ok(r) = self.reg_mut(id) {
@@ -2750,13 +2687,13 @@ impl Store {
                     .ok_or("レジがありません")?;
                 if id_check {
                     r.txn.age_method = Some(AgeMethod::Id);
-                    done("身分証の生年月日を入力してください")
+                    done("マイナンバーカードをお願いしてください")
                 } else {
                     r.txn.required_age = r.txn.age_to_check(rules);
                     let age = r.txn.required_age.unwrap_or(0);
                     r.txn.age_method = Some(AgeMethod::Skip);
                     r.txn.verified_age = r.txn.required_age;
-                    r.txn.mark_ages_done(rules, true);
+                    r.txn.mark_ages_done(rules);
                     r.txn.age_early = false;
                     done(format!("{age}歳以上の年齢確認を省略しました"))
                 }
@@ -2785,16 +2722,6 @@ impl Store {
                 r.txn.age_early = true;
                 r.txn.passed = None;
                 done(format!("{}歳以上の年齢確認をします", age.unwrap_or(0)))
-            }
-            C::CheckId {
-                register,
-                side,
-                birth,
-                today,
-            } => {
-                self.check(register, side, Action::CheckId)?;
-                let age = age_on(&birth, &today)?;
-                self.verify_age(register, age)
             }
             C::RemoveCoupon {
                 register,
@@ -2832,7 +2759,7 @@ impl Store {
             }
             C::DismissConfiscated { register } => {
                 let r = self.reg_mut(register)?;
-                if r.staff_state() != StaffState::Ready {
+                if r.kind == RegisterKind::Attended && r.staff_state() != StaffState::Ready {
                     return Err("回収の確認はスタッフが行います".into());
                 }
                 r.txn.confiscated.clear();
@@ -3382,6 +3309,21 @@ impl Store {
                 self.age_rules.record(by, change, self.now);
                 done("セルフレジの取り扱いを変更しました")
             }
+            C::SetSelfTobacco {
+                owner_id,
+                password,
+                on,
+            } => {
+                let by = self.owner(&owner_id, &password)?;
+                self.self_tobacco = on;
+                let change = format!(
+                    "セルフレジのたばこ：{}",
+                    if on { "扱う" } else { "扱わない" }
+                );
+                self.age_rules.record(by, change, self.now);
+                done("セルフレジの取り扱いを変更しました")
+            }
+            C::ReadMyNumber { register, age } => self.read_my_number(register, age),
             C::VerifyOwner { owner_id, password } => {
                 self.owner(&owner_id, &password)?;
                 Ok(Outcome::default())
@@ -4053,6 +3995,9 @@ impl Store {
         let now = self.now;
         let r = self.reg_mut(register)?;
         r.clear_last_txn();
+        if !attended {
+            r.txn.confiscated.clear();
+        }
         if let Scanned::PointCard(no) = &scanned {
             // 決済が終わるまではいつでも付与できる。支払い中に読んでも登録画面へは戻さない
             if r.txn.paying {
@@ -4221,7 +4166,8 @@ impl Store {
                 p.name
             ));
         }
-        let why = if self.age_rules.age_for(p.code, p.category).is_some() {
+        let sells_tobacco = self.self_tobacco && p.category == Category::Tobacco;
+        let why = if self.age_rules.age_for(p.code, p.category).is_some() && !sells_tobacco {
             "年齢確認が必要な商品です"
         } else if p.parcel_send || p.parcel_pickup {
             "お荷物は受付が必要です"
@@ -4476,6 +4422,21 @@ impl Store {
         ))
     }
 
+    /// 仕様 9：お客様が決済端末にマイナンバーカードをかざすと、機械が年齢を確かめる
+    fn read_my_number(&mut self, register: u8, age: u8) -> Result<Outcome, String> {
+        let r = self.reg(register).ok_or("レジがありません")?;
+        if !r.txn.id_pending() {
+            return Err("マイナンバーカードは、年齢確認の案内が出てからかざしてください".into());
+        }
+        let attended = r.kind == RegisterKind::Attended;
+        let res = self.verify_age(register, age);
+        if !attended {
+            // お客様は次のお支払いに進むだけなので、スタッフ向けの済んだ案内は出さない
+            self.reg_mut(register)?.txn.passed = None;
+        }
+        res
+    }
+
     fn verify_age(&mut self, register: u8, age: u8) -> Result<Outcome, String> {
         let rules = &self.age_rules;
         let r = self
@@ -4484,7 +4445,6 @@ impl Store {
             .find(|r| r.id == register)
             .ok_or("レジがありません")?;
         let need = r.txn.required_age;
-        let official = r.txn.age_official_id(rules);
         let mut removed: Vec<(&'static str, u32)> = vec![];
         r.txn.lines.retain(|l| {
             let keep = rules.age_for(l.code, l.category).is_none_or(|a| a <= age);
@@ -4497,7 +4457,7 @@ impl Store {
             keep
         });
         r.txn.verified_age = Some(age);
-        r.txn.mark_ages_done(rules, official);
+        r.txn.mark_ages_done(rules);
         r.txn.required_age = r.txn.age_to_check(rules);
         r.txn.age_early = false;
         if r.txn.lines.is_empty() {
@@ -4531,9 +4491,12 @@ impl Store {
             .iter_mut()
             .find(|r| r.id == register)
             .ok_or("レジがありません")?;
-        // セルフレジは年齢確認の要る商品を扱わない（登録のあとで販売規則が変わっても、お会計を止めない）
+        // セルフレジで年齢確認をするのは、設定で扱うたばこだけ（登録のあとで販売規則が変わっても、ほかの商品ではお会計を止めない）
         let age = match r.kind {
             RegisterKind::Attended => r.txn.age_to_check(rules),
+            RegisterKind::SelfService if r.txn.lines.iter().any(Line::is_tobacco) => {
+                r.txn.age_to_check(rules)
+            }
             RegisterKind::SelfService => None,
         };
         r.txn.paying = true;
@@ -4543,7 +4506,11 @@ impl Store {
             r.txn.verified_age = None;
         }
         if !r.txn.age_cleared() {
-            r.txn.age_method = None;
+            // セルフレジでは省略できず、マイナンバーカードをかざしてもらう
+            r.txn.age_method = match r.kind {
+                RegisterKind::Attended => None,
+                RegisterKind::SelfService => Some(AgeMethod::Id),
+            };
         }
         r.txn.point_checked = r.txn.point_card.is_some()
             || r.txn.point_declined
@@ -5090,6 +5057,7 @@ impl Store {
                 history: self.age_rules.history.clone(),
             },
             audit: self.audit.clone(),
+            self_tobacco: self.self_tobacco,
             ff_stock: self.ff_menu(),
             ff_batches: self
                 .ff_batches
@@ -5268,10 +5236,7 @@ impl Store {
                 line: l.clone(),
                 amount: l.amount(),
                 age: l.age(&self.age_rules).filter(|_| sale),
-                age_checked: t.line_age_checked(
-                    l.age(&self.age_rules),
-                    self.age_rules.legal_age_for(l.code, l.category).is_some(),
-                ),
+                age_checked: t.line_age_checked(l.age(&self.age_rules)),
                 limit: self.age_rules.limit_for(l.code).filter(|_| sale),
                 limit_hit: t.limit_hit.contains(&l.code),
                 fresh: l.is_fresh(),
@@ -5294,10 +5259,7 @@ impl Store {
                 age: l
                     .age(&self.age_rules)
                     .filter(|_| r.kind == RegisterKind::Attended),
-                age_checked: t.line_age_checked(
-                    l.age(&self.age_rules),
-                    self.age_rules.legal_age_for(l.code, l.category).is_some(),
-                ),
+                age_checked: t.line_age_checked(l.age(&self.age_rules)),
                 limit: self.age_rules.limit_for(l.code),
                 limit_hit: t.limit_hit.contains(&l.code),
                 cash_only: l.cash_only,
@@ -5356,7 +5318,6 @@ impl Store {
                 coupons: coupons.clone(),
                 point_card: t.point_card.clone(),
                 required_age: t.required_age.filter(|_| t.paying || t.age_early),
-                age_official_id: t.age_official_id(&self.age_rules),
                 age_choice_pending: c.age_choice_pending,
                 age_early: t.age_early,
                 confiscated: t
@@ -5555,8 +5516,6 @@ pub struct CounterView {
     pub coupons: Vec<CouponView>,
     pub point_card: Option<String>,
     pub required_age: Option<u8>,
-    /// 年確に免許証・マイナンバーカードが要る（法令の年齢制限）。false なら顔写真付きの身分証も可
-    pub age_official_id: bool,
     pub age_choice_pending: bool,
     pub age_early: bool,
     pub confiscated: Vec<Confiscated>,
@@ -5884,6 +5843,8 @@ pub struct Snapshot {
     pub call_history: Vec<ResolvedCall>,
     pub age_rules: AgeRulesView,
     pub audit: Vec<AuditEntry>,
+    /// セルフレジでたばこを扱う（設定）
+    pub self_tobacco: bool,
     pub ff_stock: Vec<FfMenuItem>,
     /// FF鮮度管理で登録した作り置き（古い順）。販売期限の切れた回は、廃棄して残りがなくなるまで残る
     pub ff_batches: Vec<FfBatchView>,

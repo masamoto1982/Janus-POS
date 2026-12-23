@@ -9,7 +9,6 @@ import { type Lang, langOf, localize, resetLangs, toggleLang, trText } from "./i
 import {
   exchangeReceiptText,
   saleReceiptText,
-  paySlipText,
   emergencyStartReceiptText,
   emergencyEndReceiptText,
   couponCancel,
@@ -73,7 +72,7 @@ let sim: PosSimulator;
 let t0 = performance.now();
 let snap: Snapshot;
 /** 仕様 15.10：レシート出力イベント。出力済みのレシートを覚えておき、新しく出たものだけをブラウザのメッセージで見せる */
-const printed = { init: false, sale: new Map<number, number>(), sos: new Map<number, boolean>(), sosEnd: new Map<number, number>(), plan: null as number | null, slips: new Set<string>() };
+const printed = { init: false, sale: new Map<number, number>(), sos: new Map<number, boolean>(), sosEnd: new Map<number, number>(), plan: null as number | null };
 
 function receiptEvents(): void {
   const out: string[] = [];
@@ -97,8 +96,6 @@ function receiptEvents(): void {
     if (fresh) out.push(exchangeReceiptText(snap, plan));
     printed.plan = plan.no;
   }
-  for (const slip of snap.slips) if (!printed.slips.has(slip.no) && fresh) out.push(paySlipText(snap, slip));
-  printed.slips = new Set(snap.slips.map((x) => x.no));
   printed.init = true;
   // 画面を描き終えてから出す（alert は描画を止める）
   if (out.length) setTimeout(() => out.forEach((t) => window.alert(t)), 50);
@@ -247,13 +244,13 @@ function buildSkeleton(): void {
   const regs = snap.registers
     .map(
       (r) => `<section class="register" data-register="${r.id}" aria-label="レジ${r.id}（${r.kind_label}）">
-      <h2>レジ${r.id} ${r.kind_label}
-        ${r.kind === "self_service" ? "" : `<label class="login-sel">スタッフ
-          <select data-login="${r.id}" aria-label="レジ${r.id}のスタッフログイン">
+      <h2><span data-kind="${r.id}">レジ${r.id} ${r.kind_label}</span>
+        <label class="login-sel">スタッフ
+          <select data-login="${r.id}" aria-label="レジ${r.id}のスタッフバーコード">
             <option value="">未ログイン</option>
             ${snap.accounts.map((a) => `<option value="${esc(a.barcode)}">${esc(a.id)}${a.role === "owner" ? "（オーナー）" : ""}</option>`).join("")}
           </select>
-        </label>`}
+        </label>
       </h2>
       <div class="tabs swipe-tabs" role="tablist" aria-label="表示する画面">
         <button type="button" role="tab" class="tab on" aria-selected="true" data-swipe-to="${r.id}:counter">レジカウンター側</button>
@@ -262,7 +259,7 @@ function buildSkeleton(): void {
       <div class="screens" data-swipe="${r.id}" data-shown="counter">
         <div class="screen-wrap" data-wrap="${r.id}:counter">
           <div class="screen-cap">レジカウンター側</div>
-          <section class="screen counter-screen${r.kind === "self_service" ? " kind-self" : ""}" data-screen="${r.id}:counter">
+          <section class="screen counter-screen" data-screen="${r.id}:counter">
             <div class="screen-head" data-region="head-${r.id}-counter"></div>
             <div class="screen-body"><div class="screen-main" data-region="counter-${r.id}"></div><div data-region="foot-${r.id}-counter"></div></div>
             <div class="screen-items" data-region="items-${r.id}-counter"></div>
@@ -280,12 +277,12 @@ function buildSkeleton(): void {
         </div>
       </div>
       <div class="money-io face-counter">
-        ${r.kind === "self_service" ? `<div class="money-io-counter" aria-hidden="true"></div>` : `<div class="money-io-counter" aria-label="レジ${r.id}の自動釣銭機（レジカウンター側の画面に付いています）">
+        <div class="money-io-counter" aria-label="レジ${r.id}の自動釣銭機（レジカウンター側の画面に付いています）">
           <div class="money-io-boxes">
             <button type="button" class="inlet" data-inlet="${r.id}" data-padopen="${r.id}:counter:inlet:" aria-label="レジ${r.id}の入金ボックス（押すとテンキーで金額を入れる）"><span data-region="inlet-${r.id}"></span></button>
             <button type="button" class="outlet" data-outlet="${r.id}" aria-label="レジ${r.id}の出金ボックス（金額をタッチで取り出す）"><span data-region="outlet-${r.id}"></span></button>
           </div>
-        </div>`}
+        </div>
         <div class="money-io-floor" aria-label="レジ${r.id}の決済端末とスキャナ（売り場側の画面に付いています）">
           <div class="money-io-boxes">
             <div><button type="button" class="terminal" data-terminal="${r.id}" aria-label="レジ${r.id}の決済端末（電子マネー・クレジットカードをかざす）"><span class="placeholder">決済端末</span></button></div>
@@ -462,8 +459,7 @@ function inTransaction(r: RegisterView): boolean {
     r.parcel_handover !== null ||
     r.ticket_handover.length > 0 ||
     r.receipt_stamp !== null ||
-    r.pickup_handover !== null ||
-    r.slip_issued !== null
+    r.pickup_handover !== null
   );
 }
 
@@ -539,6 +535,12 @@ function render(): void {
     }
     if (staffIn) loggedIn.add(r.id);
     else loggedIn.delete(r.id);
+    // 役割は有人レジのトラブルのときに入れ替わる（仕様 4.6）
+    const name = `レジ${r.id} ${r.kind_label}`;
+    const heading = app.querySelector(`[data-kind="${r.id}"]`);
+    if (heading && heading.textContent !== name) heading.textContent = name;
+    app.querySelector(`[data-register="${r.id}"]`)?.setAttribute("aria-label", name);
+    app.querySelector(`[data-screen="${r.id}:counter"]`)?.classList.toggle("kind-self", r.kind === "self_service");
     const sel = app.querySelector<HTMLSelectElement>(`[data-login="${r.id}"]`);
     if (sel && document.activeElement !== sel) {
       const acc = r.counter.state === "absent" ? undefined : snap.accounts.find((a) => a.id === r.counter.staff);
@@ -1442,7 +1444,7 @@ function openPicker(dest: Dest): void {
   const { device, cashBox } = dest;
   const area = (label: string, html: string) => `<section class="picker-area"><h3 class="picker-area-head">${label}</h3>${html}</section>`;
   const items = area("Item", shelfPanel(snap));
-  const wallet = area("Wallet", walletPanel(snap.emoney_balance, snap.slips));
+  const wallet = area("Wallet", walletPanel(snap.emoney_balance));
   document.getElementById("picker-body")!.innerHTML = cashBox || device === "terminal" ? wallet : device === "scanner" ? wallet + items : items + wallet;
   pickerDlg().showModal();
 }

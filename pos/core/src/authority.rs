@@ -100,7 +100,6 @@ pub enum Action {
     CashIn,
     Emoney,
     ResolveEmoneyShort,
-    IssueSlip,
 }
 
 pub const ACTIONS: &[Action] = &[
@@ -134,7 +133,6 @@ pub const ACTIONS: &[Action] = &[
     Action::CashIn,
     Action::Emoney,
     Action::ResolveEmoneyShort,
-    Action::IssueSlip,
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -229,7 +227,6 @@ pub const SELF_NO_CASH: Denial =
 /// 仕様 4.2：ログアウトしている有人レジでできるのは、スタッフバーコードの読み取りと呼び出しだけ
 pub const LOGIN_FIRST: Denial = "スタッフバーコードを読み取ってください";
 const ATTENDED_ONLY: Denial = "有人レジで承ります";
-const SELF_ONLY: Denial = "お支払い用レシートはセルフレジだけで発行します";
 const EMONEY_SHORT: Denial = "電子マネーの残高が足りません\nどうするか選んでください";
 
 fn emoney(c: &Context) -> Result<(), Denial> {
@@ -481,7 +478,6 @@ fn attended(action: Action, c: &Context) -> Result<(), Denial> {
         Action::CallStaff => Ok(()),
         Action::Emoney => emoney(c),
         Action::ResolveEmoneyShort => resolve_emoney_short(c),
-        Action::IssueSlip => Err(SELF_ONLY),
     }
 }
 
@@ -513,7 +509,6 @@ fn self_service(action: Action, c: &Context) -> Result<(), Denial> {
         Action::Emoney => emoney(c),
         Action::ResolveEmoneyShort => resolve_emoney_short(c),
         Action::VoidTransaction => void_transaction(c),
-        Action::IssueSlip => require(paying, "お会計前です"),
         Action::CheckHandover
         | Action::CompleteService
         | Action::ParcelNext

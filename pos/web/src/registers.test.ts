@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initSync, PosSimulator } from "./wasm/generated/janus_pos.js";
-import { callScreen, firstWelcome, itemsPanel, navFoot, paySlipText, screenHead, sharedScreen, walletPanel } from "./view";
+import { callScreen, firstWelcome, itemsPanel, navFoot, screenHead, sharedScreen } from "./view";
 import { trText } from "./i18n";
 import type { Command, Snapshot } from "./types";
 
@@ -59,21 +59,13 @@ describe("有人レジとセルフレジ", () => {
     expect(navFoot(s.registers[1], s, "fried")).toContain("カウンター内の商品は有人レジでお取り扱いいたします");
   });
 
-  it("セルフレジのお支払いは右下の「現金」でレシートを出し、有人レジを案内する", () => {
+  it("セルフレジのお支払いはキャッシュレスだけで、現金のボタンは出さない", () => {
     const { act, main, snap } = store();
+    expect(firstWelcome(snap().registers[1], "floor")).toContain("キャッシュレス専用");
     act(...selfPay);
     const pay = main(2, "floor");
-    expect(pay).toMatch(/<button[^>]*issue_slip[^>]*>現金</);
-    act({ type: "issue_slip", register: 2, side: "floor" });
-    expect(main(2, "floor")).toContain("有人レジでお支払いください");
-    const s = snap();
-    const text = paySlipText(s, s.slips[0]);
-    expect(text).toContain("お支払い用レシート（未払い）");
-    expect(text).toContain("お支払い額　160円");
-    expect(text).toContain(s.slips[0].no);
-    expect(walletPanel(1000, s.slips)).toContain(`data-code="${s.slips[0].no}"`);
-    act({ type: "scan", register: 1, side: "counter", code: "ST001" }, { type: "scan", register: 1, side: "counter", code: s.slips[0].no });
-    expect(walletPanel(1000, snap().slips)).not.toContain("未払いレシート");
+    for (const t of ["電子マネー", "バーコード決済", "クレジットカード"]) expect(pay).toContain(t);
+    expect(pay).not.toContain("現金");
   });
 
   it("セルフレジの呼び出しは「対応しました」で止める", () => {
@@ -86,7 +78,7 @@ describe("有人レジとセルフレジ", () => {
     for (const t of [
       "スタッフが承ります\n呼び鈴を押してお待ちください",
       "カウンター内の商品は有人レジでお取り扱いいたします",
-      "有人レジでお支払いください\n発行したレシートと商品をお持ちください",
+      "現金・お酒・たばこ・公共料金・宅配便は有人レジで承ります",
       "電気料金は有人レジで承ります\n現金のみ取り扱いいたします",
       "アルコールは有人レジで承ります\n年齢確認が必要な商品です",
       "FF のお渡し照合が済んでいません",

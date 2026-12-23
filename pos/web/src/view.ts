@@ -24,7 +24,6 @@ import type {
   NavTabView,
   MenuScreen,
   RegisterView,
-  SlipView,
   Snapshot,
   Rounding,
   CounterLine,
@@ -108,9 +107,6 @@ export function backBtn(cmd: Command, a?: Gate): string {
 }
 const backFootRow = (cmd: Command, a?: Gate): string => `<div class="screen-foot">${backBtn(cmd, a)}</div>`;
 const backCorner = (cmd: Command, a?: Gate): string => `<div class="back-foot">${backBtn(cmd, a)}</div>`;
-/** セルフレジからお支払い用レシートを出して有人レジへ（仕様 4.6）。支払方法の選択の右下では「現金」、残高不足では「有人レジで支払う」 */
-const payAtAttended = (reg: number, side: Side, st: Gate, label: string, cls: string): string => btn(label, { type: "issue_slip", register: reg, side }, st, cls);
-
 const skipCorner = (cmd: Command, a?: Gate): string => `<div class="skip-foot">${btn("スキップ", cmd, a, "md skip")}</div>`;
 
 const flagSpan = (label: string): string => `<span class="flag">${esc(label)}</span>`;
@@ -875,6 +871,17 @@ export function callScreen(r: RegisterView): string {
     </div>`;
 }
 
+/** セルフレジのレジカウンター側でスタッフバーコードを読んだとき：有人レジのトラブルのときだけ、役割を交代する（仕様 4.6） */
+function swapScreen(r: RegisterView, snap: Snapshot): string {
+  const swaps = snap.registers
+    .filter((o) => o.kind === "attended")
+    .map((o) => btn(`レジ${o.id}と交代する`, { type: "swap_roles", register: r.id, with: o.id }, undefined, "primary"))
+    .join("");
+  return confirm(`${msg("有人レジと役割を交代しますか？", "有人レジのトラブルのときだけ交代してください")}
+      <div class="point-choices counter-only">${swaps}</div>
+      <div class="back-foot counter-only">${btn("バック", { type: "cancel_swap", register: r.id }, undefined, "md ghost back-btn")}</div>`);
+}
+
 /** 外国人の身分証（法令の年確でも認める）。並べると日本人にも外国人にも冗長なので、日本語の案内の下に英語で添える。
  *  店舗が任意で決めた年確（花火など）には添えない：日本語を介さない外国人の小中高生が買うのはまれ */
 const FOREIGN_IDS = `<span lang="en" data-i18n-skip>Also OK: Residence Card, Special Permanent Resident Certificate, Passport</span>`;
@@ -1028,7 +1035,7 @@ const GUIDES: [GuideKind, string, string][] = [
 ];
 
 const KIND_JA: Record<RegisterView["kind"], string> = { attended: "有人レジ", self_service: "セルフレジ" };
-const KIND_EN: Record<RegisterView["kind"], string> = { attended: "Staffed Checkout", self_service: "Self Checkout" };
+const KIND_EN: Record<RegisterView["kind"], string> = { attended: "Staffed Checkout", self_service: "キャッシュレス専用 Cashless Only" };
 const selfService = (r: RegisterView): boolean => r.kind === "self_service";
 /** 有人レジにスタッフがログインしているか */
 export const staffed = (r: RegisterView): boolean => r.counter.state === "ready";
@@ -1054,7 +1061,7 @@ export function welcome(r: RegisterView, side: Side, emoney?: Gate): string {
   const on = scanGuide.get(`${reg}:${side}`);
   const guide = GUIDES.find(([k]) => k === on);
   return `<div class="welcome${emoney ? " scan-welcome" : ""}">
-      ${msg("バーコードをスキャンしてください", "お酒・たばこ・公共料金・宅配便は有人レジで承ります")}
+      ${msg("バーコードをスキャンしてください", "現金・お酒・たばこ・公共料金・宅配便は有人レジで承ります")}
       <div class="guide-row" data-law>${GUIDES.map(([k, label]) => `<button type="button" class="guide-btn ${k === on ? "on" : ""}" data-guide="${reg}:${side}:${k}">${label}</button>`).join("")}</div>
       ${guide ? `<p class="guide">${guide[2]}</p>` : ""}
     </div>`;
@@ -1472,6 +1479,7 @@ export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): strin
   if (r.paused) return pausedScreen(side === "counter" ? "スタッフバーコードを読むと再開します" : undefined);
   if (r.emergency) return emergencyScreen(r, side);
   if (r.emergency_log && side === "counter") return emergencyEnded(snap, r.emergency_log);
+  if (r.swap_ask && side === "counter") return swapScreen(r, snap);
   if (!r.menu && r.outlet_detail.some(([d]) => d === 2000)) return returned2000(side);
   if (r.waiting_calls.length && side === "counter") return callScreen(r);
   if (r.waiting_calls.length && side === "floor" && r.bell_dead) return bellDeadScreen();
@@ -1505,7 +1513,7 @@ function emoneyScreen(r: RegisterView, side: Side): string {
     const choice = (label: string, c: ShortChoice, cls = "") => btn(label, { type: "resolve_emoney_short", register: reg, side, choice: c }, st, cls);
     const short = Math.max(0, r.counter.due - r.emoney_short);
     if (selfService(r)) {
-      const buttons = `<div class="point-choices pair">${payAtAttended(reg, side, find(actions, "issue_slip"), "有人レジで支払う", "ghost")}${choice("他の決済を使う", "cancel", "primary")}</div>`;
+      const buttons = `<div class="point-choices">${choice("他の決済を使う", "cancel", "primary")}</div>`;
       return `<div class="point-screen emoney-screen emoney-short">
         ${msg("電子マネーの残高が足りません", `不足額 <b>${yen(short)}</b>`)}
         ${ro ? "" : buttons}
@@ -2066,14 +2074,6 @@ export function saleReceiptText(snap: Snapshot, reg: number, rc: Receipt): strin
   return out.join("\n");
 }
 
-/** 仕様 4.6：セルフレジで出すお支払い用レシート。バーコードを有人レジで読むと、そのままお会計に進む */
-export function paySlipText(snap: Snapshot, slip: SlipView): string {
-  const out = receiptHead(snap, "お支払い用レシート（未払い）", slip.register, slip.at);
-  slip.lines.forEach((l) => out.push(`${l.name}　${l.qty}点　${yen(l.amount)}`));
-  out.push(RC_RULE, `点数　${slip.items}点`, `お支払い額　${yen(slip.total)}`, `バーコード：${slip.no}`, RC_RULE, "有人レジにお持ちください");
-  return out.join("\n");
-}
-
 /** 仕様 11.4：非常事態モードの発動で出すレシート（緊急連絡先と店舗住所） */
 export function emergencyStartReceiptText(snap: Snapshot, reg: number): string {
   const out = receiptHead(snap, "非常事態モード", reg, snap.now);
@@ -2093,8 +2093,6 @@ export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ??
   const reg = r.id;
   const a = (n: Action) => find(c.actions, n);
   if (r.last_receipt && !c.lines.length) return confirm(thanks(r.last_receipt));
-  // お支払い用レシートを出した直後：次のお客様が使い始めるか、しばらくたつと待ち受けに戻る
-  if (r.slip_issued && !c.lines.length && !c.coupons.length && !c.point_card) return confirm(msg("有人レジでお支払いください", "発行したレシートと商品をお持ちください"));
 
   const lineRows = c.lines.map((l): Row => {
       const tags = [limitFlag(l)].filter(Boolean);
@@ -2144,7 +2142,7 @@ export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ??
     return screen(`<div class="paybox pay-stage">
         <div class="big">お支払い方法を選択してください</div>
         ${methodRow(reg, side, c.method, c.inserted, a("select_payment"), "center", r.unavailable, true)}${r.prepaid && !c.payment_blocker && !c.method ? prepaidNote(r, c.due, c.method) : payHint(c.method, c.payment_blocker, 0, c.due, r.cashless_due, false, null, true, side === "counter")}
-      </div><div class="skip-foot">${payAtAttended(reg, side, a("issue_slip"), "現金", "md skip")}</div>`);
+      </div>`);
   return `${top}
     <div class="staff-head">${taxNote(c)}</div>
     <table class="lines cols3">${LINE_COLS}<thead><tr><th>品目</th><th>${qtyHead(c.lines)}</th><th class="num">小計</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -2538,7 +2536,7 @@ function walletItem(key: string, name: string, sub: string, cls: string): string
     <span class="item-name">${esc(name)}</span>${sub ? `<span class="item-sub">${sub}</span>` : ""}</button>`;
 }
 
-export function walletPanel(emoneyBalance: number, slips: SlipView[] = []): string {
+export function walletPanel(emoneyBalance: number): string {
   const bills = [10000, 5000, 2000, 1000].map((d) => walletItem(`cash:${d}`, `${d.toLocaleString()}円`, "", "bill"));
   const coins = [500, 100, 50, 10, 5, 1].map((d) => walletItem(`cash:${d}`, `${d}円`, "", "coin"));
   // 並び（user 2026-11-20）：紙幣／硬貨／決済（電子マネー・バーコード決済・クレジットカード）／クーポン／ポイント、種類ごとに改行する
@@ -2556,9 +2554,7 @@ export function walletPanel(emoneyBalance: number, slips: SlipView[] = []): stri
     item("PC87654321", "ポイントアプリ", "", "card", WALLET_PURPOSE.PC87654321),
   ];
   const row = (xs: string[], cls = "") => `<div class="items${cls}">${xs.join("")}</div>`;
-  // セルフレジで出した、まだ支払っていないレシート（仕様 4.6）
-  const unpaid = slips.map((x) => item(x.no, "未払いレシート", yen(x.total), "card", "セルフレジで出したレシート、有人レジで読むとそのままお会計に進むことを確かめる"));
-  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points, unpaid].filter((xs) => xs.length).map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
+  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points].map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
 }
 
 export function sideOf(cmd: Command): "counter" | "floor" | "store" {

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AgeMethod, AuditEntry, EmoneyTask, FfBatch, Line, LineKind, Menu, OnHold, Passed, Receipt,
-    ReceiptStamp, Register, Slip, StaffSession, Store, TicketRow, Txn, TxnPurpose,
+    ReceiptStamp, Register, StaffSession, Store, TicketRow, Txn, TxnPurpose,
 };
 use crate::age_rules::{AgeRule, AgeRules, RuleChange};
 use crate::auth::{self, Authenticator, Guard};
@@ -53,17 +53,6 @@ struct Saved {
     /// チケットの発券の列（先頭のレジだけが発券済み）
     #[serde(default)]
     ticket_queue: Vec<u8>,
-    /// 有人レジへの持ち込みを待つお支払い用レシート
-    slips: Vec<SavedSlip>,
-    slip_count: u32,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SavedSlip {
-    no: String,
-    register: u8,
-    at: u64,
-    txn: SavedTxn,
 }
 
 /// 作り置きの FF の一回分
@@ -191,7 +180,6 @@ struct SavedRegister {
     emoney: Option<EmoneyTask>,
     #[serde(default)]
     emergency_since: Option<u64>,
-    slip_issued: Option<(String, u64)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -504,7 +492,6 @@ impl SavedRegister {
             touch: r.touch,
             emoney: r.emoney.clone(),
             emergency_since: r.emergency,
-            slip_issued: r.slip_issued.clone(),
         }
     }
 
@@ -524,6 +511,7 @@ impl SavedRegister {
         let mut r = Register {
             id: self.id,
             kind: self.kind,
+            swap_ask: None,
             staff,
             owner,
             closing: self.closing,
@@ -592,7 +580,6 @@ impl SavedRegister {
             press_since: None,
             emergency: self.emergency_since,
             emergency_log: None,
-            slip_issued: self.slip_issued,
         };
         r.sync_menu();
         Ok(r)
@@ -700,17 +687,6 @@ impl Store {
             emoney_balance: self.emoney_balance,
             point_balances: Some(self.point_balances.clone()),
             ticket_queue: self.ticket_queue.iter().copied().collect(),
-            slips: self
-                .slips
-                .iter()
-                .map(|s| SavedSlip {
-                    no: s.no.clone(),
-                    register: s.register,
-                    at: s.at,
-                    txn: SavedTxn::from(&s.txn),
-                })
-                .collect(),
-            slip_count: self.slip_count,
         };
         serde_json::to_string(&saved).expect("saved state is always serializable")
     }
@@ -763,18 +739,6 @@ impl Store {
                 bell
             })
             .collect();
-        let slips = s
-            .slips
-            .into_iter()
-            .map(|p| {
-                Ok(Slip {
-                    no: p.no,
-                    register: p.register,
-                    at: p.at,
-                    txn: p.txn.restore()?,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
         let mut signal = s.signal;
         signal.held = 0;
         let mut store = Store {
@@ -855,8 +819,6 @@ impl Store {
                 .point_balances
                 .unwrap_or_else(super::initial_point_balances),
             ticket_queue: s.ticket_queue.into_iter().collect(),
-            slips,
-            slip_count: s.slip_count,
             exchange: None,
         };
         store.issue_next_tickets();

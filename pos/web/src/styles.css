@@ -890,6 +890,8 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 /* モバイルモードでは一つの面だけを出してタブで切り替える。デスクトップは常に二つの面を並べる（user 2026-11-20） */
 @media (max-width: 760px) {
   .register h2 { flex-wrap: wrap; row-gap: 4px; margin-bottom: 4px; }
+  /* レジの種類とスタッフのセレクタを一行に収める（幅は law.ts が文字から決めて直書きするので、ここで上書きする。閉じた表示は番号まで見えればよい） */
+  .login-sel select { width: 100px !important; }
   /* 無操作の残り時間は見出しの下の一行に回す（レジ番号・スタッフのセレクタの行を崩さない） */
   .register h2 > [data-region^="mode-"] { order: 1; flex-basis: 100%; font-size: var(--text-sm); line-height: 1.4; }
   .swipe-tabs { display: flex; border-bottom: none; }

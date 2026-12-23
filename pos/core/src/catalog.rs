@@ -593,8 +593,6 @@ pub enum Scanned {
     Staff(String),
     Pickup(String),
     ParcelSlip(String),
-    /// セルフレジで発行したお支払い用レシート
-    PaySlip(String),
     Unknown,
 }
 
@@ -602,7 +600,6 @@ pub const POINT_CARD_PREFIX: &str = "PC";
 pub const COUPON_PREFIX: &str = "CP";
 pub const PICKUP_PREFIX: &str = "PK";
 pub const SLIP_PREFIX: &str = "PS";
-pub const PAY_SLIP_PREFIX: &str = "SL";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -658,9 +655,6 @@ pub fn classify(code: &str) -> Scanned {
     }
     if let Some(no) = code.strip_prefix(SLIP_PREFIX) {
         return Scanned::ParcelSlip(no.to_string());
-    }
-    if code.starts_with(PAY_SLIP_PREFIX) {
-        return Scanned::PaySlip(code.to_string());
     }
     if code.starts_with(COUPON_PREFIX) {
         return COUPONS
@@ -741,7 +735,6 @@ mod tests {
                 p.code
             );
         }
-        assert_eq!(classify("SL000001"), Scanned::PaySlip("SL000001".into()));
         assert_eq!(classify("9999"), Scanned::Unknown);
     }
 }

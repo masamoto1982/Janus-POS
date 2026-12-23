@@ -1026,7 +1026,10 @@ fn idle_attended_register_logs_out() {
         json!({"type":"checkout","register":1,"side":"counter"}),
     );
     confirm_point(&mut s, 1);
-    ok(&mut s, json!({"type":"insert","register":1,"amount":100}));
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
     let v = reg(&s, 1);
     assert!(v.idle_voids);
     assert!(v.idle_revert_in.is_some());
@@ -1097,7 +1100,10 @@ fn inlet_pays_and_change_waits_in_outlet() {
         json!({"type":"checkout","register":1,"side":"counter"}),
     );
     confirm_point(&mut s, 1);
-    ok(&mut s, json!({"type":"insert","register":1,"amount":100}));
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
     assert!(
         run(&mut s, json!({"type":"finish_insert","register":1})).is_err(),
         "not enough yet"
@@ -3053,7 +3059,10 @@ fn thirty_seconds_without_insert_means_done_inserting() {
     );
     confirm_point(&mut s, 1);
     assert_eq!(reg(&s, 1).counter.method, None, "method not chosen yet");
-    ok(&mut s, json!({"type":"insert","register":1,"amount":100}));
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
     assert_eq!(
         reg(&s, 1).counter.method,
         Some(PaymentMethod::Cash),
@@ -5550,31 +5559,103 @@ fn exchange_plan_starts_at_the_opener() {
     }
 }
 
-/// 仕様 4.1：レジの種類は決まっていて、スタッフバーコードでも設定でも変わらない
+fn badge(s: &mut Store, r: u8) {
+    ok(
+        s,
+        json!({"type":"scan","register":r,"side":"counter","code":"ST001"}),
+    );
+}
+
+fn kinds(s: &Store) -> Vec<RegisterKind> {
+    s.snapshot().registers.iter().map(|r| r.kind).collect()
+}
+
+const NORMAL: [RegisterKind; 2] = [RegisterKind::Attended, RegisterKind::SelfService];
+const SWAPPED: [RegisterKind; 2] = [RegisterKind::SelfService, RegisterKind::Attended];
+
+/// 仕様 4.1：ふだんの役割は固定で、ログイン・ログアウトでもスタッフバーコードを読んだだけでも変わらない
 #[test]
-fn register_kinds_are_fixed() {
+fn register_roles_stay_fixed_in_normal_operation() {
     let mut s = Store::new(1, 1, 1, 3);
-    let kinds = |s: &Store| {
-        s.snapshot()
-            .registers
-            .iter()
-            .map(|r| r.kind)
-            .collect::<Vec<_>>()
-    };
-    let fixed = vec![RegisterKind::Attended, RegisterKind::SelfService];
-    assert_eq!(kinds(&s), fixed);
     login(&mut s, 1);
-    assert_eq!(kinds(&s), fixed);
+    assert_eq!(kinds(&s), NORMAL);
     ok(&mut s, json!({"type":"logout","register":1}));
-    assert_eq!(kinds(&s), fixed);
-    let e = run(
-        &mut s,
-        json!({"type":"scan","register":2,"side":"counter","code":"ST001"}),
-    )
-    .unwrap_err();
-    assert!(e.contains("ログイン"), "{e}");
-    assert_eq!(kinds(&s), fixed);
+    assert_eq!(kinds(&s), NORMAL);
+    let swap = json!({"type":"swap_roles","register":2,"with":1});
+    assert!(
+        run(&mut s, swap).is_err(),
+        "スタッフバーコードを読むまで交代できない"
+    );
+    badge(&mut s, 2);
+    assert!(reg(&s, 2).swap_ask);
     assert_eq!(reg(&s, 2).counter.state, StaffState::Absent);
+    ok(&mut s, json!({"type":"cancel_swap","register":2}));
+    assert!(!reg(&s, 2).swap_ask);
+    badge(&mut s, 2);
+    advance(&mut s, janus_pos_core::store::SWAP_ASK_MS + 100);
+    assert!(!reg(&s, 2).swap_ask, "答えがなければ取りやめる");
+    badge(&mut s, 2);
+    scan(&mut s, 2, "floor", BREAD);
+    advance(&mut s, 100);
+    assert!(!reg(&s, 2).swap_ask, "お客様が使い始めたら取りやめる");
+    let again = json!({"type":"scan","register":2,"side":"counter","code":"ST001"});
+    assert!(run(&mut s, again).is_err(), "お買い物の途中は尋ねない");
+    assert_eq!(kinds(&s), NORMAL);
+}
+
+/// 仕様 4.6：有人レジのトラブルのとき、セルフレジと役割を交代する。途中の取引は中止し、現金は代わりのレジで扱う
+#[test]
+fn a_self_register_takes_over_when_the_attended_register_fails() {
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", BREAD);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"confirm_point_card","register":1,"side":"counter"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
+    badge(&mut s, 2);
+    ok(&mut s, json!({"type":"swap_roles","register":2,"with":1}));
+    assert_eq!(kinds(&s), SWAPPED);
+    let old = reg(&s, 1);
+    assert!(old.counter.lines.is_empty());
+    assert_eq!(old.counter.state, StaffState::Absent);
+    assert_eq!(old.outlet, 100, "預かっていた現金は返す");
+    assert_eq!(reg(&s, 2).counter.state, StaffState::Ready);
+    ok(&mut s, json!({"type":"take_outlet","register":1}));
+
+    let before = reg(&s, 2).counter.drawer_total;
+    scan(&mut s, 2, "counter", BREAD);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"counter"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"confirm_point_card","register":2,"side":"counter"}),
+    );
+    pay_cash(&mut s, 2);
+    assert_eq!(reg(&s, 2).counter.drawer_total, before + 160);
+    assert!(
+        run(
+            &mut s,
+            json!({"type":"insert_cash","register":1,"denomination":100,"count":1})
+        )
+        .is_err(),
+        "セルフレジになったレジ1は現金を受け取らない"
+    );
+    same_after_reload(&s);
+
+    badge(&mut s, 1);
+    ok(&mut s, json!({"type":"swap_roles","register":1,"with":2}));
+    assert_eq!(kinds(&s), NORMAL, "直ったら同じ手順で戻す");
 }
 
 /// 仕様 4.2：有人レジはスタッフがログインしてから商品を登録する。売り場側では商品を登録しない
@@ -5630,16 +5711,21 @@ fn self_register_refuses_staff_goods_at_the_first_scan() {
 #[test]
 fn self_register_takes_no_cash() {
     let mut s = Store::new(1, 1, 1, 1);
+    let before = reg(&s, 2).counter.drawer_total;
     to_self_payment(&mut s, BREAD);
     assert!(run(
         &mut s,
         json!({"type":"select_payment","register":2,"side":"floor","method":"cash"})
     )
     .is_err());
-    assert!(run(&mut s, json!({"type":"insert","register":2,"amount":1000})).is_err());
+    assert!(run(
+        &mut s,
+        json!({"type":"insert_cash","register":2,"denomination":1000,"count":1})
+    )
+    .is_err());
     let v = reg(&s, 2);
     assert_eq!(v.floor.inserted, 0);
-    assert!(v.counter.drawer.iter().all(|(_, n)| *n == 0));
+    assert_eq!(v.counter.drawer_total, before, "自動釣銭機は使わない");
 }
 
 fn to_self_payment(s: &mut Store, code: &str) {
@@ -5653,115 +5739,9 @@ fn to_self_payment(s: &mut Store, code: &str) {
     }
 }
 
-fn issue_slip(s: &mut Store) -> String {
-    ok(s, json!({"type":"issue_slip","register":2,"side":"floor"}));
-    reg(s, 2).slip_issued.unwrap()
-}
-
-/// 仕様 4.6：セルフレジで発行したお支払い用レシートを有人レジで読むと、そのままお会計に進み、現金で払える
+/// 仕様 6.7：セルフレジの残高不足は、ほかの決済を選び直す。現金の併用もチャージもできない
 #[test]
-fn a_pay_slip_from_the_self_register_is_paid_at_the_attended_register() {
-    let mut s = Store::new(1, 1, 1, 1);
-    scan(&mut s, 2, "floor", "PC12345678");
-    scan(&mut s, 2, "floor", TEA);
-    to_self_payment(&mut s, BREAD);
-    let total = reg(&s, 2).floor.total;
-    let no = issue_slip(&mut s);
-    let v = reg(&s, 2);
-    assert!(
-        v.floor.lines.is_empty(),
-        "セルフレジは次のお客様を受けられる"
-    );
-    assert!(open_calls(&s, 2).is_empty(), "スタッフは呼ばない");
-    let slips = s.snapshot().slips;
-    assert_eq!(slips.len(), 1);
-    assert_eq!((slips[0].register, slips[0].total), (2, total));
-
-    let read = json!({"type":"scan","register":1,"side":"counter","code":no});
-    assert!(
-        run(&mut s, read.clone()).is_err(),
-        "ログインするまで読めない"
-    );
-    login(&mut s, 1);
-    ok(&mut s, read.clone());
-    let v = reg(&s, 1);
-    assert_eq!(v.floor.phase, Phase::Paying);
-    assert_eq!(v.floor.total, total);
-    assert!(v.floor.point_card);
-    assert!(s.snapshot().slips.is_empty());
-    pay_cash(&mut s, 1);
-    assert_eq!(reg(&s, 1).last_receipt.unwrap().total, total);
-
-    ok(&mut s, json!({"type":"take_outlet","register":1}));
-    advance(&mut s, 3_100);
-    login(&mut s, 1);
-    assert!(run(&mut s, read).is_err(), "一枚のレシートで払えるのは一度");
-}
-
-/// 仕様 4.6：お支払い用レシートはセルフレジでは読めず、有人レジでも取引の途中には読めない
-#[test]
-fn a_pay_slip_is_refused_at_the_self_register_and_during_a_transaction() {
-    let mut s = Store::new(1, 1, 1, 1);
-    to_self_payment(&mut s, BREAD);
-    let no = issue_slip(&mut s);
-    let e = run(
-        &mut s,
-        json!({"type":"scan","register":2,"side":"floor","code":no}),
-    )
-    .unwrap_err();
-    assert!(e.contains("有人レジ"), "{e}");
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", TEA);
-    let read = json!({"type":"scan","register":1,"side":"counter","code":no});
-    assert!(run(&mut s, read.clone()).is_err());
-    assert_eq!(s.snapshot().slips.len(), 1, "レシートはなくならない");
-    hold(&mut s, 1).unwrap();
-    ok(&mut s, read);
-    assert_eq!(line_codes(&reg(&s, 1)), vec![BREAD]);
-}
-
-/// 仕様 4.6：お支払い用レシートを発行するのはセルフレジのお支払いの画面だけ
-#[test]
-fn a_pay_slip_is_issued_only_while_paying_at_the_self_register() {
-    let mut s = Store::new(1, 1, 1, 1);
-    let issue = |r: u8, side: &str| json!({"type":"issue_slip","register":r,"side":side});
-    scan(&mut s, 2, "floor", BREAD);
-    assert!(run(&mut s, issue(2, "floor")).is_err(), "お会計前");
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", BREAD);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert!(run(&mut s, issue(1, "counter")).is_err(), "有人レジ");
-}
-
-/// 仕様 4.6：使いかけのポイントは、お支払い用レシートの発行で残高に戻す
-#[test]
-fn issuing_a_pay_slip_returns_the_used_points() {
-    let mut s = Store::new(1, 1, 1, 1);
-    scan(&mut s, 2, "floor", "PC12345678");
-    to_self_payment(&mut s, BREAD);
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":2,"side":"floor","method":"points"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"use_points","register":2,"side":"floor","how":"amount","points":100}),
-    );
-    assert_eq!(reg(&s, 2).points.balance, Some(1_150));
-    let no = issue_slip(&mut s);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", &no);
-    let v = reg(&s, 1);
-    assert_eq!(v.points.balance, Some(1_250));
-    assert_eq!((v.prepaid, v.floor.due), (0, 160));
-}
-
-/// 仕様 6.7：セルフレジの残高不足は、ほかの決済を選ぶか有人レジで支払う
-#[test]
-fn emoney_short_at_the_self_register_leads_to_another_method_or_a_pay_slip() {
+fn emoney_short_at_the_self_register_leads_to_another_method() {
     let mut s = Store::new(1, 1, 1, 1);
     for _ in 0..7 {
         scan(&mut s, 2, "floor", BREAD);
@@ -5790,25 +5770,21 @@ fn emoney_short_at_the_self_register_leads_to_another_method_or_a_pay_slip() {
         )
         .is_err());
     }
-    issue_slip(&mut s);
+    ok(
+        &mut s,
+        json!({"type":"resolve_emoney_short","register":2,"side":"floor","choice":"cancel"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"select_payment","register":2,"side":"floor","method":"credit"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"tap_emoney","register":2,"method":"credit"}),
+    );
     assert_eq!(emoney_balance(&s), 1_000);
-    assert_eq!(s.snapshot().slips[0].total, 1_120);
-}
-
-/// 仕様 4.6：発行の案内はしばらくで消え、発行したレシートは保存した状態からも戻る
-#[test]
-fn the_pay_slip_notice_times_out_but_the_slip_survives_a_reload() {
-    use janus_pos_core::store::SLIP_NOTE_MS;
-    let mut s = Store::new(1, 1, 1, 1);
-    to_self_payment(&mut s, BREAD);
-    let no = issue_slip(&mut s);
-    same_after_reload(&s);
-    advance(&mut s, SLIP_NOTE_MS + 100);
-    assert!(reg(&s, 2).slip_issued.is_none());
-    let mut back = same_after_reload(&s);
-    login(&mut back, 1);
-    scan(&mut back, 1, "counter", &no);
-    assert_eq!(reg(&back, 1).counter.lines.len(), 1);
+    assert_eq!(reg(&s, 2).last_receipt.unwrap().total, 1_120);
+    assert!(open_calls(&s, 2).is_empty(), "スタッフは呼ばない");
 }
 
 /// 仕様 11.1：セルフレジの呼び鈴は、「対応しました」かスタッフバーコードで止める。取引はお客様のまま

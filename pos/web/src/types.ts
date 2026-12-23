@@ -52,7 +52,7 @@ export type Cash = Array<[number, number]>;
 
 export type CashInKind = "deposit" | "changer_refill";
 
-export type CashOutKind = "refund" | "expense" | "emergency" | "pickup" | "changer_collect";
+export type CashOutKind = "expense" | "emergency" | "pickup" | "changer_collect";
 
 export type CatalogItem = { code: string, name: string, price: number, category: Category, category_label: string, age: number | null, legal_age: number | null, store_age: number | null, limit: number | null, tax_class: string, 
 /**
@@ -70,11 +70,20 @@ dates: Dates | null, };
 
 export type Category = "food" | "drink" | "daily" | "newspaper" | "magazine" | "alcohol" | "tobacco" | "smoking_goods" | "adult_book" | "adult_goods" | "lottery" | "fireworks" | "fast_food" | "bag" | "service" | "stamp" | "voucher";
 
-export type Command = { "type": "scan", register: number, side: Side, code: string, } | { "type": "register_ff", register: number, side?: Side, code: string, qty: number, force?: boolean, } | { "type": "check_ff", register: number, side: Side, line_id: number, handed: number, } | { "type": "complete_service", register: number, line_id: number, amount: number, } | { "type": "parcel_length", register: number, line_id: number, sum_cm: number, } | { "type": "parcel_size", register: number, line_id: number, sum_cm: number, weight_g: number, } | { "type": "parcel_postal", register: number, line_id: number, postal: string, } | { "type": "parcel_back", register: number, line_id: number, } | { "type": "parcel_next", register: number, more: boolean, } | { "type": "pickup_handover", register: number, } | { "type": "pickup_found", register: number, found?: boolean | null, } | { "type": "remove_line", register: number, side: Side, line_id: number, } | { "type": "cancel_item", register: number, side: Side, code: string, } | { "type": "set_qty", register: number, side: Side, line_id: number, qty: number, } | { "type": "remove_coupon", register: number, side: Side, coupon_id: number, } | { "type": "dismiss_returned", register: number, } | { "type": "touch", register: number, side?: Side, } | { "type": "checkout", register: number, side: Side, } | { "type": "back_to_registering", register: number, side: Side, } | { "type": "select_payment", register: number, side: Side, method: PaymentMethod, } | { "type": "choose_age_check", register: number, side?: Side, id_check: boolean, } | { "type": "early_age_check", register: number, side?: Side, start: boolean, } | { "type": "dismiss_confiscated", register: number, } | { "type": "dismiss_ff_collect", register: number, } | { "type": "dismiss_passed", register: number, } | { "type": "check_bill", register: number, side?: Side, line_id: number, checked: boolean, } | { "type": "affix_receipt_stamp", register: number, side?: Side, } | { "type": "affix_stamp", register: number, side?: Side, line_id: number, affixed: boolean, } | { "type": "hand_over_bills", register: number, side?: Side, } | { "type": "hand_tickets", register: number, side?: Side, handed: number, } | { "type": "receive_tickets", register: number, side?: Side, received: number, } | { "type": "insert_cash", register: number, denomination: number, count: number, } | { "type": "finish_insert", register: number, } | { "type": "tap_emoney", register: number, method?: PaymentMethod, } | { "type": "start_emoney", register: number, side: Side, kind: EmoneyKind, } | { "type": "close_emoney", register: number, side: Side, } | { "type": "resolve_emoney_short", register: number, side: Side, choice: ShortChoice, } | { "type": "call_staff", register: number, topic?: CallTopic, } | { "type": "confirm_point_card", register: number, side: Side, } | { "type": "use_points", register: number, side: Side, how: PointsUse, 
+/**
+ * 最後に出した電子マネーのチャージのレシート
+ */
+export type ChargeReceipt = { slip: string, dated: string, register: number, amount: number, balance: number, };
+
+export type Command = { "type": "scan", register: number, side: Side, code: string, } | { "type": "register_ff", register: number, side?: Side, code: string, qty: number, force?: boolean, } | { "type": "check_ff", register: number, side: Side, line_id: number, handed: number, } | { "type": "complete_service", register: number, line_id: number, amount: number, } | { "type": "parcel_length", register: number, line_id: number, sum_cm: number, } | { "type": "parcel_size", register: number, line_id: number, sum_cm: number, weight_g: number, } | { "type": "parcel_postal", register: number, line_id: number, postal: string, } | { "type": "parcel_back", register: number, line_id: number, } | { "type": "parcel_next", register: number, more: boolean, } | { "type": "pickup_handover", register: number, } | { "type": "pickup_found", register: number, found?: boolean | null, } | { "type": "remove_line", register: number, side: Side, line_id: number, } | { "type": "cancel_item", register: number, side: Side, code: string, } | { "type": "set_qty", register: number, side: Side, line_id: number, qty: number, } | { "type": "remove_coupon", register: number, side: Side, coupon_id: number, } | { "type": "dismiss_returned", register: number, } | { "type": "touch", register: number, side?: Side, } | { "type": "checkout", register: number, side: Side, } | { "type": "back_to_registering", register: number, side: Side, } | { "type": "select_payment", register: number, side: Side, method: PaymentMethod, } | { "type": "choose_age_check", register: number, side?: Side, id_check: boolean, } | { "type": "early_age_check", register: number, side?: Side, start: boolean, } | { "type": "dismiss_confiscated", register: number, } | { "type": "dismiss_ff_collect", register: number, } | { "type": "dismiss_passed", register: number, } | { "type": "check_bill", register: number, side?: Side, line_id: number, checked: boolean, } | { "type": "affix_receipt_stamp", register: number, side?: Side, } | { "type": "affix_stamp", register: number, side?: Side, line_id: number, affixed: boolean, } | { "type": "hand_over_bills", register: number, side?: Side, } | { "type": "hand_tickets", register: number, side?: Side, handed: number, } | { "type": "receive_tickets", register: number, side?: Side, received: number, } | { "type": "insert_cash", register: number, denomination: number, count: number, } | { "type": "finish_insert", register: number, } | { "type": "tap_emoney", register: number, method?: PaymentMethod, 
+/**
+ * クレジットカードの下四桁（返品で同じカードかを確かめる）
+ */
+card?: string, } | { "type": "start_emoney", register: number, side: Side, kind: EmoneyKind, } | { "type": "close_emoney", register: number, side: Side, } | { "type": "resolve_emoney_short", register: number, side: Side, choice: ShortChoice, } | { "type": "call_staff", register: number, topic?: CallTopic, } | { "type": "confirm_point_card", register: number, side: Side, } | { "type": "use_points", register: number, side: Side, how: PointsUse, 
 /**
  * 使うポイント数（how が amount のときだけ）
  */
-points?: number, } | { "type": "read_my_number", register: number, age: number, } | { "type": "answer_call", register: number, } | { "type": "swap_roles", register: number, with: number, } | { "type": "cancel_swap", register: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "logout", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "print_exchange_plan", register: number, unavailable?: Array<number>, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_self_ff", owner_id: string, password: string, tab: FfTab, on: boolean, } | { "type": "set_self_tobacco", owner_id: string, password: string, on: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
+points?: number, } | { "type": "read_my_number", register: number, age: number, } | { "type": "answer_call", register: number, } | { "type": "swap_roles", register: number, with: number, } | { "type": "release_call", register: number, } | { "type": "end_emergency", register: number, } | { "type": "void_transaction", register: number, } | { "type": "hold_transaction", register: number, } | { "type": "resume_held", register: number, } | { "type": "logout", register: number, } | { "type": "pause", register: number, } | { "type": "cash_out", register: number, kind: CashOutKind, amount: number, password?: string, } | { "type": "cash_in", register: number, kind: CashInKind, amount: number, } | { "type": "waste_expired_ff", register: number, code: string, } | { "type": "print_exchange_plan", register: number, unavailable?: Array<number>, } | { "type": "open_menu", register: number, screen?: MenuScreen | null, exchange_to?: number, } | { "type": "find_sale", register: number, dated: string, slip: string, } | { "type": "set_refund_qty", register: number, item?: number, qty: number, } | { "type": "refund", register: number, password: string, } | { "type": "insert", register: number, amount: number, } | { "type": "take_outlet", register: number, } | { "type": "claim", register: number, side: Side, } | { "type": "add_age_rule", owner_id: string, password: string, target: RuleTarget, min_age: number, } | { "type": "remove_age_rule", owner_id: string, password: string, rule_id: number, } | { "type": "set_product_age", owner_id: string, password: string, code: string, min_age?: number | null, } | { "type": "set_sale_limit", owner_id: string, password: string, code: string, limit?: number | null, } | { "type": "set_self_ff", owner_id: string, password: string, tab: FfTab, on: boolean, } | { "type": "set_self_tobacco", owner_id: string, password: string, on: boolean, } | { "type": "verify_owner", owner_id: string, password: string, } | { "type": "set_tax_rate", owner_id: string, password: string, class_id: string, rate_bp: number, } | { "type": "add_tax_class", owner_id: string, password: string, name: string, kind: TaxKind, rate_bp: number, } | { "type": "set_product_tax", owner_id: string, password: string, code: string, class_id: string, } | { "type": "set_invoice", owner_id: string, password: string, invoice_no: string, rounding: Rounding, } | { "type": "set_bell_loss", percent: number, } | { "type": "set_bell_offline", bell: number, offline: boolean, } | { "type": "set_bell_on", bell: number, on: boolean, };
 
 export type Confiscated = { name: string, qty: number, };
 
@@ -192,7 +201,7 @@ export type FloorView = { phase: Phase, lines: Array<FloorLine>, coupons: Array<
 
 export type Menu = { screen: MenuScreen, exchange_to: number, };
 
-export type MenuScreen = "top" | "refund" | "emergency" | "deposit" | "expense" | "changer" | "journal" | "waste" | "ff_fresh" | "exchange_plan";
+export type MenuScreen = "top" | "refund" | "emergency" | "deposit" | "expense" | "changer" | "journal" | "waste" | "ff_fresh" | "exchange_plan" | "swap";
 
 /**
  * 四段目のボタンと五段目のタブ
@@ -304,7 +313,15 @@ points_used: number,
 /**
  * 付与・利用のあとのポイント残高（カードを読んでいなければなし）
  */
-point_balance: number | null, };
+point_balance: number | null, 
+/**
+ * 伝票番号（0〜9・A〜Z の 4 桁）。返品返金のとき、取引日時と合わせて取引を呼び出す
+ */
+slip: string, 
+/**
+ * 取引日時（年月日時分の 12 桁）
+ */
+dated: string, };
 
 /**
  * 通常のお買い物でレシート（金銭の受取書）に収入印紙が要るとき。
@@ -315,6 +332,43 @@ export type ReceiptStamp = { stamp: number,
  * 印紙税の判定に使う税抜の金額
  */
 base: number, };
+
+export type RefundItem = { name: string, qty: number, amount: number, };
+
+/**
+ * 一回の返品返金で返すもの
+ */
+export type RefundPlan = { 
+/**
+ * 返品する商品（品名・点数・値引き後の額）
+ */
+items: Array<RefundItem>, total: number, parts: Array<SalePart>, points_used: number, points_earned: number, };
+
+/**
+ * 最後に出した返品レシート
+ */
+export type RefundReceipt = { slip: string, dated: string, register: number, staff: string, 
+/**
+ * 元の取引の取引日時と伝票番号
+ */
+sale_dated: string, sale_slip: string, plan: RefundPlan, };
+
+/**
+ * 返品返金の画面：呼び出した取引と、選んだ点数・返し方
+ */
+export type RefundView = { sale: SaleRecord, 
+/**
+ * 明細ごとの返品する点数
+ */
+qty: Array<number>, plan: RefundPlan, 
+/**
+ * 取引の全体だけを取り消せる（クレジットカード）
+ */
+whole: boolean, 
+/**
+ * クレジットカードを決済端末にあてるのを待っている
+ */
+card_wait: boolean, };
 
 export type RegisterKind = "attended" | "self_service";
 
@@ -338,11 +392,11 @@ emergency_log: EmergencyLog | null, active_side: Side | null, lamp: boolean, cal
 /**
  * スタッフがログインしていないレジの、まだ応答のない呼び出し。種類を問わず、最下段に呼び出し中の案内を出す
  */
-waiting_calls: Array<CallKind>, kind: RegisterKind, 
+waiting_calls: Array<CallKind>, kind: RegisterKind, kind_label: string, outlet: number, outlet_detail: Array<[number, number]>, menu: Menu | null, 
 /**
- * セルフレジのレジカウンター側に、有人レジと役割を交代するか尋ねる画面を出す
+ * 返品返金で呼び出した取引
  */
-swap_ask: boolean, kind_label: string, outlet: number, outlet_detail: Array<[number, number]>, menu: Menu | null, 
+refund: RefundView | null, 
 /**
  * 明細画面で何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
  */
@@ -388,6 +442,46 @@ export type RuleChange = { at: number, by: string, change: string, };
 
 export type RuleTarget = { "kind": "category", category: Category, } | { "kind": "product", code: string, };
 
+export type SaleItem = { name: string, qty: number, unit_price: number, 
+/**
+ * クーポンの値引き（一点につき一つ）
+ */
+discounts: Array<number>, 
+/**
+ * ポイント付与・利用の対象
+ */
+points: boolean, };
+
+/**
+ * 支払方法ごとの支払額（お釣りは除く。ポイント利用は points_used に持つ）
+ */
+export type SalePart = { method: PaymentMethod, amount: number, };
+
+/**
+ * 取引の記録。返品した分は引いていき、いつもまだ返品していない分を表す
+ */
+export type SaleRecord = { no: number, 
+/**
+ * 伝票番号
+ */
+slip: string, 
+/**
+ * 取引日時（年月日時分の 12 桁）
+ */
+dated: string, register: number, total: number, items: Array<SaleItem>, parts: Array<SalePart>, 
+/**
+ * 決済に使ったクレジットカード（下四桁）
+ */
+card: string | null, point_card: string | null, points_used: number, points_earned: number, 
+/**
+ * 返金できない取引（公共料金・電子マネーのチャージ・お支払いのない取引）
+ */
+no_refund: boolean, 
+/**
+ * 済んだ返品返金の、返品レシートの伝票番号
+ */
+refund_slips: Array<string>, };
+
 export type ShortChoice = "cancel" | "cash" | "cash_confirmed" | "charge";
 
 export type Side = "counter" | "floor";
@@ -405,6 +499,10 @@ ff_batches: Array<FfBatchView>, nav: Array<NavButtonView>, bell_loss: number, ac
  * 最後にレシートに出した両替の段取り
  */
 exchange_plan: PrintedPlan | null, 
+/**
+ * 最後に出した返品レシート
+ */
+refund_receipt: RefundReceipt | null, charge_receipt: ChargeReceipt | null, 
 /**
  * 釣銭機の在高の目安（ニアエンプティ・ニアフル）
  */

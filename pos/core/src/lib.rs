@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod exchange_plan;
 pub mod parcel;
 pub mod rng;
+pub mod sale;
 pub mod store;
 pub mod tax;
 

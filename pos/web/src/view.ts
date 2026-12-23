@@ -17,6 +17,10 @@ import type {
   ReturnedCoupon as Returned,
   Command,
   PaymentMethod,
+  RefundReceipt,
+  ChargeReceipt,
+  RefundPlan,
+  RefundView,
   FloorView,
   FfState,
   FfBatchView,
@@ -733,13 +737,13 @@ export function qtyPopup(r: RegisterView, side: Side): string {
     </div>`;
 }
 
-export type PadTarget = "pcm" | "pkg" | "post" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn";
+export type PadTarget = "pcm" | "pkg" | "post" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn" | "rdt" | "rsl";
 /** error：テンキーの「決定」で送った入力が受け付けられなかった理由。テンキーを開いたまま表示し、次のキーで消す */
 export type PadEntry = { target: PadTarget; line?: number; digits: string; error?: string };
 export const padEntry = new Map<string, PadEntry>();
 export const padValue = new Map<string, string>();
 export const padValueKey = (reg: number, target: PadTarget, line?: number): string => `${reg}:${target}:${line ?? ""}`;
-export const PAD: Record<PadTarget, { title: string; unit: string; max: number; decimal?: boolean; code?: boolean }> = {
+export const PAD: Record<PadTarget, { title: string; unit: string; max: number; decimal?: boolean; code?: boolean; letters?: boolean }> = {
   pcm: { title: "三辺の長さの合計", unit: "cm", max: 3 },
   pkg: { title: "荷物の重さ", unit: "kg", max: 3, decimal: true },
   post: { title: "お届け先の郵便番号（7桁）", unit: "", max: 7, code: true },
@@ -751,11 +755,13 @@ export const PAD: Record<PadTarget, { title: string; unit: string; max: number; 
   mpw: { title: "店舗パスワード", unit: "", max: 8, code: true },
   ppt: { title: "使うポイント数", unit: "P", max: 5 },
   cpn: { title: "取り消す枚数", unit: "枚", max: 3 },
+  rdt: { title: "取引日時（年月日・時分）", unit: "", max: 12, code: true },
+  rsl: { title: "伝票番号", unit: "", max: 4, code: true, letters: true },
 };
 /** 入力フォームの幅の見本：いちばん長く打ち込んだときの表示（law.ts fitForms が幅を決める） */
 const padFit = (target: PadTarget): string => padShow(target, "0".repeat(PAD[target].max)) + (PAD[target].decimal ? "." : "");
 export const padShow = (target: PadTarget, digits: string): string =>
-  target === "mpw" ? "●".repeat(digits.length) : target === "post" && digits.length > 3 ? `${digits.slice(0, 3)}-${digits.slice(3)}` : digits;
+  target === "mpw" ? "●".repeat(digits.length) : target === "rdt" ? datedText(digits) : target === "post" && digits.length > 3 ? `${digits.slice(0, 3)}-${digits.slice(3)}` : digits;
 
 /** 入力欄。st を渡した欄はテンキーの「決定」でそのまま送信する（画面側に決定ボタンを置かない）ので、操作できないときは欄ごと押せなくする */
 function padField(reg: number, side: Side, target: PadTarget, value: string, placeholder: string, aria: string, line?: number, cls = "", st?: Gate): string {
@@ -789,9 +795,15 @@ export function padPopup(r: RegisterView, side: Side): string {
         <div class="qty-pop-name">${esc(title)}</div>
         <div class="qty-pop-value">${shown ? `${esc(shown)}${d.unit ? `<small> ${d.unit}</small>` : ""}` : `<span class="muted">${d.unit || "　"}</span>`}</div>
         ${now}${e.error ? `<div class="pad-error" role="alert">${esc(e.error)}</div>` : ""}
-        <div class="qty-pop-keys">${["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((x) => k(x)).join("")}${last}</div>
+        ${d.letters ? letterKeys(k, `<button type="button" class="pad-key pad-fn primary" data-pad="${reg}:${side}:ok"${ok ? "" : " disabled"}>決定</button>`) : `<div class="qty-pop-keys">${["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((x) => k(x)).join("")}${last}</div>`}
       </div>
     </div>`;
+}
+
+/** 伝票番号のキー：数字の段の下に Qwerty 配列の三段（user 2026-12-24）。最下段はテンキーと同じ「バック」「←」「決定」 */
+function letterKeys(k: (key: string, label?: string, cls?: string) => string, ok: string): string {
+  const rows = ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"].map((row) => `<div class="key-row">${[...row].map((x) => k(x)).join("")}</div>`).join("");
+  return `<div class="qty-pop-keys letters">${rows}<div class="key-row fn">${k("cancel", "バック", "pad-key pad-fn ghost back-btn")}${k("back", "←", "pad-key pad-fn neg")}${ok}</div></div>`;
 }
 
 /** 二千円札は取り扱わないので、自動釣銭機がそのまま出金ボックスに返す。なぜ戻ってきたかを両画面に出し、出金ボックスから取り出すと消える。
@@ -851,24 +863,23 @@ function emergencyEnded(snap: Snapshot, log: { started_at: number; ended_at: num
 export function callScreen(r: RegisterView): string {
   const v = r.counter;
   // 用件は最初の呼び出しの一件だけ（「＆」で繋がない）。スタッフがレジに着けば、残りはお客様との対話でわかる（user 2026-11-14）。
-  // セルフレジにはログインがないので、「対応しました」で鳴動を止める（スタッフバーコードを読んでも同じ）
+  // セルフレジの呼び出しはログインせずに「対応しました」で止める（スタッフバーコードを読んでも同じ）
   const first = [...v.calls].sort((a, b) => a.created_at - b.created_at || a.id - b.id)[0];
   const reason = first?.topic ?? "";
   return `<div class="call-screen">
       <b class="call-reason mode-big">${esc(reason)}</b>
-      ${r.kind === "self_service" ? `<div class="point-choices counter-only">${btn("対応しました", { type: "answer_call", register: r.id }, undefined, "primary")}</div>` : `<p class="small">鳴動を止めるにはログインしてください</p>`}
+      ${r.kind === "self_service" && v.calls.some((c) => c.kind === "customer_help") ? `<div class="point-choices counter-only">${btn("対応しました", { type: "answer_call", register: r.id }, undefined, "primary")}</div>` : `<p class="small">鳴動を止めるにはログインしてください</p>`}
     </div>`;
 }
 
-/** セルフレジのレジカウンター側でスタッフバーコードを読んだとき：有人レジのトラブルのときだけ、役割を交代する（仕様 4.6） */
-function swapScreen(r: RegisterView, snap: Snapshot): string {
-  const swaps = snap.registers
+/** セルフレジの店舗メニューの「役割の交代」：有人レジのトラブルのときだけ交代する（仕様 4.6） */
+function swapScreen(r: RegisterView, snap?: Snapshot): string {
+  const swaps = (snap?.registers ?? [])
     .filter((o) => o.kind === "attended")
-    .map((o) => btn(`レジ${o.id}と交代する`, { type: "swap_roles", register: r.id, with: o.id }, undefined, "primary"))
+    .map((o) => btn(`レジ${o.id}と交代する`, { type: "swap_roles", register: r.id, with: o.id }, undefined, "menu-item"))
     .join("");
-  return confirm(`${msg("有人レジと役割を交代しますか？", "有人レジのトラブルのときだけ交代してください")}
-      <div class="point-choices counter-only">${swaps}</div>
-      <div class="back-foot counter-only">${btn("バック", { type: "cancel_swap", register: r.id }, undefined, "md ghost back-btn")}</div>`);
+  return `${msg("有人レジと役割を交代しますか？", "有人レジのトラブルのときだけ交代してください")}
+      <div class="menu-list">${swaps}</div>`;
 }
 
 /** 売り場側の年齢確認（有人レジで「する」を選んだとき、セルフレジでたばこを買うとき）。お客様がマイナンバーカードを決済端末にかざす */
@@ -1456,12 +1467,14 @@ export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): strin
   if (r.paused) return pausedScreen(side === "counter" ? "スタッフバーコードを読むと再開します" : undefined);
   if (r.emergency) return emergencyScreen(r, side);
   if (r.emergency_log && side === "counter") return emergencyEnded(snap, r.emergency_log);
-  if (r.swap_ask && side === "counter") return swapScreen(r, snap);
   if (!r.menu && r.outlet_detail.some(([d]) => d === 2000)) return returned2000(side);
   if (r.waiting_calls.length && side === "counter") return callScreen(r);
   if (r.waiting_calls.length && side === "floor" && r.bell_dead) return bellDeadScreen();
   if (!r.menu && (r.emoney || r.emoney_short !== null || r.emoney_partial !== null)) return confirm(emoneyScreen(r, side));
-  return r.kind === "attended" ? attendedScreen(r, side, snap) : selfServiceScreen(r, side, snap.self_tobacco);
+  // 仕様 13.2：クレジットカードの取り消しは、お客様に売り場側の決済端末へかざしてもらう
+  if (r.refund?.card_wait && side === "floor") return confirm(msg(`お支払いに使ったクレジットカードを${device("決済端末")}にかざしてください`, `お取引を取り消します<br>カードの下四桁 ${esc(r.refund.sale.card ?? "")}`));
+  // セルフレジの店舗メニューも、有人レジと同じ画面（売り場側は休止中）
+  return r.kind === "attended" || r.menu ? attendedScreen(r, side, snap) : selfServiceScreen(r, side, snap.self_tobacco);
 }
 
 function emoneyScreen(r: RegisterView, side: Side): string {
@@ -1879,9 +1892,12 @@ const MENU_LABEL: Record<MenuScreen, string> = {
   waste: "廃棄登録",
   ff_fresh: "FF鮮度管理",
   exchange_plan: "釣銭管理",
+  swap: "役割の交代",
 };
 
 const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "exchange_plan", "journal", "waste", "ff_fresh"];
+/** 仕様 13：セルフレジの店舗メニューにない項目（商品の登録は有人レジで行う） */
+const ATTENDED_MENU: readonly MenuScreen[] = ["waste", "ff_fresh"];
 
 export function storeMenuUsable(r: RegisterView): boolean {
   // 保留した取引があるあいだも取引中（user 2026-11-21：保留中にヘッダー中央で店舗メニューと呼び鈴が並んだ）
@@ -1891,6 +1907,81 @@ export function storeMenuUsable(r: RegisterView): boolean {
 /** 取引中（明細・クーポンがある、または電子マネーの手続き中）は店舗メニューを開けない */
 function inTransaction(r: RegisterView): boolean {
   return r.counter.lines.length > 0 || r.counter.coupons.length > 0 || r.counter.phase === "paying" || r.emoney !== null;
+}
+
+/** 取引日時（年月日時分の 12 桁）の表示。打ちかけでも区切りを入れる */
+export function datedText(d: string): string {
+  const at = (i: number, sep: string): string => (d.length > i ? sep + d.slice(i, i + 2) : "");
+  return `${d.slice(0, 4)}${at(4, "/")}${at(6, "/")}${at(8, " ")}${at(10, ":")}`;
+}
+
+/** 仕様 13.2：返品返金の一画面目。レシートの取引日時と伝票番号で取引を呼び出す */
+function findSaleScreen(r: RegisterView): string {
+  const reg = r.id;
+  const dated = padValue.get(padValueKey(reg, "rdt")) ?? "";
+  const slip = padValue.get(padValueKey(reg, "rsl")) ?? "";
+  const ready = dated.length === PAD.rdt.max && slip.length === PAD.rsl.max;
+  return `<div class="menu-screen"><div class="menu-body"><b class="big">${MENU_LABEL.refund}</b>
+      <p class="muted">レシートの取引日時と伝票番号を入力してください<br>ほかの店舗のレシートは受け付けられません</p>
+      <div class="menu-form">
+        ${padField(reg, "counter", "rdt", dated, "取引日時", "取引日時")}
+        ${padField(reg, "counter", "rsl", slip, "伝票番号", "伝票番号")}
+        ${btn("呼び出す", { type: "find_sale", register: reg, dated, slip }, { allowed: ready, reason: "取引日時と伝票番号を入れてください" }, "primary")}
+      </div></div>${backFootRow({ type: "open_menu", register: reg, screen: "top" })}</div>`;
+}
+
+const METHOD_JA: Record<PaymentMethod, string> = { cash: "現金", emoney: "電子マネー", qr: "バーコード決済", credit: "クレジットカード", points: "ポイント利用" };
+const byCash = (m: PaymentMethod): boolean => m === "cash" || m === "emoney";
+
+/** 返し方の一覧：[見出し, 額]。現金・電子マネーは現金で返し、ほかは取引の情報を取り消す。ポイントはポイントで返す */
+function refundRows(p: RefundPlan): [string, string][] {
+  const rows = p.parts.map((x): [string, string] => [byCash(x.method) ? `${METHOD_JA[x.method]}のお支払い：現金で返金` : `${METHOD_JA[x.method]}のお支払い：取引を取り消し`, yen(x.amount)]);
+  if (p.points_used) rows.push(["ポイント利用：ポイントを返却", pt(p.points_used)]);
+  if (p.points_earned) rows.push(["付与したポイント：取り消し", pt(p.points_earned)]);
+  return rows;
+}
+
+/** 返品する商品を一画面に並べる行数。残りはページで送る */
+const REFUND_ROWS = 5;
+/** 返品返金の商品の一覧で開いているページ（レジごと） */
+export const refundPage = new Map<number, number>();
+
+/** 仕様 13.2：返品返金の二画面目。返品する商品と返し方を確かめ、店舗パスワードを入れて返品する */
+function refundScreen(r: RegisterView, f: RefundView): string {
+  const reg = r.id;
+  const s = f.sale;
+  const again: Command = { type: "find_sale", register: reg, dated: s.dated, slip: s.slip };
+  const head = `<p class="muted">${datedText(s.dated)}　伝票番号 ${esc(s.slip)}　レジ${s.register}</p>`;
+  if (f.card_wait)
+    return `<div class="menu-screen"><div class="menu-body">${msg(`お支払いに使ったクレジットカードを<br>${device("決済端末")}にかざしてもらってください`, `カードの下四桁 ${esc(s.card ?? "")}　取り消す金額 ${yen(f.plan.total)}`)}</div>${backFootRow(again)}</div>`;
+  const pw = padValue.get(padValueKey(reg, "mpw")) ?? "";
+  const cout = find(r.counter.actions, "cash_out");
+  const chosen = f.qty.some((q) => q > 0);
+  const ready = cout.allowed && chosen && pw !== "";
+  const reason = !cout.allowed ? (cout.reason ?? "") : chosen ? "店舗パスワードを入れてください" : "返品する商品を選んでください";
+  const row = (a: string, b: string) => `<tr><th>${esc(a)}</th><td class="num">${b}</td></tr>`;
+  const step = (item: number, qty: number, label: string, on: boolean) => btn(label, { type: "set_refund_qty", register: reg, item, qty }, { allowed: on, reason: null }, "small neg");
+  const pages = Math.ceil(s.items.length / REFUND_ROWS);
+  const page = Math.min(refundPage.get(reg) ?? 0, pages - 1);
+  const rows = s.items
+    .map((i, n) => {
+      const q = f.qty[n];
+      return row(i.name, f.whole ? `${i.qty}点` : `<span class="qty-step">${step(n, q - 1, "−", q > 0)}<b class="refund-qty">${q}／${i.qty}点</b>${step(n, q + 1, "＋", q < i.qty)}</span>`);
+    })
+    .slice(page * REFUND_ROWS, (page + 1) * REFUND_ROWS)
+    .join("");
+  const turn = (d: number, label: string, aria: string) => `<button type="button" class="ff-arrow page-turn${page + d < 0 || page + d >= pages ? " off" : ""}" data-refundpage="${reg}:${page + d}" aria-label="${aria}">${label}</button>`;
+  const pager = pages > 1 ? `<div class="refund-pages">${turn(-1, "&lt;", "前のページ")}<span class="page-no">Page:${page + 1}/${pages}</span>${turn(1, "&gt;", "次のページ")}</div>` : "";
+  const all = f.whole || f.qty.every((q, n) => q === s.items[n].qty) ? "" : btn("すべて選ぶ", { type: "set_refund_qty", register: reg, qty: 0 }, undefined, "md");
+  return `<div class="menu-screen"><div class="menu-body"><b class="big">${f.whole ? "このお取引を取り消しますか？" : "返品する商品を選んでください"}</b>
+      ${head}
+      <table class="cash-table refund-table"><tbody>${rows}</tbody></table>${pager}${all}
+      ${f.whole ? `<p class="muted">クレジットカードは、取引の一部だけを取り消せません</p>` : ""}
+      ${chosen ? `<table class="cash-table refund-table"><tbody>${row(f.whole ? "合計" : "返品する商品の合計", yen(f.plan.total))}${refundRows(f.plan).map(([a, b]) => row(a, b)).join("")}</tbody></table>` : ""}
+      <div class="menu-form">
+        ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
+        <button class="primary" data-form="refund" data-reg="${reg}" ${ready ? "" : `disabled title="${esc(reason)}"`}>${f.whole ? "取り消す" : "返品する"}</button>
+      </div></div>${backFootRow({ type: "open_menu", register: reg, screen: "refund" })}</div>`;
 }
 
 export function storeMenu(r: RegisterView, snap?: Snapshot): string {
@@ -1904,12 +1995,13 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
   switch (m.screen) {
     case "top":
       return `<div class="menu-screen"><div class="menu-head"><span></span><b class="big">店舗メニュー</b><span class="muted">担当：スタッフ${esc(v.staff ?? "")}</span></div>
-        <div class="menu-list" data-law>${MENU_ITEMS
+        <div class="menu-list" data-law>${MENU_ITEMS.filter((k) => !selfService(r) || !ATTENDED_MENU.includes(k))
           .map((k) => btn(MENU_LABEL[k], go(k), undefined, "menu-item"))
           .join("")}</div>
         <div class="menu-list" data-law>
-          ${btn("ログアウト", { type: "logout", register: reg }, find(v.actions, "logout"), "menu-item")}
+          ${selfService(r) ? "" : btn("ログアウト", { type: "logout", register: reg }, find(v.actions, "logout"), "menu-item")}
           ${btn("レジ休止", { type: "pause", register: reg }, find(v.actions, "pause"), "menu-item")}
+          ${selfService(r) ? btn(MENU_LABEL.swap, go("swap"), undefined, "menu-item") : ""}
         </div>
         ${backFootRow(go(null))}</div>`;
     case "journal":
@@ -1920,6 +2012,7 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
     case "ff_fresh":
       return "";
     case "refund":
+      return r.refund ? refundScreen(r, r.refund) : findSaleScreen(r);
     case "emergency":
     case "expense": {
       const cout = find(v.actions, "cash_out");
@@ -1951,6 +2044,8 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
     }
     case "exchange_plan":
       return screen(exchangePlanScreen(r, snap));
+    case "swap":
+      return screen(swapScreen(r, snap));
   }
 }
 
@@ -2041,9 +2136,31 @@ export function exchangeReceiptText(snap: Snapshot, p: PrintedPlan): string {
   return out.join("\n");
 }
 
+/** 店舗名（見本）。ほかの店舗のレシートと見分けるために、取引のレシートに必ず記載する */
+const STORE_NAME = "Janus〇〇店";
+
+/** 仕様 15.10：取引のレシートの頭（見出し・店舗名・取引日時・伝票番号・レジ） */
+const slipHead = (title: string, reg: number, dated: string, slip: string): string[] => [title, STORE_NAME, `取引日時　${datedText(dated)}`, `伝票番号　${slip}`, `レジ${reg}`, RC_RULE];
+
+/** 仕様 13.2：返品レシート */
+export function refundReceiptText(rc: RefundReceipt): string {
+  return [
+    ...slipHead("返品", rc.register, rc.dated, rc.slip),
+    `担当：スタッフ${rc.staff}`,
+    `元のお取引　${datedText(rc.sale_dated)}　${rc.sale_slip}`,
+    ...rc.plan.items.map((i) => `${i.name}　${i.qty}点　${yen(i.amount)}`),
+    `合計　${yen(rc.plan.total)}`,
+    ...refundRows(rc.plan).map(([a, b]) => `${a}　${b}`),
+  ].join("\n");
+}
+
+/** 仕様 15.10：電子マネーのチャージのレシート */
+export const chargeReceiptText = (rc: ChargeReceipt): string =>
+  [...slipHead("電子マネーのチャージ", rc.register, rc.dated, rc.slip), `チャージ金額　${yen(rc.amount)}`, `電子マネー残高　${yen(rc.balance)}`].join("\n");
+
 /** 仕様 15.10：お買い物のレシート */
-export function saleReceiptText(snap: Snapshot, reg: number, rc: Receipt): string {
-  const out = receiptHead(snap, "領収書", reg, rc.at, rc.no);
+export function saleReceiptText(reg: number, rc: Receipt): string {
+  const out = slipHead("領収書", reg, rc.dated, rc.slip);
   out.push(`お買上点数　${rc.items}点`, `合計　${yen(rc.total)}`, `${rc.method}　${yen(rc.paid)}`);
   if (rc.change_total) out.push(`お釣り　${yen(rc.change_total)}`);
   if (rc.point_balance !== null) {
@@ -2467,7 +2584,7 @@ const STAFF_ONLY_SHELF = ["tobacco", "stamp", "voucher"];
 const STAFF_ONLY_OFF = "スタッフがログインしている有人レジでのみ扱えます";
 
 export function shelfPanel(s: Snapshot, extra = ""): string {
-  const anyStaffed = s.registers.some(staffed);
+  const anyStaffed = s.registers.some((r) => staffed(r) && !selfService(r));
   return SHELVES.map((g) => {
     const items = s.catalog.filter(g.match).sort((a, b) => itemRank(a.code) - itemRank(b.code));
     if (!items.length) return "";
@@ -2529,7 +2646,8 @@ const WALLET_PURPOSE: Record<string, string> = {
   CP0001: "ソフトドリンク1個無料の引換券、対象商品がないときの扱いも確かめる",
   CP0002: "サンドイッチ50円引きの割引券、明細に値引きが付くことを確かめる",
   "pay:qr": "バーコード決済、選んだ支払方法と違うものは受け付けないことを確かめる",
-  "pay:credit": "クレジットカード、選んだ支払方法と違うものは受け付けないことを確かめる",
+  "pay:credit:1234": "クレジットカード、選んだ支払方法と違うものは受け付けないことを確かめる",
+  "pay:credit:5678": "別のクレジットカード、返品のときに決済に使ったカードでなければ取り消せないことを確かめる",
   "id:35": "35歳のお客様のマイナンバーカード、年齢確認が済むことを確かめる",
   "id:19": "19歳のお客様のマイナンバーカード、酒・たばこがお会計から外れることを確かめる",
   "pay:emoney": "電子マネー、残高不足のときの案内や現金との併用、チャージ・残高照会を確かめる",
@@ -2548,7 +2666,8 @@ export function walletPanel(emoneyBalance: number): string {
   const pays = [
     walletItem("pay:emoney", "電子マネー", `残高 ${yen(emoneyBalance)}`, "pay"),
     walletItem("pay:qr", "バーコード決済", "", "pay"),
-    walletItem("pay:credit", "クレジットカード", "", "pay"),
+    walletItem("pay:credit:1234", "クレジットカード", "下四桁 1234", "pay"),
+    walletItem("pay:credit:5678", "クレジットカード", "下四桁 5678", "pay"),
   ];
   const coupons = [
     item("CP0001", "引換券", "ソフトドリンク", "coupon", WALLET_PURPOSE.CP0001),

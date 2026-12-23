@@ -17,6 +17,7 @@ use crate::catalog::{
 use crate::exchange_plan::{self, Band, ExchangePlan};
 use crate::parcel::{self, Parcel, Pickup};
 use crate::rng::Rng;
+use crate::sale::{self, ChargeReceipt, RefundReceipt, RefundView, SaleItem, SalePart, SaleRecord};
 use crate::tax::{self, Rounding, TaxKind, TaxSettings};
 
 mod persist;
@@ -82,10 +83,21 @@ fn initial_point_balances() -> Vec<(String, u32)> {
 /// 仕様 7：セルフレジの電子マネーは残高照会だけ
 const EMONEY_NO_CHARGE: &str = "電子マネーのチャージは有人レジで承ります";
 const EMONEY_SHOPPING: &str = "お買い物の途中は残高照会はできません\nお会計のあとにどうぞ";
-const SWAP_BUSY: &str = "お買い物の途中です\n役割の交代は、お会計が済んでから行ってください";
-const SWAP_NOT_ASKED: &str = "役割を交代するレジで、スタッフバーコードを読み取ってください";
-/// 役割を交代するか尋ねる画面を、答えのないまま出しておく時間
-pub const SWAP_ASK_MS: u64 = 30_000;
+const SELF_BUSY: &str =
+    "お買い物の途中です\nスタッフのログインは、お会計が済んでから行ってください";
+const SELF_IN_MENU: &str = "店舗メニューを操作中です\n空いているレジをお使いください";
+const SWAP_FROM_MENU: &str = "役割の交代は、セルフレジの店舗メニューから行ってください";
+const REFUND_FROM_MENU: &str = "返品返金は、店舗メニューの「返品返金」で行ってください";
+const SALE_NOT_FOUND: &str =
+    "この店舗のお取引に見つかりません\n取引日時と伝票番号、レシートの店舗名を確かめてください";
+const SALE_FIRST: &str = "取引日時と伝票番号で、お取引を呼び出してください";
+const SALE_REFUNDED: &str = "このお取引は、返品返金が済んでいます";
+const REFUND_NOTHING: &str = "返品する商品を選んでください";
+const CREDIT_WHOLE: &str = "クレジットカードのお支払いは、取引の一部だけを取り消せません";
+const CARD_DIFFERS: &str = "お支払いに使ったクレジットカードを、決済端末にかざしてください";
+/// カードを指定しないときのクレジットカード（下四桁）
+const CREDIT_CARD: &str = "1234";
+const SALE_NO_REFUND: &str = "返金できない取引です";
 /// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
 pub const SELF_AGE_NOTE_MS: u64 = 10_000;
 const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
@@ -106,7 +118,6 @@ pub enum PointsUse {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CashOutKind {
-    Refund,
     Expense,
     Emergency,
     Pickup,
@@ -128,6 +139,19 @@ pub enum MenuScreen {
     FfFresh,
     /// レジ間の両替の段取り（仕様 13.1）
     ExchangePlan,
+    /// 有人レジとの役割の交代（仕様 4.6、セルフレジだけ）
+    Swap,
+}
+
+impl MenuScreen {
+    /// 仕様 13：そのレジの店舗メニューにある項目か。商品の登録は有人レジだけ、役割の交代はセルフレジだけ
+    fn available(self, kind: RegisterKind) -> bool {
+        match self {
+            MenuScreen::Waste | MenuScreen::FfFresh => kind == RegisterKind::Attended,
+            MenuScreen::Swap => kind == RegisterKind::SelfService,
+            _ => true,
+        }
+    }
 }
 
 /// 仕様 8：明細画面で何を登録しているか。店舗メニューの「廃棄登録」「FF鮮度管理」は買い物の明細画面を流用し、
@@ -186,6 +210,15 @@ pub struct Menu {
     pub exchange_to: u32,
 }
 
+/// 返品返金で呼び出した取引（SaleRecord の番号）と、明細ごとの返品する点数
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Refunding {
+    sale: u32,
+    qty: Vec<u32>,
+    /// 店舗パスワードを確かめ、決済に使ったクレジットカードを待っている
+    card_wait: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -206,7 +239,6 @@ impl CashInKind {
 impl CashOutKind {
     pub fn label(self) -> &'static str {
         match self {
-            CashOutKind::Refund => "返品返金",
             CashOutKind::Expense => "経費支出",
             CashOutKind::Emergency => "緊急出金",
             CashOutKind::Pickup => "途中集金",
@@ -450,6 +482,10 @@ pub enum Command {
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional))]
         method: Option<PaymentMethod>,
+        /// クレジットカードの下四桁（返品で同じカードかを確かめる）
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        card: Option<String>,
     },
     /// 電子マネーのチャージ・残高確認を始める
     StartEmoney {
@@ -488,10 +524,8 @@ pub enum Command {
     ReadMyNumber { register: u8, age: u8 },
     /// セルフレジ：呼び出しに対応した（レジカウンター側のボタン）
     AnswerCall { register: u8 },
-    /// セルフレジ：有人レジ `with` のトラブルのとき、役割を交代する（スタッフバーコードを読んでから）
+    /// セルフレジ：有人レジ `with` のトラブルのとき、役割を交代する（店舗メニューの「役割の交代」から）
     SwapRoles { register: u8, with: u8 },
-    /// セルフレジ：役割を交代せずに待ち受けへ戻る
-    CancelSwap { register: u8 },
     /// 呼び出しボタンから指を離す
     ReleaseCall { register: u8 },
     /// 非常事態モードを解除する（レジカウンター側の解除ボタンで。ログインは要らない）
@@ -506,7 +540,7 @@ pub enum Command {
     Logout { register: u8 },
     /// レジを休止する（店舗メニューの「レジ休止」）
     Pause { register: u8 },
-    /// 店舗メニュー：お金を抜く（返品返金・緊急出金・経費支出など、店舗パスワードが要る）
+    /// 店舗メニュー：お金を抜く（緊急出金・経費支出など、店舗パスワードが要る）
     CashOut {
         register: u8,
         kind: CashOutKind,
@@ -539,6 +573,27 @@ pub enum Command {
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional))]
         exchange_to: Option<u32>,
+    },
+    /// 店舗メニューの返品返金：レシートの取引日時（年月日時分の 12 桁）と伝票番号で取引を呼び出す
+    FindSale {
+        register: u8,
+        dated: String,
+        slip: String,
+    },
+    /// 店舗メニューの返品返金：返品する点数を選ぶ（`item` は明細の順番、なければすべての商品を選ぶ）
+    SetRefundQty {
+        register: u8,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        item: Option<usize>,
+        #[serde(default)]
+        qty: u32,
+    },
+    /// 店舗メニューの返品返金：選んだ商品を返品する（店舗パスワードが要る）
+    Refund {
+        register: u8,
+        // 店舗共通のパスワード（仕様 13）
+        password: String,
     },
     /// 入金ボックスに金額で現金を入れる（テンキー）
     Insert { register: u8, amount: u32 },
@@ -672,7 +727,6 @@ impl Command {
             | C::ReadMyNumber { register, .. }
             | C::AnswerCall { register }
             | C::SwapRoles { register, .. }
-            | C::CancelSwap { register }
             | C::ReleaseCall { register }
             | C::EndEmergency { register }
             | C::ConfirmPointCard { register, .. }
@@ -686,6 +740,9 @@ impl Command {
             | C::CashIn { register, .. }
             | C::PrintExchangePlan { register, .. }
             | C::OpenMenu { register, .. }
+            | C::FindSale { register, .. }
+            | C::SetRefundQty { register, .. }
+            | C::Refund { register, .. }
             | C::WasteExpiredFf { register, .. }
             | C::Insert { register, .. }
             | C::TakeOutlet { register, .. }
@@ -726,7 +783,11 @@ impl Command {
             C::CashOut { .. } | C::CashIn { .. } | C::PrintExchangePlan { .. } => {
                 Some(Side::Counter)
             }
-            C::OpenMenu { .. } | C::WasteExpiredFf { .. } => Some(Side::Counter),
+            C::OpenMenu { .. }
+            | C::WasteExpiredFf { .. }
+            | C::FindSale { .. }
+            | C::SetRefundQty { .. }
+            | C::Refund { .. } => Some(Side::Counter),
             C::CompleteService { .. }
             | C::ParcelLength { .. }
             | C::ParcelSize { .. }
@@ -980,7 +1041,11 @@ struct Txn {
     inserted: Cash,
     inserted_at: u64,
     prepaid: u32,
+    /// 先に払った分のうち、ポイントで払った分
+    points_spent: u32,
     prepaid_method: Option<PaymentMethod>,
+    /// 決済に使ったクレジットカード（下四桁）
+    card: Option<String>,
     emoney_short: bool,
     emoney_partial: bool,
     emoney_partial_ok: bool,
@@ -1087,11 +1152,7 @@ impl Txn {
 
     /// ポイントで払った分（ポイント）
     fn points_used(&self) -> u32 {
-        if self.prepaid_method == Some(PaymentMethod::Points) {
-            self.prepaid
-        } else {
-            0
-        }
+        self.points_spent
     }
 
     /// ポイントを充てられる金額（残高は見ない）
@@ -1371,6 +1432,10 @@ pub struct Receipt {
     pub points_used: u32,
     /// 付与・利用のあとのポイント残高（カードを読んでいなければなし）
     pub point_balance: Option<u32>,
+    /// 伝票番号（0〜9・A〜Z の 4 桁）。返品返金のとき、取引日時と合わせて取引を呼び出す
+    pub slip: String,
+    /// 取引日時（年月日時分の 12 桁）
+    pub dated: String,
 }
 
 /// 通常のお買い物でレシート（金銭の受取書）に収入印紙が要るとき。
@@ -1401,8 +1466,6 @@ struct StaffSession {
 struct Register {
     id: u8,
     kind: RegisterKind,
-    /// セルフレジで、有人レジと役割を交代するか尋ねている（スタッフバーコードを読んだスタッフ, 時刻）
-    swap_ask: Option<(&'static auth::StaffAccount, u64)>,
     staff: Option<StaffSession>,
     /// 今の取引の担当スタッフ。取引中にスタッフがログインしていた時点で決まり、取引が終わるまで変わらない。
     /// 担当が決まった取引には、ほかのスタッフはログインできない（ログアウトしたあとも）。取引が終わると担当はログアウトする
@@ -1439,6 +1502,7 @@ struct Register {
     /// レジカウンター側の最後の操作（有人レジで売り場側の操作を数えない規則の時計）
     last_counter_op: u64,
     menu: Option<Menu>,
+    refunding: Option<Refunding>,
     paused: bool,
     touch: Option<(Side, u64)>,
     pressing: bool,
@@ -1473,14 +1537,26 @@ impl Register {
         self.staff.is_none() && (held || rung)
     }
 
+    /// 返品返金で、取り消すクレジットカードを待っている
+    fn refund_card_wait(&self) -> bool {
+        self.refunding.as_ref().is_some_and(|f| f.card_wait)
+    }
+
     /// ログアウトしたら、店舗メニューと始めかけの年齢確認を閉じる
     fn sync_menu(&mut self) {
+        // セルフレジのログインは店舗メニューを開いているあいだだけ（仕様 4.2）。閉じたらお客様のレジに戻る
+        if self.kind == RegisterKind::SelfService && self.menu.is_none() {
+            self.staff = None;
+        }
         if self.staff_state() != StaffState::Ready {
             self.menu = None;
             if self.txn.age_early {
                 self.txn.age_early = false;
                 self.txn.age_method = None;
             }
+        }
+        if self.menu.is_none() {
+            self.refunding = None;
         }
         // 廃棄登録・FF鮮度管理は店舗メニューの中だけ。メニューが閉じたら（ログアウト・無操作など）登録しかけた明細ごと捨てる
         if self.menu.is_none() && self.txn.purpose != TxnPurpose::Sale {
@@ -1727,6 +1803,13 @@ pub struct Store {
     ticket_queue: VecDeque<u8>,
     /// 最後にレシートに出した両替の段取り（保存しない：紙のレシートなので、作り直したら出し直す）
     exchange: Option<PrintedPlan>,
+    /// 店舗の現地時刻とシミュレーターの時刻の差。レシートの取引日時に使う（画面側が set_clock で合わせる）
+    clock: u64,
+    /// 返品返金のために残しておく取引の記録（古い順）
+    sales: Vec<SaleRecord>,
+    /// 最後に出した返品レシート（保存しない：紙のレシートの代わり）
+    refunded: Option<RefundReceipt>,
+    charged: Option<ChargeReceipt>,
 }
 
 /// レシートに出した両替の段取り
@@ -1847,7 +1930,6 @@ impl Register {
             txn: Txn::default(),
             // 自動釣銭機はすべてのレジに載せる（仕様 4.6 の役割の交代に備える）。セルフレジのあいだは使わない
             drawer: Drawer::for_register(id),
-            swap_ask: None,
             last_receipt: None,
             bill_handover: None,
             parcel_handover: None,
@@ -1864,6 +1946,7 @@ impl Register {
             idle_hold: None,
             last_counter_op: 0,
             menu: None,
+            refunding: None,
             paused: false,
             touch: None,
             pressing: false,
@@ -1940,11 +2023,24 @@ impl Store {
             point_balances: initial_point_balances(),
             ticket_queue: VecDeque::new(),
             exchange: None,
+            clock: 0,
+            sales: vec![],
+            refunded: None,
+            charged: None,
         }
     }
 
     pub fn now(&self) -> u64 {
         self.now
+    }
+
+    /// 店舗の現地時刻（1970-01-01 00:00 からのミリ秒）に合わせる
+    pub fn set_clock(&mut self, local_ms: u64) {
+        self.clock = local_ms.saturating_sub(self.now);
+    }
+
+    fn dated(&self) -> String {
+        sale::dated(self.clock + self.now)
     }
 
     pub fn tick(&mut self, now: u64) {
@@ -2028,12 +2124,6 @@ impl Store {
             // セルフレジでは、お売りできないたばこの案内をお客様が閉じなくても、しばらくたてば消す
             if r.kind == RegisterKind::SelfService && r.last_op + SELF_AGE_NOTE_MS <= now {
                 r.txn.confiscated.clear();
-            }
-            // お客様が使い始めたか、答えのないまましばらくたてば、役割の交代は取りやめる
-            if r.swap_ask
-                .is_some_and(|(_, at)| r.busy() || at + SWAP_ASK_MS <= now)
-            {
-                r.swap_ask = None;
             }
             if r.outlet.total() > 0 {
                 let since = *r.outlet_since.get_or_insert(now);
@@ -2136,7 +2226,7 @@ impl Store {
         }
         r.emoney = None;
         if txn.prepaid_method == Some(PaymentMethod::Emoney) {
-            self.emoney_balance += txn.prepaid;
+            self.emoney_balance += txn.prepaid - txn.points_used();
         }
         if let Some(no) = &txn.point_card {
             let used = txn.points_used();
@@ -2202,6 +2292,7 @@ impl Store {
             return out;
         }
         r.txn.prepaid += used;
+        r.txn.points_spent += used;
         r.txn.prepaid_method = Some(PaymentMethod::Points);
         let cash = r.txn.cashless_due() == 0;
         r.txn.method = cash.then_some(PaymentMethod::Cash);
@@ -2892,7 +2983,15 @@ impl Store {
                 count,
             } => self.insert_cash(register, denomination, count),
             C::FinishInsert { register } => self.finish_insert(register),
-            C::TapEmoney { register, method } => {
+            C::TapEmoney {
+                register,
+                method,
+                card,
+            } => {
+                let card = card.unwrap_or_else(|| CREDIT_CARD.into());
+                if self.reg(register).is_some_and(Register::refund_card_wait) {
+                    return self.tap_refund_card(register, method, &card);
+                }
                 if self.reg(register).is_some_and(|r| r.emoney.is_some()) {
                     return self.tap_emoney_task(register, method);
                 }
@@ -2966,6 +3065,9 @@ impl Store {
                         ));
                     }
                     self.emoney_balance -= due;
+                }
+                if method == PaymentMethod::Credit {
+                    self.reg_mut(register)?.txn.card = Some(card);
                 }
                 self.settle(register, method, due, Cash::default())
             }
@@ -3078,10 +3180,6 @@ impl Store {
             }
             C::AnswerCall { register } => self.answer_call(register),
             C::SwapRoles { register, with } => self.swap_roles(register, with),
-            C::CancelSwap { register } => {
-                self.reg_mut(register)?.swap_ask = None;
-                done("役割はそのままです")
-            }
             C::UsePoints {
                 register,
                 side,
@@ -3232,6 +3330,17 @@ impl Store {
                 screen,
                 exchange_to,
             } => self.open_menu(register, screen, exchange_to),
+            C::FindSale {
+                register,
+                dated,
+                slip,
+            } => self.find_sale(register, &dated, &slip),
+            C::SetRefundQty {
+                register,
+                item,
+                qty,
+            } => self.set_refund_qty(register, item, qty),
+            C::Refund { register, password } => self.refund(register, &password),
             C::WasteExpiredFf { register, code } => self.waste_expired_ff(register, &code),
             C::Insert { register, amount } => self.insert(register, amount),
             C::TakeOutlet { register } => {
@@ -3899,14 +4008,26 @@ impl Store {
             let calling = self.calls.is_open(register, CallKind::CustomerHelp);
             let r = self.reg_mut(register)?;
             if r.kind == RegisterKind::SelfService {
+                if std::mem::take(&mut r.paused) {
+                    return done(format!("{}さんがレジを再開しました", acc.name));
+                }
                 if calling {
                     return self.answer_call(register);
                 }
                 if r.busy() {
-                    return Err(SWAP_BUSY.into());
+                    return Err(SELF_BUSY.into());
                 }
-                r.swap_ask = Some((acc, now));
-                return done("有人レジと役割を交代するか選んでください");
+                r.staff = Some(StaffSession { account: acc });
+                r.press_log.clear();
+                r.touch = None;
+                if r.menu.is_none() {
+                    r.menu = Some(Menu {
+                        screen: MenuScreen::Top,
+                        exchange_to: 1_000,
+                    });
+                }
+                self.release_empty_registers(register, acc.id, now);
+                return done(format!("{}さんがログインしました", acc.name));
             }
             if let Some(o) = r.owner.filter(|o| o.id != acc.id) {
                 if r.busy() || r.handover_pending() {
@@ -3950,6 +4071,10 @@ impl Store {
             .map(|r| (r.kind, r.staff.is_none()))
             .ok_or_else(|| format!("レジ{register}はありません"))?;
         let attended = kind == RegisterKind::Attended;
+        // セルフレジの店舗メニューには商品の登録がない
+        if !attended && !absent {
+            return Err(SELF_IN_MENU.into());
+        }
         // 仕様 4.2：未ログインの有人レジはどちらの側でも受け付けない。売り場側ではお客様に呼び鈴を案内する
         if attended && absent && side == Side::Floor {
             return Err(FLOOR_LOGIN_FIRST.into());
@@ -4216,14 +4341,15 @@ impl Store {
     }
 
     /// 仕様 4.6：有人レジのトラブルのときだけ、セルフレジ `register` と有人レジ `with` の役割を交代する。
-    /// 有人レジの途中の取引は中止し、スタッフバーコードを読んだスタッフが新しい有人レジにログインする
+    /// 有人レジの途中の取引は中止し、セルフレジにログインしていたスタッフがそのまま新しい有人レジの担当になる
     fn swap_roles(&mut self, register: u8, with: u8) -> Result<Outcome, String> {
         let now = self.now;
         let r = self.reg_mut(register)?;
-        if r.busy() {
-            return Err(SWAP_BUSY.into());
-        }
-        let (staff, _) = r.swap_ask.ok_or(SWAP_NOT_ASKED)?;
+        let staff = r
+            .staff
+            .filter(|_| r.menu.is_some_and(|m| m.screen == MenuScreen::Swap))
+            .ok_or(SWAP_FROM_MENU)?
+            .account;
         if self.reg_mut(with)?.kind != RegisterKind::Attended {
             return Err(format!("レジ{with}は有人レジではありません"));
         }
@@ -4242,9 +4368,8 @@ impl Store {
         old.clear_last_txn();
         let r = self.reg_mut(register)?;
         r.kind = RegisterKind::Attended;
-        r.swap_ask = None;
+        r.menu = None;
         r.clear_last_txn();
-        r.staff = Some(StaffSession { account: staff });
         r.press_log.clear();
         r.touch = None;
         r.last_op = now;
@@ -4612,6 +4737,7 @@ impl Store {
                 }
                 self.emoney_balance += amount;
                 let now = self.emoney_balance;
+                self.record_charge(register, amount);
                 done(if paying_emoney {
                     format!("{amount}円チャージしました（残高 {now}円）\nもう一度電子マネーをかざしてください")
                 } else {
@@ -4755,6 +4881,9 @@ impl Store {
                 return Err(format!("{e}\nスタッフをお呼びください"));
             }
         };
+        let slip = sale::new_slip(&mut self.rng, &self.sales);
+        let dated = self.dated();
+        let r = self.reg_mut(register)?;
         // チケットはお渡しの確認が済むまでレシートもお釣りも出さない
         if r.txn.lines.iter().any(|l| l.tickets() > 0) {
             r.held_change.merge(&change);
@@ -4841,7 +4970,54 @@ impl Store {
             points: earned,
             points_used,
             point_balance: txn.point_card.as_ref().map(|_| point_before + earned),
-            point_card: txn.point_card,
+            point_card: txn.point_card.clone(),
+            slip: slip.clone(),
+            dated: dated.clone(),
+        };
+        // ポイントのあとに電子マネー・現金を使った分も、支払方法ごとに分けて残す
+        let mut parts = vec![];
+        let first = txn.prepaid - txn.points_used();
+        if let (Some(m), true) = (txn.prepaid_method, first > 0) {
+            parts.push(SalePart {
+                method: m,
+                amount: first,
+            });
+        }
+        if method != PaymentMethod::Points && due > 0 {
+            parts.push(SalePart {
+                method,
+                amount: due,
+            });
+        }
+        let uses: Vec<CouponTarget> = txn.coupon_uses().iter().filter_map(|u| u.2).collect();
+        let record = SaleRecord {
+            no,
+            slip,
+            dated,
+            register,
+            total,
+            items: txn
+                .lines
+                .iter()
+                .map(|l| SaleItem {
+                    name: l.name.to_string(),
+                    qty: l.qty,
+                    unit_price: l.unit_price,
+                    discounts: uses
+                        .iter()
+                        .filter(|(_, _, line)| *line == l.id)
+                        .map(|(yen, _, _)| *yen)
+                        .collect(),
+                    points: l.earns_points(),
+                })
+                .collect(),
+            parts,
+            card: txn.card.clone(),
+            point_card: txn.point_card.clone(),
+            points_used,
+            points_earned: earned,
+            no_refund: txn.bill_slips() > 0 || total == 0,
+            refund_slips: vec![],
         };
         let msg = if receipt.change_total > 0 {
             format!("お支払いが完了しました\nおつり {}円", receipt.change_total)
@@ -4850,6 +5026,7 @@ impl Store {
         };
         let card = receipt.point_card.clone();
         r.last_receipt = Some(receipt);
+        self.keep_sale(record);
         if let Some(no) = card {
             self.add_points(&no, earned);
         }
@@ -4858,6 +5035,52 @@ impl Store {
             self.issue_next_tickets();
         }
         done(msg)
+    }
+
+    /// 取引を記録に残す。残す数を超えた分は古いものから消す
+    fn keep_sale(&mut self, record: SaleRecord) {
+        self.sales.push(record);
+        if self.sales.len() > sale::SALES_KEPT {
+            self.sales.remove(0);
+        }
+    }
+
+    /// 仕様 13.2：電子マネーのチャージも取引なので、伝票番号を付けて記録し、レシートを出す（返金はできない）
+    fn record_charge(&mut self, register: u8, amount: u32) {
+        self.receipts += 1;
+        let slip = sale::new_slip(&mut self.rng, &self.sales);
+        let dated = self.dated();
+        self.charged = Some(ChargeReceipt {
+            slip: slip.clone(),
+            dated: dated.clone(),
+            register,
+            amount,
+            balance: self.emoney_balance,
+        });
+        self.keep_sale(SaleRecord {
+            no: self.receipts,
+            slip,
+            dated,
+            register,
+            total: amount,
+            items: vec![SaleItem {
+                name: "電子マネーのチャージ".into(),
+                qty: 1,
+                unit_price: amount,
+                discounts: vec![],
+                points: false,
+            }],
+            parts: vec![SalePart {
+                method: PaymentMethod::Cash,
+                amount,
+            }],
+            card: None,
+            point_card: None,
+            points_used: 0,
+            points_earned: 0,
+            no_refund: true,
+            refund_slips: vec![],
+        });
     }
 
     fn open_menu(
@@ -4869,6 +5092,9 @@ impl Store {
         let r = self.reg(register).ok_or("レジがありません")?;
         if r.staff_state() != StaffState::Ready {
             return Err("店舗メニューはログインしたスタッフだけが使えます".into());
+        }
+        if screen.is_some_and(|s| !s.available(r.kind)) {
+            return Err(format!("{}の店舗メニューにはない項目です", r.kind.label()));
         }
         let r = self.reg_mut(register)?;
         // 廃棄登録・FF鮮度管理の画面を離れるときは、登録しかけた明細がないこと（取消しで取り消す）
@@ -4897,7 +5123,170 @@ impl Store {
             screen,
             exchange_to: to,
         });
+        r.refunding = None;
         Ok(Outcome::default())
+    }
+
+    fn require_refund_menu(&self, register: u8) -> Result<Menu, String> {
+        self.check_active(register, Action::CashOut)?;
+        self.reg(register)
+            .and_then(|r| r.menu)
+            .filter(|m| m.screen == MenuScreen::Refund)
+            .ok_or_else(|| REFUND_FROM_MENU.into())
+    }
+
+    /// 仕様 13.2：レシートの取引日時と伝票番号の両方が合う、この店舗の取引を呼び出す
+    fn find_sale(&mut self, register: u8, dated: &str, slip: &str) -> Result<Outcome, String> {
+        self.require_refund_menu(register)?;
+        let slip = slip.trim().to_ascii_uppercase();
+        let sale = self
+            .sales
+            .iter()
+            .find(|s| s.slip == slip && s.dated == dated)
+            .ok_or(SALE_NOT_FOUND)?;
+        if sale.no_refund {
+            return Err(SALE_NO_REFUND.into());
+        }
+        if sale.total == 0 {
+            return Err(SALE_REFUNDED.into());
+        }
+        let refunding = Refunding {
+            sale: sale.no,
+            qty: sale.first_qty(),
+            card_wait: false,
+        };
+        self.reg_mut(register)?.refunding = Some(refunding);
+        done("お取引を呼び出しました")
+    }
+
+    /// 返品返金で呼び出した取引と、その記録の位置
+    fn refunding(&self, register: u8) -> Result<(Refunding, usize), String> {
+        self.require_refund_menu(register)?;
+        let f = self
+            .reg(register)
+            .and_then(|r| r.refunding.clone())
+            .ok_or(SALE_FIRST)?;
+        let i = self
+            .sales
+            .iter()
+            .position(|s| s.no == f.sale)
+            .ok_or(SALE_FIRST)?;
+        Ok((f, i))
+    }
+
+    /// 仕様 13.2：返品する点数を選ぶ。`item` がなければすべての商品を選ぶ
+    fn set_refund_qty(
+        &mut self,
+        register: u8,
+        item: Option<usize>,
+        qty: u32,
+    ) -> Result<Outcome, String> {
+        let (mut f, i) = self.refunding(register)?;
+        let sale = &self.sales[i];
+        if sale.whole_only() {
+            return Err(CREDIT_WHOLE.into());
+        }
+        match item {
+            None => f.qty = sale.items.iter().map(|i| i.qty).collect(),
+            Some(n) => {
+                let max = sale.items.get(n).map(|i| i.qty);
+                if max.is_none_or(|m| qty > m) {
+                    return Err("お買い上げの点数を超えています".into());
+                }
+                f.qty[n] = qty;
+            }
+        }
+        self.reg_mut(register)?.refunding = Some(f);
+        Ok(Outcome::default())
+    }
+
+    /// 仕様 13.2：選んだ商品を返品する。クレジットカードの決済は、決済に使ったカードを決済端末にあててから取り消す
+    fn refund(&mut self, register: u8, password: &str) -> Result<Outcome, String> {
+        let (f, i) = self.refunding(register)?;
+        if f.qty.iter().all(|q| *q == 0) {
+            return Err(REFUND_NOTHING.into());
+        }
+        self.auth.verify_store(password, self.now)?;
+        if self.sales[i].whole_only() {
+            self.reg_mut(register)?.refunding = Some(Refunding {
+                card_wait: true,
+                ..f
+            });
+            return Ok(Outcome::default());
+        }
+        self.settle_refund(register)
+    }
+
+    /// 仕様 13.2：取り消すクレジットカードを決済端末にあてた
+    fn tap_refund_card(
+        &mut self,
+        register: u8,
+        method: Option<PaymentMethod>,
+        card: &str,
+    ) -> Result<Outcome, String> {
+        let (_, i) = self.refunding(register)?;
+        if method != Some(PaymentMethod::Credit) || self.sales[i].card.as_deref() != Some(card) {
+            return Err(CARD_DIFFERS.into());
+        }
+        self.settle_refund(register)
+    }
+
+    /// 仕様 13.2：現金・電子マネーの分は現金で返し、ほかの支払方法は取引の情報だけを取り消す。
+    /// ポイント利用の分はポイントを返し、付与したポイントは取り消す
+    fn settle_refund(&mut self, register: u8) -> Result<Outcome, String> {
+        let (f, i) = self.refunding(register)?;
+        let (plan, mut rest) = self.sales[i].split(&f.qty);
+        let cash = plan.cash_back();
+        let now = self.now;
+        let r = self.reg_mut(register)?;
+        let staff = r.staff.map(|s| s.account);
+        let taken = r.drawer.take(cash, false);
+        let mut log = |result: String| {
+            self.audit.push(AuditEntry {
+                at: now,
+                register,
+                staff: staff.map_or("?", |a| a.name),
+                operation: "返品返金",
+                amount: plan.total,
+                result,
+            });
+        };
+        let out = match taken {
+            Ok(c) => c,
+            Err(e) => {
+                log(format!("失敗：{e}"));
+                return Err(e);
+            }
+        };
+        log(format!("{} {}（現金 {cash}円）", rest.dated, rest.slip));
+        if let Some(no) = &rest.point_card {
+            self.add_points(no, plan.points_used);
+            self.take_points(no, plan.points_earned);
+        }
+        let slip = sale::new_slip(&mut self.rng, &self.sales);
+        rest.refund_slips.push(slip.clone());
+        self.refunded = Some(RefundReceipt {
+            slip,
+            dated: self.dated(),
+            register,
+            staff: staff.map_or("?", |a| a.id),
+            sale_dated: rest.dated.clone(),
+            sale_slip: rest.slip.clone(),
+            plan,
+        });
+        self.sales[i] = rest;
+        // ほかのレジが同じ取引を呼び出していたら、選んだ点数が古くなるので呼び出しからやり直す
+        for r in &mut self.registers {
+            if r.refunding.as_ref().is_some_and(|x| x.sale == f.sale) {
+                r.refunding = None;
+            }
+        }
+        self.reg_mut(register)?.outlet.merge(&out);
+        done(if cash > 0 {
+            format!("返品返金が済みました\n{cash}円を出金ボックスから取り出してください")
+        } else {
+            "お取引を取り消しました".to_string()
+        })
     }
 
     fn require_cash_menu(&self, register: u8) -> Result<(), String> {
@@ -5138,6 +5527,8 @@ impl Store {
             categories: Category::ALL.iter().map(|c| (*c, c.label())).collect(),
             emoney_balance: self.emoney_balance,
             exchange_plan: self.exchange.clone(),
+            refund_receipt: self.refunded.clone(),
+            charge_receipt: self.charged.clone(),
             cash_bands: exchange_plan::BANDS.to_vec(),
         }
     }
@@ -5287,11 +5678,20 @@ impl Store {
                 vec![]
             },
             kind: r.kind,
-            swap_ask: r.swap_ask.is_some(),
             kind_label: r.kind.label(),
             outlet: r.outlet.total(),
             outlet_detail: r.outlet.0.clone(),
             menu: r.menu,
+            refund: r.refunding.as_ref().and_then(|f| {
+                let sale = self.sales.iter().find(|s| s.no == f.sale)?;
+                Some(RefundView {
+                    sale: sale.clone(),
+                    qty: f.qty.clone(),
+                    plan: sale.split(&f.qty).0,
+                    whole: sale.whole_only(),
+                    card_wait: f.card_wait,
+                })
+            }),
             purpose: t.purpose,
             paused: r.paused,
             idle_voids: !r.idle() || r.on_hold.is_some(),
@@ -5597,12 +5997,12 @@ pub struct RegisterView {
     /// スタッフがログインしていないレジの、まだ応答のない呼び出し。種類を問わず、最下段に呼び出し中の案内を出す
     pub waiting_calls: Vec<CallKind>,
     pub kind: RegisterKind,
-    /// セルフレジのレジカウンター側に、有人レジと役割を交代するか尋ねる画面を出す
-    pub swap_ask: bool,
     pub kind_label: &'static str,
     pub outlet: u32,
     pub outlet_detail: Vec<(u32, u32)>,
     pub menu: Option<Menu>,
+    /// 返品返金で呼び出した取引
+    pub refund: Option<RefundView>,
     /// 明細画面で何を登録しているか（お買い物・廃棄登録・FF鮮度管理）
     pub purpose: TxnPurpose,
     pub paused: bool,
@@ -5851,6 +6251,9 @@ pub struct Snapshot {
     pub emoney_balance: u32,
     /// 最後にレシートに出した両替の段取り
     pub exchange_plan: Option<PrintedPlan>,
+    /// 最後に出した返品レシート
+    pub refund_receipt: Option<RefundReceipt>,
+    pub charge_receipt: Option<ChargeReceipt>,
     /// 釣銭機の在高の目安（ニアエンプティ・ニアフル）
     pub cash_bands: Vec<Band>,
 }

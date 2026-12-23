@@ -9,6 +9,9 @@ import { type Lang, langOf, localize, resetLangs, toggleLang, trText } from "./i
 import {
   exchangeReceiptText,
   saleReceiptText,
+  refundPage,
+  chargeReceiptText,
+  refundReceiptText,
   emergencyStartReceiptText,
   emergencyEndReceiptText,
   couponCancel,
@@ -71,7 +74,7 @@ let sim: PosSimulator;
 let t0 = performance.now();
 let snap: Snapshot;
 /** 仕様 15.10：レシート出力イベント。出力済みのレシートを覚えておき、新しく出たものだけをブラウザのメッセージで見せる */
-const printed = { init: false, sale: new Map<number, number>(), sos: new Map<number, boolean>(), sosEnd: new Map<number, number>(), plan: null as number | null };
+const printed = { init: false, sale: new Map<number, number>(), sos: new Map<number, boolean>(), sosEnd: new Map<number, number>(), plan: null as number | null, refund: null as string | null, charge: null as string | null };
 
 function receiptEvents(): void {
   const out: string[] = [];
@@ -79,7 +82,7 @@ function receiptEvents(): void {
   for (const r of snap.registers) {
     const rc = r.last_receipt;
     if (rc && printed.sale.get(r.id) !== rc.no) {
-      if (fresh) out.push(saleReceiptText(snap, r.id, rc));
+      if (fresh) out.push(saleReceiptText(r.id, rc));
       printed.sale.set(r.id, rc.no);
     }
     if (r.emergency && !printed.sos.get(r.id) && fresh) out.push(emergencyStartReceiptText(snap, r.id));
@@ -94,6 +97,16 @@ function receiptEvents(): void {
   if (plan && printed.plan !== plan.no) {
     if (fresh) out.push(exchangeReceiptText(snap, plan));
     printed.plan = plan.no;
+  }
+  const refund = snap.refund_receipt;
+  if (refund && printed.refund !== refund.slip) {
+    if (fresh) out.push(refundReceiptText(refund));
+    printed.refund = refund.slip;
+  }
+  const charge = snap.charge_receipt;
+  if (charge && printed.charge !== charge.slip) {
+    if (fresh) out.push(chargeReceiptText(charge));
+    printed.charge = charge.slip;
   }
   printed.init = true;
   // 画面を描き終えてから出す（alert は描画を止める）
@@ -148,6 +161,17 @@ function restore(): PosSimulator | null {
     forget();
     return null;
   }
+}
+
+/** 店舗の現地時刻（1970-01-01 00:00 からのミリ秒） */
+const localNow = (): number => Date.now() - new Date().getTimezoneOffset() * 60_000;
+/** 取引日時の入力は、今日の日付を入れた状態から始める（返品は当日が多い。違う日なら「←」で消す） */
+const today = (): string => new Date(localNow()).toISOString().slice(0, 10).replaceAll("-", "");
+
+/** コアの時計を進め、店舗の現地時刻に合わせる（閉じていたあいだはコアの時計が止まるので、毎回合わせる） */
+function tick(): void {
+  sim.tick(performance.now() - t0);
+  sim.set_clock(localNow());
 }
 
 function save(): void {
@@ -205,6 +229,7 @@ function start(): void {
   sim = restored ?? new PosSimulator(Date.now() & 0xffff, ATTENDED, SELF_SERVICE, BELLS);
   snap = JSON.parse(sim.snapshot()) as Snapshot;
   t0 = performance.now() - snap.now;
+  tick();
   buildSkeleton();
   fitRegisters();
   window.addEventListener("resize", fitRegisters);
@@ -215,7 +240,7 @@ function start(): void {
     const screen = (e.target as Element | null)?.closest?.("[data-screen]");
     const id = Number(screen?.getAttribute("data-screen")?.split(":")[0]);
     if (!id) return;
-    sim.tick(performance.now() - t0);
+    tick();
     const side = screen?.getAttribute("data-screen")?.split(":")[1] as Side | undefined;
     sim.dispatch(JSON.stringify({ type: "touch", register: id, side } satisfies Command));
   };
@@ -611,6 +636,11 @@ function render(): void {
       el?.classList.toggle("items-tall", (side === "floor" && counterGoods) || tallSignage || tallFresh);
       const pad = padEntry.get(`${r.id}:${side}`);
       if (pad && pad.target !== "inlet" && !el?.querySelector(`[data-padopen="${r.id}:${side}:${pad.target}:${pad.line ?? ""}"]`)) padEntry.delete(`${r.id}:${side}`);
+      if (side === "counter" && !r.refund) refundPage.delete(r.id);
+      if (side === "counter" && r.menu?.screen !== "refund") {
+        padValue.delete(padValueKey(r.id, "rdt"));
+        padValue.delete(padValueKey(r.id, "rsl"));
+      }
       if (side === "counter" && !["refund", "emergency", "expense"].includes(r.menu?.screen ?? "")) {
         padValue.delete(padValueKey(r.id, "mamt"));
         padValue.delete(padValueKey(r.id, "mpw"));
@@ -660,7 +690,7 @@ function render(): void {
     if (terminal) {
       // 決済端末は、電子マネー・クレジットカードを待っているあいだだけ青白くゆったり明滅する（スキャナは待機中は光らない）。
       // かざした直後に決済が終わっても、光が広がり終わるまでは待ち受けの見た目のまま
-      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || r.counter.id_pending || terminal.classList.contains("fx-tap");
+      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || r.counter.id_pending || !!r.refund?.card_wait || terminal.classList.contains("fx-tap");
       terminal.classList.toggle("reader", reader);
     }
   }
@@ -700,7 +730,7 @@ function promptResetOnFfExpiry(): void {
 }
 
 function frame(): void {
-  sim.tick(performance.now() - t0);
+  tick();
   snap = JSON.parse(sim.snapshot()) as Snapshot;
   setBellRinging(
     snap.bells.some((m) => m.buzzing),
@@ -816,7 +846,7 @@ function padKey(key: string, k: string): void {
     padEntry.delete(key);
   } else if (k === ".") {
     if (d.decimal && !e.digits.includes(".") && e.digits.replace(".", "").length < d.max) e.digits = (e.digits || "0") + ".";
-  } else if (/^[0-9]$/.test(k) && e.digits.replace(".", "").length < d.max) {
+  } else if ((d.letters ? /^[0-9A-Z]$/ : /^[0-9]$/).test(k) && e.digits.replace(".", "").length < d.max) {
     const next = e.digits + k;
     if (/\.\d{2}$/.test(next)) return;
     e.digits = next.includes(".") || d.code ? next : next.replace(/^0+/, "");
@@ -918,7 +948,7 @@ function send(cmd: Command, quiet = false): boolean {
   }
   // 最下段の FF ボタンで取り消したときも一度きり（user 2026-11-21）
   if (cmd.type === "cancel_item") cancelAsk.delete(cmd.register);
-  sim.tick(performance.now() - t0);
+  tick();
   const res = JSON.parse(sim.dispatch(JSON.stringify(cmd))) as { ok: boolean; message?: string; error?: string };
   lastError = res.ok ? undefined : res.error;
   // 取引を取り消して保留した取引に戻ったときも、取消しの画面は閉じる（戻った取引に持ち越さない）
@@ -1024,6 +1054,14 @@ function form(b: HTMLElement): void {
   switch (b.dataset.form) {
     case "service":
       send({ type: "complete_service", register: reg, line_id: Number(b.dataset.line), amount: Number(val(`svc-${reg}-${b.dataset.line}`) || 0) });
+      break;
+    case "refund":
+      if (send({ type: "refund", register: reg, password: padValue.get(padValueKey(reg, "mpw")) ?? "" })) {
+        padValue.delete(padValueKey(reg, "rdt"));
+        padValue.delete(padValueKey(reg, "rsl"));
+      }
+      padValue.delete(padValueKey(reg, "mpw"));
+      frame();
       break;
     case "cashout":
       if (
@@ -1192,7 +1230,8 @@ document.addEventListener("keydown", (e) => {
     return rulesPadKey(k);
   }
   if ((!qtyEntry.size && !padEntry.size) || e.isComposing || (e.target as HTMLElement).closest?.("input, select, textarea")) return;
-  const k = /^[0-9.]$/.test(e.key) ? e.key : e.key === "Backspace" ? "back" : e.key === "Enter" ? "ok" : e.key === "Escape" ? "cancel" : null;
+  const letters = !qtyEntry.size && PAD[[...padEntry.values()].at(-1)!.target].letters && !e.ctrlKey && !e.metaKey && !e.altKey;
+  const k = /^[0-9.]$/.test(e.key) ? e.key : letters && /^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : e.key === "Backspace" ? "back" : e.key === "Enter" ? "ok" : e.key === "Escape" ? "cancel" : null;
   if (!k) return;
   e.preventDefault();
   if (qtyEntry.size) qtyKey([...qtyEntry.keys()].at(-1)!, k);
@@ -1253,6 +1292,11 @@ app.addEventListener("click", (e) => {
     const [reg, tab] = b.dataset.fftab.split(":");
     const register = Number(reg);
     ffTabs.set(register, { tab, page: 0 });
+    return frame();
+  }
+  if (b.dataset.refundpage) {
+    const [reg, page] = b.dataset.refundpage.split(":").map(Number);
+    refundPage.set(reg, page);
     return frame();
   }
   if (b.dataset.ffpage) {
@@ -1350,7 +1394,7 @@ app.addEventListener("click", (e) => {
     if (padEntry.get(key)?.target === target) padEntry.delete(key);
     else {
       qtyEntry.delete(key);
-      padEntry.set(key, { target: target as PadTarget, line: line ? Number(line) : undefined, digits: "" });
+      padEntry.set(key, { target: target as PadTarget, line: line ? Number(line) : undefined, digits: target === "rdt" ? today() : "" });
     }
     frame();
     return;
@@ -1416,14 +1460,14 @@ function deliver({ register, side, device, cashBox }: Dest, code?: string, walle
   if (device === "terminal" && toScanner) return toast("toast-store", "商品・決済用バーコード・ポイントカードは、スキャナにかざしてください", false);
   if (device === "scanner" && !toScanner && !wallet?.startsWith("cash")) return toast("toast-store", "電子マネー・クレジットカード・マイナンバーカードは、決済端末にかざしてください", false);
   if (code) return void send({ type: "scan", register, side, code });
-  const [kind, value] = wallet!.split(":");
+  const [kind, value, card] = wallet!.split(":");
   if (kind === "cash") {
     if (side === "floor") return toast("toast-store", "現金はレジカウンター側の入金ボックスに入れてください", false);
     send(cashDrop(register, Number(value)));
   } else {
     if (cashBox) return toast("toast-store", kind === "id" ? "マイナンバーカードは、売り場側の決済端末にかざしてください" : "キャッシュレスは、売り場側の決済端末かスキャナにかざしてください", false);
     if (kind === "id") return void send({ type: "read_my_number", register, age: Number(value) });
-    send({ type: "tap_emoney", register, method: value as PaymentMethod });
+    send({ type: "tap_emoney", register, method: value as PaymentMethod, card });
   }
 }
 

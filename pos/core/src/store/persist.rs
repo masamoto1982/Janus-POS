@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AgeMethod, AuditEntry, EmoneyTask, FfBatch, Line, LineKind, Menu, OnHold, Passed, Receipt,
-    ReceiptStamp, Register, StaffSession, Store, TicketRow, Txn, TxnPurpose,
+    ReceiptStamp, Refunding, Register, StaffSession, Store, TicketRow, Txn, TxnPurpose,
 };
 use crate::age_rules::{AgeRule, AgeRules, RuleChange};
 use crate::auth::{self, Authenticator, Guard};
@@ -15,10 +15,11 @@ use crate::cash::{Cash, Drawer};
 use crate::catalog::{self, FfTab, COUPONS};
 use crate::parcel::{Parcel, Pickup};
 use crate::rng::Rng;
+use crate::sale::SaleRecord;
 use crate::tax::{Rounding, TaxClass, TaxSettings};
 
 /// 保存の形式。既定の販売規則（年齢制限・個数制限）や商品を変えたら上げ、古い保存を捨てて新しい既定値で始める
-pub const SCHEMA: u32 = 9;
+pub const SCHEMA: u32 = 10;
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -48,6 +49,8 @@ struct Saved {
     ff_batches: Vec<SavedBatch>,
     audit: Vec<SavedAudit>,
     receipts: u32,
+    clock: u64,
+    sales: Vec<SaleRecord>,
     emoney_balance: u32,
     /// ポイントカードの残高（なければシミュレーターの初期値）
     #[serde(default)]
@@ -177,6 +180,7 @@ struct SavedRegister {
     #[serde(default)]
     last_counter_op: Option<u64>,
     menu: Option<Menu>,
+    refunding: Option<Refunding>,
     paused: bool,
     touch: Option<(Side, u64)>,
     emoney: Option<EmoneyTask>,
@@ -200,6 +204,8 @@ struct SavedReceipt {
     points_used: u32,
     #[serde(default)]
     point_balance: Option<u32>,
+    slip: String,
+    dated: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -237,6 +243,7 @@ struct SavedTxn {
     inserted: Cash,
     inserted_at: u64,
     prepaid: u32,
+    points_spent: u32,
     prepaid_method: Option<PaymentMethod>,
     emoney_short: bool,
     emoney_partial: bool,
@@ -383,6 +390,7 @@ impl SavedTxn {
             inserted: t.inserted.clone(),
             inserted_at: t.inserted_at,
             prepaid: t.prepaid,
+            points_spent: t.points_spent,
             prepaid_method: t.prepaid_method,
             emoney_short: t.emoney_short,
             emoney_partial: t.emoney_partial,
@@ -433,7 +441,9 @@ impl SavedTxn {
             inserted: self.inserted,
             inserted_at: self.inserted_at,
             prepaid: self.prepaid,
+            points_spent: self.points_spent,
             prepaid_method: self.prepaid_method,
+            card: None,
             emoney_short: self.emoney_short,
             emoney_partial: self.emoney_partial,
             emoney_partial_ok: self.emoney_partial_ok,
@@ -471,6 +481,8 @@ impl SavedRegister {
                 points: rc.points,
                 points_used: rc.points_used,
                 point_balance: rc.point_balance,
+                slip: rc.slip.clone(),
+                dated: rc.dated.clone(),
             }),
             bill_handover: r.bill_handover,
             parcel_handover: r.parcel_handover,
@@ -490,6 +502,7 @@ impl SavedRegister {
             idle_hold: r.idle_hold,
             last_counter_op: Some(r.last_counter_op),
             menu: r.menu,
+            refunding: r.refunding.clone(),
             paused: r.paused,
             touch: r.touch,
             emoney: r.emoney.clone(),
@@ -513,7 +526,6 @@ impl SavedRegister {
         let mut r = Register {
             id: self.id,
             kind: self.kind,
-            swap_ask: None,
             staff,
             owner,
             closing: self.closing,
@@ -546,6 +558,8 @@ impl SavedRegister {
                 points: rc.points,
                 points_used: rc.points_used,
                 point_balance: rc.point_balance,
+                slip: rc.slip,
+                dated: rc.dated,
             }),
             bill_handover: self.bill_handover,
             parcel_handover: self.parcel_handover,
@@ -574,6 +588,7 @@ impl SavedRegister {
             idle_hold: self.idle_hold,
             last_counter_op: self.last_counter_op.unwrap_or(self.last_op),
             menu: self.menu,
+            refunding: self.refunding,
             paused: self.paused,
             touch: self.touch,
             pressing: false,
@@ -688,6 +703,8 @@ impl Store {
                 })
                 .collect(),
             receipts: self.receipts,
+            clock: self.clock,
+            sales: self.sales.clone(),
             emoney_balance: self.emoney_balance,
             point_balances: Some(self.point_balances.clone()),
             ticket_queue: self.ticket_queue.iter().copied().collect(),
@@ -820,6 +837,10 @@ impl Store {
             rung_presses: 0,
             reminds: 0,
             receipts: s.receipts,
+            clock: s.clock,
+            sales: s.sales,
+            refunded: None,
+            charged: None,
             emoney_balance: s.emoney_balance,
             point_balances: s
                 .point_balances

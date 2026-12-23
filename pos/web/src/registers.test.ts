@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initSync, PosSimulator } from "./wasm/generated/janus_pos.js";
-import { callScreen, firstWelcome, itemsPanel, navFoot, screenHead, sharedScreen } from "./view";
+import { callScreen, datedText, firstWelcome, itemsPanel, navFoot, padEntry, padPopup, refundReceiptText, saleReceiptText, screenHead, sharedScreen } from "./view";
 import { trText } from "./i18n";
 import type { Command, Snapshot } from "./types";
 
@@ -74,6 +74,51 @@ describe("有人レジとセルフレジ", () => {
     expect(callScreen(snap().registers[1])).toContain("対応しました");
   });
 
+  it("セルフレジにログインすると、店舗メニューだけが開く。商品の登録はなく、役割の交代は項目の一つ", () => {
+    const { act, main, snap } = store();
+    act({ type: "scan", register: 2, side: "counter", code: "ST001" });
+    const top = main(2, "counter");
+    for (const t of ["返品返金", "ジャーナル確認", "釣銭管理", "レジ休止", "役割の交代"]) expect(top).toContain(`>${t}<`);
+    for (const t of ["廃棄登録", "FF鮮度管理", "ログアウト"]) expect(top).not.toContain(`>${t}<`);
+    expect(top).not.toContain("役割を交代しますか");
+    expect(main(2, "floor")).toContain("休止中");
+    expect(snap().registers.map((r) => r.kind)).toEqual(["attended", "self_service"]);
+    act({ type: "open_menu", register: 2, screen: "swap" });
+    expect(main(2, "counter")).toContain("レジ1と交代する");
+    act({ type: "open_menu", register: 2, screen: null });
+    expect(main(2, "floor")).not.toContain("休止中");
+    act({ type: "scan", register: 1, side: "counter", code: "ST001" }, { type: "open_menu", register: 1, screen: "top" });
+    expect(main(1, "counter")).not.toContain("役割の交代");
+  });
+
+  it("返品返金は、レシートの取引日時と伝票番号で取引を呼び出し、支払方法ごとの返し方を示す", () => {
+    const { act, main, snap } = store();
+    act(...selfPay, { type: "select_payment", register: 2, side: "floor", method: "credit" }, { type: "tap_emoney", register: 2, method: "credit" });
+    const rc = snap().registers[1].last_receipt!;
+    const receipt = saleReceiptText(2, rc);
+    for (const t of [datedText(rc.dated), `伝票番号　${rc.slip}`, "Janus"]) expect(receipt).toContain(t);
+    act({ type: "scan", register: 2, side: "counter", code: "ST001" }, { type: "open_menu", register: 2, screen: "refund" });
+    expect(main(2, "counter")).toContain("取引日時と伝票番号を入力してください");
+    act({ type: "find_sale", register: 2, dated: rc.dated, slip: rc.slip });
+    expect(main(2, "counter")).toContain("クレジットカードのお支払い：取引を取り消し");
+    expect(main(2, "counter")).not.toContain("すべて選ぶ");
+    act({ type: "refund", register: 2, password: "7777" });
+    for (const side of ["counter", "floor"] as const) expect(main(2, side)).toContain("お支払いに使ったクレジットカードを");
+    act({ type: "tap_emoney", register: 2, method: "credit" });
+    const refund = refundReceiptText(snap().refund_receipt!);
+    expect(refund).toContain(`元のお取引　${datedText(rc.dated)}　${rc.slip}`);
+    expect(datedText("20261224")).toBe("2026/12/24");
+    expect(datedText("202612240709")).toBe("2026/12/24 07:09");
+  });
+
+  it("伝票番号のキーは、数字の段の下に Qwerty 配列の三段を並べる", () => {
+    padEntry.set("2:counter", { target: "rsl", digits: "" });
+    const pad = padPopup(store().snap().registers[1], "counter");
+    padEntry.clear();
+    const rows = pad.split('class="key-row').slice(1).map((row) => [...row.matchAll(/data-pad="2:counter:([0-9A-Z])"/g)].map((m) => m[1]).join(""));
+    expect(rows).toEqual(["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", ""]);
+  });
+
   it("お客様に見せる新しい文言には英訳がある", () => {
     for (const t of [
       "スタッフが承ります\n呼び鈴を押してお待ちください",
@@ -82,6 +127,8 @@ describe("有人レジとセルフレジ", () => {
       "電気料金は有人レジで承ります\n現金のみ取り扱いいたします",
       "アルコールは有人レジで承ります\n年齢確認が必要な商品です",
       "FF のお渡し照合が済んでいません",
+      "お買い物の途中です\nスタッフのログインは、お会計が済んでから行ってください",
+      "店舗メニューを操作中です\n空いているレジをお使いください",
     ])
       expect(trText(t), t).not.toMatch(/[ぁ-んァ-ヶ]/);
   });

@@ -750,7 +750,7 @@ fn cash_out_only_inside_the_store_menu() {
     assert_eq!(a[1].staff, "スタッフ001");
     assert!(run(
         &mut s,
-        json!({"type":"cash_out","register":2,"kind":"refund","amount":100,"password":"7777"})
+        json!({"type":"cash_out","register":2,"kind":"expense","amount":100,"password":"7777"})
     )
     .is_err());
 }
@@ -5436,25 +5436,447 @@ fn register_roles_stay_fixed_in_normal_operation() {
     ok(&mut s, json!({"type":"logout","register":1}));
     assert_eq!(kinds(&s), NORMAL);
     let swap = json!({"type":"swap_roles","register":2,"with":1});
+    assert!(run(&mut s, swap).is_err(), "ログインするまで交代できない");
+    badge(&mut s, 2);
+    let swap = json!({"type":"swap_roles","register":2,"with":1});
     assert!(
         run(&mut s, swap).is_err(),
-        "スタッフバーコードを読むまで交代できない"
+        "ログインしただけでは交代できない"
+    );
+    ok(&mut s, json!({"type":"logout","register":2}));
+    assert_eq!(kinds(&s), NORMAL);
+}
+
+/// 仕様 4.2：セルフレジにログインすると店舗メニューが開く。役割はそのままで、閉じるとログアウトしてお客様のレジに戻る
+#[test]
+fn staff_login_on_a_self_register_opens_only_the_store_menu() {
+    use janus_pos_core::store::MenuScreen;
+    let mut s = Store::new(1, 1, 1, 3);
+    badge(&mut s, 2);
+    let v = reg(&s, 2);
+    assert_eq!(v.counter.state, StaffState::Ready);
+    assert_eq!(v.menu.map(|m| m.screen), Some(MenuScreen::Top));
+    assert_eq!(v.active_side, Some(Side::Counter));
+    let bread = json!({"type":"scan","register":2,"side":"floor","code":BREAD});
+    assert!(
+        run(&mut s, bread).is_err(),
+        "店舗メニューのあいだは商品を登録しない"
+    );
+    same_after_reload(&s);
+
+    open_menu_screen(&mut s, 2, "journal");
+    open_menu_screen(&mut s, 2, "exchange_plan");
+    ok(&mut s, json!({"type":"print_exchange_plan","register":2}));
+    open_menu_screen(&mut s, 2, "deposit");
+    let before = reg(&s, 2).counter.drawer_total;
+    ok(&mut s, json!({"type":"insert","register":2,"amount":1000}));
+    assert_eq!(reg(&s, 2).counter.drawer_total, before + 1000);
+
+    open_menu_screen(&mut s, 2, "swap");
+    open_menu_screen(&mut s, 2, "top");
+    ok(
+        &mut s,
+        json!({"type":"open_menu","register":2,"screen":null}),
+    );
+    let v = reg(&s, 2);
+    assert!(v.menu.is_none());
+    assert_eq!(v.counter.state, StaffState::Absent);
+    assert_eq!(kinds(&s), NORMAL);
+
+    scan(&mut s, 2, "floor", BREAD);
+    let again = json!({"type":"scan","register":2,"side":"counter","code":"ST001"});
+    assert!(
+        run(&mut s, again).is_err(),
+        "お買い物の途中はログインできない"
+    );
+    assert_eq!(reg(&s, 2).counter.lines.len(), 1);
+}
+
+/// セルフレジでパンを一つ、キャッシュレスで買う
+fn self_pay(s: &mut Store, method: &str) {
+    scan(s, 2, "floor", BREAD);
+    for c in [
+        json!({"type":"checkout","register":2,"side":"floor"}),
+        json!({"type":"confirm_point_card","register":2,"side":"floor"}),
+        json!({"type":"select_payment","register":2,"side":"floor","method":method}),
+        json!({"type":"tap_emoney","register":2,"method":method}),
+    ] {
+        ok(s, c);
+    }
+}
+
+/// 直前のお会計を、レシートの取引日時と伝票番号で呼び出して返品する
+fn find_last_sale(s: &mut Store, sold: u8, at: u8) -> Result<(), String> {
+    let rc = reg(s, sold).last_receipt.unwrap();
+    badge(s, at);
+    if reg(s, at)
+        .menu
+        .is_none_or(|m| m.screen != janus_pos_core::store::MenuScreen::Refund)
+    {
+        open_menu_screen(s, at, "refund");
+    }
+    run(
+        s,
+        json!({"type":"find_sale","register":at,"dated":rc.dated,"slip":rc.slip.to_lowercase()}),
+    )
+    .map(|_| ())
+}
+
+fn choose_all(s: &mut Store, r: u8) {
+    ok(s, json!({"type":"set_refund_qty","register":r}));
+}
+
+fn choose(s: &mut Store, r: u8, item: usize, qty: u32) {
+    ok(
+        s,
+        json!({"type":"set_refund_qty","register":r,"item":item,"qty":qty}),
+    );
+}
+
+fn refund_cmd(r: u8) -> serde_json::Value {
+    json!({"type":"refund","register":r,"password":"7777"})
+}
+
+/// 仕様 13.2：セルフレジの電子マネーのお買い物は、現金で返す。同じお取引は一度しか返品できない
+#[test]
+fn refund_of_emoney_is_paid_in_cash_only_once() {
+    let mut s = Store::new(1, 1, 1, 1);
+    s.set_clock(1_798_096_199_000);
+    self_pay(&mut s, "emoney");
+    let rc = reg(&s, 2).last_receipt.unwrap();
+    assert_eq!(rc.dated, "202612240709");
+    assert_eq!(rc.slip.len(), 4);
+    find_last_sale(&mut s, 2, 2).unwrap();
+    assert_eq!(reg(&s, 2).refund.unwrap().sale.slip, rc.slip);
+    let before = reg(&s, 2).counter.drawer_total;
+    let wrong = json!({"type":"refund","register":2,"password":"0000"});
+    assert!(run(&mut s, wrong).is_err());
+    ok(&mut s, refund_cmd(2));
+    assert_eq!(reg(&s, 2).outlet, rc.total);
+    assert_eq!(reg(&s, 2).counter.drawer_total, before - rc.total);
+    let slip = s.snapshot().refund_receipt.unwrap().slip;
+    assert_ne!(slip, rc.slip, "返品レシートにも別の伝票番号が付く");
+    assert!(
+        run(&mut s, refund_cmd(2)).is_err(),
+        "続けて押しても二重に返金しない"
+    );
+    let again = json!({"type":"find_sale","register":2,"dated":rc.dated,"slip":rc.slip});
+    assert!(run(&mut s, again).unwrap_err().contains("済んでいます"));
+}
+
+/// 仕様 13.2：クレジットカード・バーコード決済は現金を返さず、取引の情報だけを取り消す。買ったレジと違うレジでも受け付ける
+#[test]
+fn refund_of_cashless_payments_only_voids_the_sale() {
+    for (method, at) in [("credit", 2), ("qr", 1)] {
+        let mut s = Store::new(1, 1, 1, 1);
+        self_pay(&mut s, method);
+        find_last_sale(&mut s, 2, at).unwrap();
+        let before = reg(&s, at).counter.drawer_total;
+        ok(&mut s, refund_cmd(at));
+        if method == "credit" {
+            ok(
+                &mut s,
+                json!({"type":"tap_emoney","register":at,"method":"credit"}),
+            );
+        }
+        assert_eq!(reg(&s, at).outlet, 0, "{method}");
+        assert_eq!(reg(&s, at).counter.drawer_total, before);
+        assert_eq!(s.snapshot().audit.last().unwrap().operation, "返品返金");
+    }
+}
+
+/// 仕様 13.2：ポイント利用の分はお金ではなくポイントで返し、付与したポイントは取り消す。残りを払った現金は現金で返す
+#[test]
+fn refund_returns_points_as_points() {
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", "PC12345678");
+    for _ in 0..5 {
+        scan(&mut s, 1, "counter", BREAD);
+    }
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    let points = reg(&s, 1).points.balance;
+    let total = reg(&s, 1).counter.total;
+    ok(
+        &mut s,
+        json!({"type":"select_payment","register":1,"side":"counter","method":"points"}),
+    );
+    use_points(&mut s, 1, "amount", Some(100));
+    pay_cash(&mut s, 1);
+    let rc = reg(&s, 1).last_receipt.unwrap();
+    assert!(rc.points > 0);
+    ok(&mut s, json!({"type":"take_outlet","register":1}));
+    find_last_sale_of(&mut s, 1, &rc.dated, &rc.slip);
+    choose_all(&mut s, 1);
+    ok(&mut s, refund_cmd(1));
+    assert_eq!(reg(&s, 1).outlet, total - 100);
+    ok(
+        &mut s,
+        json!({"type":"open_menu","register":1,"screen":null}),
+    );
+    scan(&mut s, 1, "counter", "PC12345678");
+    assert_eq!(
+        reg(&s, 1).points.balance,
+        points,
+        "利用・付与の前の残高に戻る"
+    );
+}
+
+fn find_last_sale_of(s: &mut Store, r: u8, dated: &str, slip: &str) {
+    if reg(s, r).counter.state == StaffState::Absent {
+        badge(s, r);
+    }
+    open_menu_screen(s, r, "refund");
+    ok(
+        s,
+        json!({"type":"find_sale","register":r,"dated":dated,"slip":slip}),
+    );
+}
+
+/// 仕様 13.2：ポイント・電子マネー・現金の三つで払っても、ポイントの分をお金で返さない。取引の取り消しでも同じ
+#[test]
+fn points_emoney_and_cash_are_returned_separately() {
+    let start = || {
+        let mut s = Store::new(1, 1, 1, 1);
+        login(&mut s, 1);
+        scan(&mut s, 1, "counter", "PC12345678");
+        for _ in 0..10 {
+            scan(&mut s, 1, "counter", BREAD);
+        }
+        let emoney = json!({"type":"tap_emoney","register":1,"method":"emoney"});
+        ok(
+            &mut s,
+            json!({"type":"checkout","register":1,"side":"counter"}),
+        );
+        ok(
+            &mut s,
+            json!({"type":"select_payment","register":1,"side":"counter","method":"points"}),
+        );
+        use_points(&mut s, 1, "amount", Some(100));
+        ok(
+            &mut s,
+            json!({"type":"select_payment","register":1,"side":"counter","method":"emoney"}),
+        );
+        ok(&mut s, emoney.clone());
+        for choice in ["cash", "cash_confirmed"] {
+            ok(
+                &mut s,
+                json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":choice}),
+            );
+        }
+        ok(&mut s, emoney);
+        assert_eq!(s.snapshot().emoney_balance, 0);
+        s
+    };
+    let mut s = start();
+    ok(&mut s, json!({"type":"void_transaction","register":1}));
+    assert_eq!(s.snapshot().emoney_balance, 1000);
+
+    let mut s = start();
+    pay_cash(&mut s, 1);
+    let rc = reg(&s, 1).last_receipt.unwrap();
+    assert_eq!(rc.points_used, 100);
+    ok(&mut s, json!({"type":"take_outlet","register":1}));
+    find_last_sale_of(&mut s, 1, &rc.dated, &rc.slip);
+    choose_all(&mut s, 1);
+    ok(&mut s, refund_cmd(1));
+    assert_eq!(reg(&s, 1).outlet, rc.total - 100);
+}
+
+/// 有人レジでパンを `n` 点買い、レシートの取引を返品の画面に呼び出す
+fn buy_breads_and_find(s: &mut Store, n: u32, method: &str, card: Option<&str>) {
+    login(s, 1);
+    for code in [BREAD, "4900000000035"] {
+        for _ in 0..n {
+            scan(s, 1, "counter", code);
+        }
+    }
+    for c in [
+        json!({"type":"checkout","register":1,"side":"counter"}),
+        json!({"type":"confirm_point_card","register":1,"side":"counter"}),
+        json!({"type":"select_payment","register":1,"side":"counter","method":method}),
+    ] {
+        ok(s, c);
+    }
+    if method == "cash" {
+        pay_cash(s, 1);
+        run(s, json!({"type":"take_outlet","register":1})).ok();
+    } else {
+        ok(
+            s,
+            json!({"type":"tap_emoney","register":1,"method":method,"card":card}),
+        );
+    }
+    let rc = reg(s, 1).last_receipt.unwrap();
+    find_last_sale_of(s, 1, &rc.dated, &rc.slip);
+}
+
+/// 仕様 13.2：クレジットカードの決済は取引の一部だけを取り消せず、決済に使ったカードを決済端末にあてて取り消す
+#[test]
+fn credit_sales_are_voided_whole_with_the_same_card() {
+    let mut s = Store::new(1, 1, 1, 1);
+    buy_breads_and_find(&mut s, 2, "credit", Some("5678"));
+    let f = reg(&s, 1).refund.unwrap();
+    assert!(f.whole && f.plan.total == f.sale.total);
+    let part = json!({"type":"set_refund_qty","register":1,"item":0,"qty":1});
+    assert!(run(&mut s, part).unwrap_err().contains("一部だけ"));
+    ok(&mut s, refund_cmd(1));
+    assert!(reg(&s, 1).refund.unwrap().card_wait);
+    assert!(
+        s.snapshot().refund_receipt.is_none(),
+        "カードをあてるまで取り消さない"
+    );
+    for (method, card) in [("credit", "1234"), ("emoney", "5678")] {
+        let tap = json!({"type":"tap_emoney","register":1,"method":method,"card":card});
+        assert!(run(&mut s, tap)
+            .unwrap_err()
+            .contains("お支払いに使ったクレジットカード"));
+    }
+    let mut s = Store::load_json(&s.save_json()).unwrap();
+    ok(
+        &mut s,
+        json!({"type":"tap_emoney","register":1,"method":"credit","card":"5678"}),
+    );
+    assert_eq!(
+        s.snapshot().refund_receipt.unwrap().plan.total,
+        f.sale.total
+    );
+    assert_eq!(reg(&s, 1).outlet, 0);
+    assert!(reg(&s, 1).refund.is_none());
+}
+
+/// 仕様 13.2：クレジットカード以外は、商品と点数を選んで取引の一部を返品できる。残りはあとからでも返品できる
+#[test]
+fn other_sales_can_be_refunded_in_part() {
+    let mut s = Store::new(1, 1, 1, 1);
+    buy_breads_and_find(&mut s, 2, "cash", None);
+    let f = reg(&s, 1).refund.unwrap();
+    assert!(
+        run(&mut s, refund_cmd(1)).unwrap_err().contains("選んで"),
+        "何も選んでいない"
+    );
+    let too_many = json!({"type":"set_refund_qty","register":1,"item":0,"qty":3});
+    assert!(run(&mut s, too_many).is_err());
+    choose(&mut s, 1, 0, 1);
+    ok(&mut s, refund_cmd(1));
+    let bread = f.sale.items[0].unit_price;
+    assert_eq!(reg(&s, 1).outlet, bread);
+    ok(&mut s, json!({"type":"take_outlet","register":1}));
+
+    let find = json!({"type":"find_sale","register":1,"dated":f.sale.dated,"slip":f.sale.slip});
+    ok(&mut s, find.clone());
+    let rest = reg(&s, 1).refund.unwrap().sale;
+    assert_eq!((rest.items[0].qty, rest.total), (1, f.sale.total - bread));
+    choose_all(&mut s, 1);
+    ok(&mut s, refund_cmd(1));
+    assert_eq!(reg(&s, 1).outlet, f.sale.total - bread);
+    assert!(run(&mut s, find).unwrap_err().contains("済んでいます"));
+}
+
+/// 仕様 13.2：公共料金と電子マネーのチャージにも伝票番号が付き、呼び出すと同じ文で返金を断る
+#[test]
+fn bills_and_charges_cannot_be_refunded() {
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    for c in [
+        json!({"type":"start_emoney","register":1,"side":"counter","kind":"charge"}),
+        json!({"type":"insert","register":1,"amount":5000}),
+        json!({"type":"tap_emoney","register":1,"method":"emoney"}),
+    ] {
+        ok(&mut s, c);
+    }
+    let charge = s.snapshot().charge_receipt.unwrap();
+    assert_eq!(
+        (charge.amount, charge.balance, charge.slip.len()),
+        (5000, 6000, 4)
+    );
+
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", BILL);
+    let id = bill_ids(&s, 1)[0];
+    affix_stamp(&mut s, 1, id, true);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    check_bill(&mut s, 1, id, true);
+    ok(&mut s, json!({"type":"insert","register":1,"amount":50000}));
+    ok(&mut s, json!({"type":"finish_insert","register":1}));
+    let rc = reg(&s, 1).last_receipt.unwrap();
+    badge(&mut s, 2);
+    open_menu_screen(&mut s, 2, "refund");
+    for (dated, slip) in [(charge.dated, charge.slip), (rc.dated, rc.slip)] {
+        let find = json!({"type":"find_sale","register":2,"dated":dated,"slip":slip});
+        assert_eq!(run(&mut s, find).unwrap_err(), "返金できない取引です");
+    }
+    assert!(run(&mut s, refund_cmd(2)).is_err());
+}
+
+/// 仕様 13.2：取引日時と伝票番号の両方が合わない、ほかの店舗のレシートは受け付けない
+#[test]
+fn receipts_of_other_stores_are_refused() {
+    let mut other = Store::new(9, 1, 1, 1);
+    self_pay(&mut other, "credit");
+    let theirs = reg(&other, 2).last_receipt.unwrap();
+    let mut s = Store::new(1, 1, 1, 1);
+    self_pay(&mut s, "credit");
+    let ours = reg(&s, 2).last_receipt.unwrap();
+    assert_ne!(ours.slip, theirs.slip);
+    badge(&mut s, 1);
+    open_menu_screen(&mut s, 1, "refund");
+    for (dated, slip) in [
+        (&theirs.dated, &theirs.slip),
+        (&"202612240709".to_string(), &ours.slip),
+    ] {
+        let find = json!({"type":"find_sale","register":1,"dated":dated,"slip":slip});
+        assert!(run(&mut s, find).unwrap_err().contains("この店舗"));
+    }
+    assert!(run(&mut s, refund_cmd(1)).is_err());
+    find_last_sale_of(&mut s, 1, &ours.dated, &ours.slip);
+    let s2 = Store::load_json(&s.save_json()).unwrap();
+    assert_eq!(
+        reg(&s2, 1).refund.unwrap().sale.slip,
+        ours.slip,
+        "取引の記録は保存して残る"
+    );
+}
+
+/// 仕様 13：セルフレジの店舗メニューにFF鮮度管理はなく、役割の交代はセルフレジにだけある
+#[test]
+fn self_register_store_menu_leaves_out_goods() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let open = |r: u8, screen: &str| json!({"type":"open_menu","register":r,"screen":screen});
+    let out = |kind: &str| json!({"type":"cash_out","register":2,"kind":kind,"amount":1000,"password":"7777"});
+    assert!(
+        run(&mut s, open(2, "top")).is_err(),
+        "ログインしないと開けない"
     );
     badge(&mut s, 2);
-    assert!(reg(&s, 2).swap_ask);
-    assert_eq!(reg(&s, 2).counter.state, StaffState::Absent);
-    ok(&mut s, json!({"type":"cancel_swap","register":2}));
-    assert!(!reg(&s, 2).swap_ask);
+    for screen in ["waste", "ff_fresh"] {
+        assert!(run(&mut s, open(2, screen)).is_err(), "{screen}");
+    }
+    ok(&mut s, out("emergency"));
+    assert_eq!(reg(&s, 2).outlet, 1000);
+    login(&mut s, 1);
+    assert!(run(&mut s, open(1, "swap")).is_err());
+}
+
+/// 仕様 12.3：セルフレジの休止は店舗メニューから。スタッフバーコードを読むとお客様のレジとして再開する
+#[test]
+fn self_register_pauses_from_the_store_menu() {
+    let mut s = Store::new(1, 1, 1, 1);
     badge(&mut s, 2);
-    advance(&mut s, janus_pos_core::store::SWAP_ASK_MS + 100);
-    assert!(!reg(&s, 2).swap_ask, "答えがなければ取りやめる");
+    ok(&mut s, json!({"type":"pause","register":2}));
+    assert!(reg(&s, 2).paused);
     badge(&mut s, 2);
+    let v = reg(&s, 2);
+    assert!(!v.paused);
+    assert!(v.menu.is_none());
+    assert_eq!(v.counter.state, StaffState::Absent);
     scan(&mut s, 2, "floor", BREAD);
-    advance(&mut s, 100);
-    assert!(!reg(&s, 2).swap_ask, "お客様が使い始めたら取りやめる");
-    let again = json!({"type":"scan","register":2,"side":"counter","code":"ST001"});
-    assert!(run(&mut s, again).is_err(), "お買い物の途中は尋ねない");
-    assert_eq!(kinds(&s), NORMAL);
 }
 
 /// 仕様 4.6：有人レジのトラブルのとき、セルフレジと役割を交代する。途中の取引は中止し、現金は代わりのレジで扱う
@@ -5476,7 +5898,9 @@ fn a_self_register_takes_over_when_the_attended_register_fails() {
         json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
     );
     badge(&mut s, 2);
+    open_menu_screen(&mut s, 2, "swap");
     ok(&mut s, json!({"type":"swap_roles","register":2,"with":1}));
+    assert!(reg(&s, 2).menu.is_none());
     assert_eq!(kinds(&s), SWAPPED);
     let old = reg(&s, 1);
     assert!(old.counter.lines.is_empty());
@@ -5508,11 +5932,12 @@ fn a_self_register_takes_over_when_the_attended_register_fails() {
     same_after_reload(&s);
 
     badge(&mut s, 1);
+    open_menu_screen(&mut s, 1, "swap");
     ok(&mut s, json!({"type":"swap_roles","register":1,"with":2}));
     assert_eq!(kinds(&s), NORMAL, "直ったら同じ手順で戻す");
 }
 
-/// 仕様 4.6：台数の多い店では、スタッフバーコードを読んだセルフレジが、選んだ有人レジの代わりになる
+/// 仕様 4.6：台数の多い店では、ログインしたセルフレジが、選んだ有人レジの代わりになる
 #[test]
 fn staff_choose_which_registers_swap_in_a_larger_store() {
     use RegisterKind::{Attended, SelfService};
@@ -5522,6 +5947,7 @@ fn staff_choose_which_registers_swap_in_a_larger_store() {
         [Attended, Attended, SelfService, SelfService, SelfService]
     );
     badge(&mut s, 4);
+    open_menu_screen(&mut s, 4, "swap");
     let not_attended = json!({"type":"swap_roles","register":4,"with":3});
     assert!(run(&mut s, not_attended).is_err());
     ok(&mut s, json!({"type":"swap_roles","register":4,"with":2}));

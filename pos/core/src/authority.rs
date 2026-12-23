@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub enum RegisterKind {
     /// 有人レジ：スタッフがログインして操作する
     Attended,
-    /// セルフレジ：お客様が操作するキャッシュレス専用機。スタッフは操作しない
+    /// セルフレジ：お客様が操作するキャッシュレス専用機。スタッフが操作するのは店舗メニューだけ
     SelfService,
 }
 
@@ -509,11 +509,12 @@ fn self_service(action: Action, c: &Context) -> Result<(), Denial> {
         | Action::AffixReceiptStamp
         | Action::HandOverBills
         | Action::ReceiveTickets
-        | Action::HandTickets
-        | Action::Logout
-        | Action::Pause
-        | Action::CashOut
-        | Action::CashIn => Err(ATTENDED_ONLY),
+        | Action::HandTickets => Err(ATTENDED_ONLY),
+        // 店舗メニューの操作。スタッフがログインしているあいだだけ（仕様 4.2）
+        Action::Logout | Action::Pause | Action::CashOut | Action::CashIn => {
+            require(c.staff == StaffState::Ready, LOGIN_FIRST)?;
+            attended(action, c)
+        }
     }
 }
 

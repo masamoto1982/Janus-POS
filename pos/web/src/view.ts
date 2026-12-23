@@ -108,8 +108,8 @@ export function backBtn(cmd: Command, a?: Gate): string {
 }
 const backFootRow = (cmd: Command, a?: Gate): string => `<div class="screen-foot">${backBtn(cmd, a)}</div>`;
 const backCorner = (cmd: Command, a?: Gate): string => `<div class="back-foot">${backBtn(cmd, a)}</div>`;
-/** セルフレジの支払方法の選択の右下。キャッシュレスで払えないとき、お支払い用レシートを出して有人レジへ（仕様 4.6） */
-const payAtAttended = (reg: number, side: Side, st: Gate, cls = "md skip"): string => btn("有人レジで支払う", { type: "issue_slip", register: reg, side }, st, cls);
+/** セルフレジからお支払い用レシートを出して有人レジへ（仕様 4.6）。支払方法の選択の右下では「現金」、残高不足では「有人レジで支払う」 */
+const payAtAttended = (reg: number, side: Side, st: Gate, label: string, cls: string): string => btn(label, { type: "issue_slip", register: reg, side }, st, cls);
 
 const skipCorner = (cmd: Command, a?: Gate): string => `<div class="skip-foot">${btn("スキップ", cmd, a, "md skip")}</div>`;
 
@@ -1505,7 +1505,7 @@ function emoneyScreen(r: RegisterView, side: Side): string {
     const choice = (label: string, c: ShortChoice, cls = "") => btn(label, { type: "resolve_emoney_short", register: reg, side, choice: c }, st, cls);
     const short = Math.max(0, r.counter.due - r.emoney_short);
     if (selfService(r)) {
-      const buttons = `<div class="point-choices pair">${payAtAttended(reg, side, find(actions, "issue_slip"), "ghost")}${choice("他の決済を使う", "cancel", "primary")}</div>`;
+      const buttons = `<div class="point-choices pair">${payAtAttended(reg, side, find(actions, "issue_slip"), "有人レジで支払う", "ghost")}${choice("他の決済を使う", "cancel", "primary")}</div>`;
       return `<div class="point-screen emoney-screen emoney-short">
         ${msg("電子マネーの残高が足りません", `不足額 <b>${yen(short)}</b>`)}
         ${ro ? "" : buttons}
@@ -2094,7 +2094,7 @@ export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ??
   const a = (n: Action) => find(c.actions, n);
   if (r.last_receipt && !c.lines.length) return confirm(thanks(r.last_receipt));
   // お支払い用レシートを出した直後：次のお客様が使い始めるか、しばらくたつと待ち受けに戻る
-  if (r.slip_issued && !c.lines.length && !c.coupons.length && !c.point_card) return confirm(msg("レシートを有人レジにお持ちください", "商品もご一緒にお持ちください"));
+  if (r.slip_issued && !c.lines.length && !c.coupons.length && !c.point_card) return confirm(msg("有人レジでお支払いください", "発行したレシートと商品をお持ちください"));
 
   const lineRows = c.lines.map((l): Row => {
       const tags = [limitFlag(l)].filter(Boolean);
@@ -2144,7 +2144,7 @@ export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ??
     return screen(`<div class="paybox pay-stage">
         <div class="big">お支払い方法を選択してください</div>
         ${methodRow(reg, side, c.method, c.inserted, a("select_payment"), "center", r.unavailable, true)}${r.prepaid && !c.payment_blocker && !c.method ? prepaidNote(r, c.due, c.method) : payHint(c.method, c.payment_blocker, 0, c.due, r.cashless_due, false, null, true, side === "counter")}
-      </div><div class="skip-foot">${payAtAttended(reg, side, a("issue_slip"))}</div>`);
+      </div><div class="skip-foot">${payAtAttended(reg, side, a("issue_slip"), "現金", "md skip")}</div>`);
   return `${top}
     <div class="staff-head">${taxNote(c)}</div>
     <table class="lines cols3">${LINE_COLS}<thead><tr><th>品目</th><th>${qtyHead(c.lines)}</th><th class="num">小計</th></tr></thead><tbody>${rows}</tbody></table>`;

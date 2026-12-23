@@ -59,14 +59,13 @@ describe("有人レジとセルフレジ", () => {
     expect(navFoot(s.registers[1], s, "fried")).toContain("カウンター内の商品は有人レジでお取り扱いいたします");
   });
 
-  it("セルフレジのお支払いに現金はなく、右下で「有人レジで支払う」を選べる", () => {
+  it("セルフレジのお支払いは右下の「現金」でレシートを出し、有人レジを案内する", () => {
     const { act, main, snap } = store();
     act(...selfPay);
     const pay = main(2, "floor");
-    expect(pay).not.toContain(">現金<");
-    expect(pay).toContain("有人レジで支払う");
+    expect(pay).toMatch(/<button[^>]*issue_slip[^>]*>現金</);
     act({ type: "issue_slip", register: 2, side: "floor" });
-    expect(main(2, "floor")).toContain("レシートを有人レジにお持ちください");
+    expect(main(2, "floor")).toContain("有人レジでお支払いください");
     const s = snap();
     const text = paySlipText(s, s.slips[0]);
     expect(text).toContain("お支払い用レシート（未払い）");
@@ -87,7 +86,7 @@ describe("有人レジとセルフレジ", () => {
     for (const t of [
       "スタッフが承ります\n呼び鈴を押してお待ちください",
       "カウンター内の商品は有人レジでお取り扱いいたします",
-      "レシートを有人レジにお持ちください",
+      "有人レジでお支払いください\n発行したレシートと商品をお持ちください",
       "電気料金は有人レジで承ります\n現金のみ取り扱いいたします",
       "アルコールは有人レジで承ります\n年齢確認が必要な商品です",
       "FF のお渡し照合が済んでいません",

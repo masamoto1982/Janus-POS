@@ -252,10 +252,10 @@ function buildSkeleton(): void {
         </label>
       </h2>
       <div class="tabs swipe-tabs" role="tablist" aria-label="表示する画面">
-        <button type="button" role="tab" class="tab on" aria-selected="true" data-swipe-to="${r.id}:counter">レジカウンター側</button>
-        <button type="button" role="tab" class="tab" aria-selected="false" data-swipe-to="${r.id}:floor">売り場側</button>
+        <button type="button" role="tab" class="tab" aria-selected="false" data-swipe-to="${r.id}:counter">レジカウンター側</button>
+        <button type="button" role="tab" class="tab on" aria-selected="true" data-swipe-to="${r.id}:floor">売り場側</button>
       </div>
-      <div class="screens" data-swipe="${r.id}" data-shown="counter">
+      <div class="screens" data-swipe="${r.id}" data-shown="floor">
         <div class="screen-wrap" data-wrap="${r.id}:counter">
           <div class="screen-cap">レジカウンター側</div>
           <section class="screen counter-screen" data-screen="${r.id}:counter">
@@ -275,7 +275,7 @@ function buildSkeleton(): void {
           </section>
         </div>
       </div>
-      <div class="money-io face-counter">
+      <div class="money-io face-floor">
         <div class="money-io-counter" aria-label="レジ${r.id}の自動釣銭機（レジカウンター側の画面に付いています）">
           <div class="money-io-boxes">
             <button type="button" class="inlet" data-inlet="${r.id}" data-padopen="${r.id}:counter:inlet:" aria-label="レジ${r.id}の入金ボックス（押すとテンキーで金額を入れる）"><span data-region="inlet-${r.id}"></span></button>
@@ -629,11 +629,6 @@ function render(): void {
       setRegion(`pop-${r.id}-${side}`, qtyPopup(r, side) || padPopup(r, side), lang);
       el?.classList.toggle("no-items", !items);
     }
-    const face: Side = r.kind === "attended" ? "counter" : "floor";
-    if (face !== activeShown.get(r.id)) {
-      activeShown.set(r.id, face);
-      swipeTo(r.id, face);
-    }
     setRegion(`counter-${r.id}`, counterMain, langOf(r.id, "counter"));
     setRegion(`floor-${r.id}`, floorMain, langOf(r.id, "floor"));
     // 無操作の残り時間は毎秒変わるので、明細を描き直さずに文だけ書き換える
@@ -718,7 +713,6 @@ function frame(): void {
   app.querySelectorAll<HTMLElement>("[data-hold]").forEach((b) => b.classList.toggle("pressing", b.dataset.hold === held?.cmd));
 }
 
-const activeShown = new Map<number, Side>();
 
 let held: { cmd: string; register: number; pointer: number | null } | null = null;
 
@@ -1477,6 +1471,13 @@ function swipeTo(reg: number, side: Side): void {
   if (el.scrollWidth > el.clientWidth) el.scrollTo({ left: side === "floor" ? el.scrollWidth : 0, behavior: "smooth" });
 }
 
+/** 表にしている面（data-shown）の位置にそろえる。最初はどのレジも売り場側（user 2026-12-23） */
+function alignShown(): void {
+  app.querySelectorAll<HTMLElement>("[data-swipe]").forEach((el) => {
+    el.scrollLeft = el.dataset.shown === "floor" ? el.scrollWidth : 0;
+  });
+}
+
 /** 表にしている面をタブと入出金・決済端末の出し分けに写す */
 function markShown(reg: number, side: Side): void {
   const el = app.querySelector<HTMLElement>(`[data-swipe="${reg}"]`);
@@ -1675,6 +1676,9 @@ function wireSwipe(): void {
       { passive: true },
     );
   });
+  alignShown();
+  // デスクトップの幅では横スクロールの位置がないので、モバイルの幅になったとき（端末の回転など）に合わせ直す
+  window.matchMedia(MOBILE_MQ).addEventListener("change", alignShown);
   app.addEventListener("click", (e) => {
     const b = (e.target as Element).closest<HTMLElement>("[data-swipe-to]");
     if (!b) return;

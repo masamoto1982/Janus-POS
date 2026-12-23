@@ -74,15 +74,21 @@ describe("有人レジとセルフレジ", () => {
     expect(callScreen(snap().registers[1])).toContain("対応しました");
   });
 
-  it("セルフレジにログインすると、店舗メニューだけが開く。返金と商品の登録はなく、役割の交代は項目の一つ", () => {
+  it("セルフレジにログインすると、店舗メニューだけが開く。商品の登録はなく、役割の交代は項目の一つ", () => {
     const { act, main, snap } = store();
     act({ type: "scan", register: 2, side: "counter", code: "ST001" });
     const top = main(2, "counter");
-    for (const t of ["ジャーナル確認", "釣銭管理", "レジ休止", "役割の交代"]) expect(top).toContain(`>${t}<`);
-    for (const t of ["返品返金", "廃棄登録", "FF鮮度管理", "ログアウト"]) expect(top).not.toContain(`>${t}<`);
+    for (const t of ["返品返金", "ジャーナル確認", "釣銭管理", "レジ休止", "役割の交代"]) expect(top).toContain(`>${t}<`);
+    for (const t of ["廃棄登録", "FF鮮度管理", "ログアウト"]) expect(top).not.toContain(`>${t}<`);
     expect(top).not.toContain("役割を交代しますか");
     expect(main(2, "floor")).toContain("休止中");
     expect(snap().registers.map((r) => r.kind)).toEqual(["attended", "self_service"]);
+    act({ type: "open_menu", register: 2, screen: "refund" });
+    expect(main(2, "counter")).toContain("お買い物のときの支払方法を選んでください");
+    act({ type: "open_menu", register: 2, screen: "refund", refund_to: "credit" });
+    expect(main(2, "counter")).toContain("クレジットカードに返金します");
+    act({ type: "open_menu", register: 2, screen: "refund", refund_to: "emoney" });
+    expect(main(2, "counter")).toContain("現金で返金します");
     act({ type: "open_menu", register: 2, screen: "swap" });
     expect(main(2, "counter")).toContain("レジ1と交代する");
     act({ type: "open_menu", register: 2, screen: null });

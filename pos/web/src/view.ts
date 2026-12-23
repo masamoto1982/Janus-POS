@@ -1882,8 +1882,10 @@ const MENU_LABEL: Record<MenuScreen, string> = {
 };
 
 const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "changer", "exchange_plan", "journal", "waste", "ff_fresh"];
-/** 仕様 13：セルフレジの店舗メニューにない項目（お客様への返金と商品の登録は有人レジで行う） */
-const ATTENDED_MENU: readonly MenuScreen[] = ["refund", "waste", "ff_fresh"];
+/** 仕様 13：セルフレジの店舗メニューにない項目（商品の登録は有人レジで行う） */
+const ATTENDED_MENU: readonly MenuScreen[] = ["waste", "ff_fresh"];
+/** 仕様 13：セルフレジの返品返金で選ぶ、お買い物のときの支払方法 */
+const REFUND_METHODS: readonly (readonly [PaymentMethod, string])[] = [["emoney", "電子マネー"], ["qr", "バーコード決済"], ["credit", "クレジットカード"]];
 
 export function storeMenuUsable(r: RegisterView): boolean {
   // 保留した取引があるあいだも取引中（user 2026-11-21：保留中にヘッダー中央で店舗メニューと呼び鈴が並んだ）
@@ -1899,7 +1901,7 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
   const v = r.counter;
   const reg = r.id;
   const m = r.menu!;
-  const go = (screen: MenuScreen | null, extra: { exchange_to?: number } = {}): Command => ({ type: "open_menu", register: reg, screen, ...extra });
+  const go = (screen: MenuScreen | null, extra: { exchange_to?: number; refund_to?: PaymentMethod } = {}): Command => ({ type: "open_menu", register: reg, screen, ...extra });
   const head = (title: string) => `<b class="big">${esc(title)}</b>`;
   // 見出し・説明・入力欄は一つのまとまりとして中央に、バックは左下に置く（レイアウトの法則）
   const screen = (body: string) => `<div class="menu-screen"><div class="menu-body">${body}</div>${backFootRow(go("top"))}</div>`;
@@ -1928,13 +1930,24 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
       const cout = find(v.actions, "cash_out");
       const amt = padValue.get(padValueKey(reg, "mamt")) ?? "";
       const pw = padValue.get(padValueKey(reg, "mpw")) ?? "";
-      const ready = cout.allowed && Number(amt) > 0 && pw !== "";
+      // セルフレジの返品返金は、お買い物のときの支払方法を選ぶ。クレジットカード・バーコード決済には直接、電子マネーは現金で返す
+      const selfRefund = selfService(r) && m.screen === "refund";
+      const cashless = selfRefund && m.refund_to !== null && m.refund_to !== "emoney";
+      const ready = cout.allowed && Number(amt) > 0 && pw !== "" && (!selfRefund || m.refund_to !== null);
+      const paidBy = REFUND_METHODS.find(([k]) => k === m.refund_to)?.[1];
+      const where = !selfRefund
+        ? "お金は下の「出金」ボックスに出ます"
+        : !paidBy ? "お買い物のときの支払方法を選んでください" : cashless ? `${paidBy}に返金します` : "現金で返金します、お金は下の「出金」ボックスに出ます";
+      const methods = selfRefund
+        ? `<p class="muted">お買い物のときの支払方法</p><div class="row wrap center method-row">${REFUND_METHODS.map(([k, label]) => btn(label, go("refund", { refund_to: k }), undefined, `seg ${m.refund_to === k ? "on" : ""}`)).join("")}</div>`
+        : "";
       return screen(`${head(MENU_LABEL[m.screen])}
-        <p class="muted">お金を抜く操作です<br>操作のたびに店舗パスワードが要ります<br>お金は下の「出金」ボックスに出ます<br>記録は担当者名つきで残ります</p>
+        ${methods}
+        <p class="muted">${selfRefund ? "" : "お金を抜く操作です<br>"}操作のたびに店舗パスワードが要ります<br>${where}<br>記録は担当者名つきで残ります</p>
         <div class="menu-form">
-          ${padField(reg, "counter", "mamt", amt, "金額（円）", "出金する金額")}
+          ${padField(reg, "counter", "mamt", amt, "金額（円）", selfRefund ? "返金する金額" : "出金する金額")}
           ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
-          <button class="primary" data-form="cashout" data-reg="${reg}" data-kind="${m.screen}" ${ready ? "" : `disabled title="${esc(cout.allowed ? "金額と店舗パスワードを入れてください" : (cout.reason ?? ""))}"`}>出金</button>
+          <button class="primary" data-form="cashout" data-reg="${reg}" data-kind="${m.screen}" ${ready ? "" : `disabled title="${esc(cout.allowed ? (selfRefund && !paidBy ? "お買い物のときの支払方法を選んでください" : "金額と店舗パスワードを入れてください") : (cout.reason ?? ""))}"`}>${selfRefund ? "返金" : "出金"}</button>
         </div>`);
     }
     case "deposit":

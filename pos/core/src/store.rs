@@ -86,7 +86,7 @@ const SELF_BUSY: &str =
     "お買い物の途中です\nスタッフのログインは、お会計が済んでから行ってください";
 const SELF_IN_MENU: &str = "店舗メニューを操作中です\n空いているレジをお使いください";
 const SWAP_FROM_MENU: &str = "役割の交代は、セルフレジの店舗メニューから行ってください";
-const REFUND_ATTENDED: &str = "返品返金は有人レジで行ってください";
+const REFUND_METHOD_FIRST: &str = "お買い物のときの支払方法を選んでください";
 /// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
 pub const SELF_AGE_NOTE_MS: u64 = 10_000;
 const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
@@ -135,12 +135,10 @@ pub enum MenuScreen {
 }
 
 impl MenuScreen {
-    /// 仕様 13：そのレジの店舗メニューにある項目か。お客様への返金と商品の登録は有人レジだけ、役割の交代はセルフレジだけ
+    /// 仕様 13：そのレジの店舗メニューにある項目か。商品の登録は有人レジだけ、役割の交代はセルフレジだけ
     fn available(self, kind: RegisterKind) -> bool {
         match self {
-            MenuScreen::Refund | MenuScreen::Waste | MenuScreen::FfFresh => {
-                kind == RegisterKind::Attended
-            }
+            MenuScreen::Waste | MenuScreen::FfFresh => kind == RegisterKind::Attended,
             MenuScreen::Swap => kind == RegisterKind::SelfService,
             _ => true,
         }
@@ -201,6 +199,8 @@ const STOCK_LEAVE: &str = "登録した商品を取り消してから戻って�
 pub struct Menu {
     pub screen: MenuScreen,
     pub exchange_to: u32,
+    /// セルフレジの返品返金：お買い物のときの支払方法。選ぶまでは返金できない（仕様 13）
+    pub refund_to: Option<PaymentMethod>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -554,6 +554,10 @@ pub enum Command {
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional))]
         exchange_to: Option<u32>,
+        /// セルフレジの返品返金：お買い物のときの支払方法
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        refund_to: Option<PaymentMethod>,
     },
     /// 入金ボックスに金額で現金を入れる（テンキー）
     Insert { register: u8, amount: u32 },
@@ -3236,7 +3240,12 @@ impl Store {
                 register,
                 screen,
                 exchange_to,
-            } => self.open_menu(register, screen, exchange_to),
+                refund_to,
+            } => {
+                let out = self.open_menu(register, screen, exchange_to)?;
+                self.set_refund_to(register, refund_to)?;
+                Ok(out)
+            }
             C::WasteExpiredFf { register, code } => self.waste_expired_ff(register, &code),
             C::Insert { register, amount } => self.insert(register, amount),
             C::TakeOutlet { register } => {
@@ -3920,6 +3929,7 @@ impl Store {
                     r.menu = Some(Menu {
                         screen: MenuScreen::Top,
                         exchange_to: 1_000,
+                        refund_to: None,
                     });
                 }
                 self.release_empty_registers(register, acc.id, now);
@@ -4925,8 +4935,28 @@ impl Store {
         r.menu = Some(Menu {
             screen,
             exchange_to: to,
+            refund_to: None,
         });
         Ok(Outcome::default())
+    }
+
+    /// 仕様 13：セルフレジの返品返金で、お買い物のときの支払方法を選ぶ（セルフレジで使えるキャッシュレスだけ）
+    fn set_refund_to(&mut self, register: u8, method: Option<PaymentMethod>) -> Result<(), String> {
+        let r = self.reg_mut(register)?;
+        let (kind, Some(menu), Some(method)) = (r.kind, r.menu.as_mut(), method) else {
+            return Ok(());
+        };
+        if kind != RegisterKind::SelfService
+            || menu.screen != MenuScreen::Refund
+            || !matches!(
+                method,
+                PaymentMethod::Credit | PaymentMethod::Qr | PaymentMethod::Emoney
+            )
+        {
+            return Err("この支払方法には返金できません".into());
+        }
+        menu.refund_to = Some(method);
+        Ok(())
     }
 
     fn require_cash_menu(&self, register: u8) -> Result<(), String> {
@@ -4947,13 +4977,15 @@ impl Store {
     ) -> Result<Outcome, String> {
         self.check_active(register, Action::CashOut)?;
         self.require_cash_menu(register)?;
-        if kind == CashOutKind::Refund
-            && self
-                .reg(register)
-                .is_some_and(|r| !MenuScreen::Refund.available(r.kind))
-        {
-            return Err(REFUND_ATTENDED.into());
-        }
+        // 仕様 13：セルフレジの返品返金は、お買い物のときの支払方法で返し方が決まる
+        let refund_to = match self.reg(register) {
+            Some(r) if r.kind == RegisterKind::SelfService && kind == CashOutKind::Refund => Some(
+                r.menu
+                    .and_then(|m| m.refund_to)
+                    .ok_or(REFUND_METHOD_FIRST)?,
+            ),
+            _ => None,
+        };
         if amount == 0 {
             return Err("金額を入力してください".into());
         }
@@ -4974,10 +5006,21 @@ impl Store {
             });
         };
         let r = self.reg_mut(register)?;
+        // キャッシュレスでのお買い物はキャッシュレスで返す。電子マネーだけは現金で返す
+        if let Some(m) = refund_to.filter(|m| *m != PaymentMethod::Emoney) {
+            log(self, format!("{}に返金", m.label()));
+            return done(format!("{}に {amount}円を返金しました", m.label()));
+        }
         match r.drawer.take(amount, false) {
             Ok(c) => {
                 r.outlet.merge(&c);
-                log(self, "実行".into());
+                log(
+                    self,
+                    match refund_to {
+                        Some(m) => format!("{}のお買い物を現金で返金", m.label()),
+                        None => "実行".into(),
+                    },
+                );
                 done(format!(
                     "{} {amount}円を出金しました\n出金ボックスから取り出してください",
                     kind.label()

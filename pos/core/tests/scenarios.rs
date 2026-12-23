@@ -5492,9 +5492,54 @@ fn staff_login_on_a_self_register_opens_only_the_store_menu() {
     assert_eq!(reg(&s, 2).counter.lines.len(), 1);
 }
 
-/// 仕様 13：セルフレジの店舗メニューに返品返金・廃棄登録・FF鮮度管理はなく、役割の交代はセルフレジにだけある
+/// 仕様 13：セルフレジの返品返金は、クレジットカード・バーコード決済には直接返し、電子マネーのお買い物だけ現金で返す
 #[test]
-fn self_register_store_menu_leaves_out_refund_and_goods() {
+fn self_register_refunds_cashless_except_emoney() {
+    let mut s = Store::new(1, 1, 1, 1);
+    badge(&mut s, 2);
+    let choose = |m: &str| json!({"type":"open_menu","register":2,"screen":"refund","refund_to":m});
+    let refund =
+        json!({"type":"cash_out","register":2,"kind":"refund","amount":1000,"password":"7777"});
+    open_menu_screen(&mut s, 2, "refund");
+    assert!(
+        run(&mut s, refund.clone())
+            .unwrap_err()
+            .contains("支払方法"),
+        "支払方法を選ぶまで返金できない"
+    );
+    assert!(run(&mut s, choose("cash")).is_err());
+    let before = reg(&s, 2).counter.drawer_total;
+    for m in ["credit", "qr"] {
+        ok(&mut s, choose(m));
+        ok(&mut s, refund.clone());
+        assert_eq!(reg(&s, 2).outlet, 0, "{m}：現金は出さない");
+        assert_eq!(reg(&s, 2).counter.drawer_total, before);
+    }
+    ok(&mut s, choose("emoney"));
+    let wrong =
+        json!({"type":"cash_out","register":2,"kind":"refund","amount":1000,"password":"0000"});
+    assert!(run(&mut s, wrong).is_err());
+    ok(&mut s, refund);
+    assert_eq!(reg(&s, 2).outlet, 1000);
+    assert_eq!(reg(&s, 2).counter.drawer_total, before - 1000);
+    let results: Vec<String> = s
+        .snapshot()
+        .audit
+        .iter()
+        .map(|a| a.result.clone())
+        .collect();
+    for want in [
+        "クレジットカードに返金",
+        "バーコード決済に返金",
+        "電子マネーのお買い物を現金で返金",
+    ] {
+        assert!(results.iter().any(|r| r == want), "{want}: {results:?}");
+    }
+}
+
+/// 仕様 13：セルフレジの店舗メニューにFF鮮度管理はなく、役割の交代はセルフレジにだけある
+#[test]
+fn self_register_store_menu_leaves_out_goods() {
     let mut s = Store::new(1, 1, 1, 1);
     let open = |r: u8, screen: &str| json!({"type":"open_menu","register":r,"screen":screen});
     let out = |kind: &str| json!({"type":"cash_out","register":2,"kind":kind,"amount":1000,"password":"7777"});
@@ -5503,10 +5548,9 @@ fn self_register_store_menu_leaves_out_refund_and_goods() {
         "ログインしないと開けない"
     );
     badge(&mut s, 2);
-    for screen in ["refund", "waste", "ff_fresh"] {
+    for screen in ["waste", "ff_fresh"] {
         assert!(run(&mut s, open(2, screen)).is_err(), "{screen}");
     }
-    assert!(run(&mut s, out("refund")).is_err());
     ok(&mut s, out("emergency"));
     assert_eq!(reg(&s, 2).outlet, 1000);
     login(&mut s, 1);

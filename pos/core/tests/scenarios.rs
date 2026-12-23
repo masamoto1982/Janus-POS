@@ -1,4 +1,4 @@
-use janus_pos_core::authority::{Action, Mode, PaymentMethod, Phase, Side, StaffState};
+use janus_pos_core::authority::{Action, PaymentMethod, Phase, RegisterKind, Side, StaffState};
 use janus_pos_core::calls::CallKind;
 use janus_pos_core::store::{
     Command, FfState, LineKind, Passed, RegisterView, Store, EMERGENCY_LOG_MS, EMERGENCY_PRESSES,
@@ -104,12 +104,12 @@ fn advance(s: &mut Store, ms: u64) {
 /// 仕様 3.3：どのバーコードもどの順でも読める
 #[test]
 fn any_barcode_is_accepted_in_any_order() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     scan(&mut s, 1, "floor", "PC12345678");
     scan(&mut s, 1, "counter", "2000000000015");
-    scan(&mut s, 1, "floor", BREAD);
+    scan(&mut s, 1, "counter", BREAD);
     let v = reg(&s, 1);
     assert_eq!(v.counter.lines.len(), 3);
     assert_eq!(v.counter.total, 160 * 2 + 3);
@@ -124,7 +124,7 @@ fn any_barcode_is_accepted_in_any_order() {
 /// 仕様 6.1：会計画面で読むと登録画面に戻って追加する
 #[test]
 fn scanning_on_payment_screen_returns_to_registering() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -136,7 +136,7 @@ fn scanning_on_payment_screen_returns_to_registering() {
         &mut s,
         json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
     );
-    scan(&mut s, 1, "floor", BREAD);
+    scan(&mut s, 1, "counter", BREAD);
     let v = reg(&s, 1);
     assert_eq!(v.counter.phase, Phase::Registering);
     assert_eq!(v.counter.inserted, 100);
@@ -157,7 +157,7 @@ fn scanning_on_payment_screen_returns_to_registering() {
 /// 仕様 9：年齢確認は会計で行い、済むまで決済できない
 #[test]
 fn age_check_happens_at_checkout_and_blocks_payment() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     assert_eq!(
@@ -196,56 +196,10 @@ fn age_check_happens_at_checkout_and_blocks_payment() {
     );
 }
 
-/// 仕様 9：セルフ操作モードの年齢確認はスタッフを呼ぶ
-#[test]
-fn self_operated_age_check_calls_staff() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"floor"}),
-    );
-    assert!(s
-        .snapshot()
-        .calls
-        .iter()
-        .any(|c| c.register == 2 && c.kind == CallKind::AgeCheck));
-    assert!(!allowed(&reg(&s, 2), Side::Floor, Action::ChooseAgeCheck));
-    assert_eq!(reg(&s, 2).floor.age_wait, Some(20));
-    scan(&mut s, 2, "counter", "ST002");
-    assert_eq!(reg(&s, 2).floor.age_wait, None);
-    no_id_check(&mut s, 2);
-    assert_eq!(reg(&s, 2).mode, Mode::StaffOperated);
-    assert_eq!(reg(&s, 2).counter.state, StaffState::Ready);
-    assert!(s.snapshot().calls.is_empty());
-}
-
-/// 仕様 11.1：年確の呼び出し中も FF ボタンで呼べる
-#[test]
-fn ff_button_works_while_age_check_call_is_open() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"floor"}),
-    );
-    let v = reg(&s, 2);
-    assert!(allowed(&v, Side::Floor, Action::FfButton));
-    assert!(allowed(&v, Side::Floor, Action::CallStaff));
-    ok(&mut s, json!({"type":"ff_button","register":2}));
-    let calls = s.snapshot().calls;
-    assert!(calls
-        .iter()
-        .any(|c| c.register == 2 && c.kind == CallKind::AgeCheck));
-    assert!(calls
-        .iter()
-        .any(|c| c.register == 2 && c.kind == CallKind::FastFood));
-}
-
 /// 仕様 14.1：年齢制限を変えられるのはオーナーだけ
 #[test]
 fn only_owner_changes_age_rules() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     let add = |id: &str, pw: &str| {
         json!({"type":"add_age_rule","owner_id":id,"password":pw,
@@ -268,129 +222,12 @@ fn only_owner_changes_age_rules() {
     assert_eq!(s.snapshot().age_rules.history.len(), 1);
 }
 
-/// 仕様 4.2：スタッフ操作モードのレジを売り場側から乗っ取れない
-#[test]
-fn customer_cannot_take_over_staff_operated_register() {
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", BREAD);
-    assert!(run(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"})
-    )
-    .is_err());
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    confirm_point(&mut s, 1);
-    assert!(run(
-        &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"qr"})
-    )
-    .is_err());
-    ok(
-        &mut s,
-        json!({"type":"back_to_registering","register":1,"side":"counter"}),
-    );
-    assert_eq!(reg(&s, 1).counter.phase, Phase::Registering);
-}
-
-/// 仕様 8：セルフ操作モードの FF は呼び出しからスタッフが登録する
-#[test]
-fn fast_food_flow_in_self_operated_mode() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", BREAD);
-    assert!(run(
-        &mut s,
-        json!({"type":"register_ff","register":2,"code":"FF01","qty":1})
-    )
-    .is_err());
-    ok(&mut s, json!({"type":"ff_button","register":2}));
-    login_as(&mut s, 2, "ST001");
-    ok(
-        &mut s,
-        json!({"type":"register_ff","register":2,"code":"FF01","qty":2}),
-    );
-    assert!(
-        run(
-            &mut s,
-            json!({"type":"register_ff","register":2,"code":"FF23","qty":1})
-        )
-        .is_err(),
-        "sold out"
-    );
-    assert!(run(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"floor"})
-    )
-    .is_err());
-    let e = run(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"counter"}),
-    )
-    .unwrap_err();
-    assert!(e.contains("お渡し照合"), "{e}");
-    let ff = reg(&s, 2)
-        .counter
-        .lines
-        .iter()
-        .find(|l| l.line.code == "FF01")
-        .unwrap()
-        .line
-        .id;
-    ok(
-        &mut s,
-        json!({"type":"check_ff","register":2,"side":"counter","line_id":ff,"handed":1}),
-    );
-    assert!(run(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"counter"})
-    )
-    .is_err());
-    ok(
-        &mut s,
-        json!({"type":"check_ff","register":2,"side":"counter","line_id":ff,"handed":2}),
-    );
-    advance(&mut s, 1_000);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"counter"}),
-    );
-    confirm_point(&mut s, 2);
-    assert!(run(
-        &mut s,
-        json!({"type":"check_ff","register":2,"side":"counter","line_id":ff,"handed":2})
-    )
-    .is_err());
-    assert_eq!(
-        reg(&s, 2).mode,
-        Mode::StaffOperated,
-        "badge keeps the register staff_operated"
-    );
-    assert!(run(
-        &mut s,
-        json!({"type":"select_payment","register":2,"side":"floor","method":"emoney"})
-    )
-    .is_err());
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":2,"side":"counter","method":"emoney"}),
-    );
-    ok(&mut s, json!({"type":"tap_emoney","register":2}));
-    assert_eq!(reg(&s, 2).last_receipt.unwrap().total, 160 + 440);
-}
-
 /// 仕様 10.2：荷物を照合してから引き渡す
 #[test]
 fn pickup_matches_the_parcel_then_hands_it_over() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 2, 0, 1);
+    login_as(&mut s, 2, "ST001");
     scan(&mut s, 2, "floor", RECEIVE);
-    assert!(s
-        .snapshot()
-        .calls
-        .iter()
-        .any(|c| c.kind == CallKind::Service));
     for code in [RECEIVE, BREAD, PARCEL] {
         assert!(run(
             &mut s,
@@ -398,8 +235,7 @@ fn pickup_matches_the_parcel_then_hands_it_over() {
         )
         .is_err());
     }
-    login_as(&mut s, 2, "ST001");
-    assert_eq!(reg(&s, 2).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 2).counter.state, StaffState::Ready);
     let no = reg(&s, 2).counter.lines[0]
         .line
         .pickup
@@ -472,20 +308,15 @@ fn pickup_matches_the_parcel_then_hands_it_over() {
     ok(&mut s, json!({"type":"pickup_handover","register":2}));
     let v = reg(&s, 2);
     assert!(v.counter.lines.is_empty() && v.pickup_handover.is_none());
-    assert!(!s
-        .snapshot()
-        .calls
-        .iter()
-        .any(|c| c.kind == CallKind::Service && c.register == 2));
     scan(&mut s, 2, "counter", BREAD);
 }
 
 /// 仕様 10.2：保管場所の荷物は有り・無しで決める
 #[test]
 fn pickup_can_be_decided_by_found_or_missing() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", RECEIVE);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "floor", RECEIVE);
     let pk = |s: &Store| reg(s, 2).counter.lines[0].line.pickup.clone().unwrap();
     ok(
         &mut s,
@@ -539,9 +370,9 @@ fn pending_parcel(s: &Store, r: u8) -> u32 {
 /// 仕様 10.1：着払いは 0 円、受け付けた荷物は伝票で取り消す
 #[test]
 fn collect_parcel_is_free_and_registered_parcel_is_cancelled_by_its_slip() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL_COLLECT);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL_COLLECT);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -599,9 +430,9 @@ fn collect_parcel_is_free_and_registered_parcel_is_cancelled_by_its_slip() {
 /// 仕様 10.1：着払いだけなら会計で支払方法を選ばずに終わる
 #[test]
 fn collect_parcels_finish_on_checkout_without_choosing_a_payment() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL_COLLECT);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL_COLLECT);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -626,9 +457,9 @@ fn collect_parcels_finish_on_checkout_without_choosing_a_payment() {
 /// 仕様 10.1：次の荷物を尋ねている間に別の伝票を読める
 #[test]
 fn a_parcel_for_another_address_is_scanned_even_while_asking_for_more() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL_MULTI);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL_MULTI);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -657,9 +488,9 @@ fn a_parcel_for_another_address_is_scanned_even_while_asking_for_more() {
 /// 仕様 10.1：発払いと着払いが混じれば支払方法を選ぶ
 #[test]
 fn prepaid_and_collect_parcels_together_still_ask_for_a_payment() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -691,9 +522,9 @@ fn prepaid_and_collect_parcels_together_still_ask_for_a_payment() {
 /// 仕様 10.1：サイズは三辺の合計と重さの二段階で決まり、バックで一段戻る
 #[test]
 fn parcel_size_is_decided_in_two_steps_and_back_steps_back() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL);
     let id = pending_parcel(&s, 2);
     let parcel = |s: &Store, id: u32| {
         reg(s, 2)
@@ -734,7 +565,7 @@ fn parcel_size_is_decided_in_two_steps_and_back_steps_back() {
     );
     assert!(reg(&s, 2).counter.lines.is_empty());
     assert!(!reg(&s, 2).counter.parcel_ask);
-    scan(&mut s, 2, "floor", PARCEL_MULTI);
+    scan(&mut s, 2, "counter", PARCEL_MULTI);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -761,14 +592,9 @@ fn parcel_size_is_decided_in_two_steps_and_back_steps_back() {
 /// 仕様 10.1：料金はサイズと郵便番号で決まる
 #[test]
 fn parcel_fee_comes_from_size_and_postal_code() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL);
-    assert!(s
-        .snapshot()
-        .calls
-        .iter()
-        .any(|c| c.kind == CallKind::Service));
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL);
     let id = pending_parcel(&s, 2);
     assert!(run(
         &mut s,
@@ -843,9 +669,9 @@ fn parcel_fee_comes_from_size_and_postal_code() {
 /// 仕様 10.1：荷物の取引ではポイントカードを確認しない
 #[test]
 fn parcel_skips_point_card_check() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -865,30 +691,32 @@ fn parcel_skips_point_card_check() {
 /// 仕様 5.2：荷物を送るはほかの商品と一緒にできない
 #[test]
 fn parcel_cannot_be_mixed_with_other_goods() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", BREAD);
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", BREAD);
     assert!(run(
         &mut s,
-        json!({"type":"scan","register":2,"side":"floor","code":PARCEL})
+        json!({"type":"scan","register":1,"side":"counter","code":PARCEL})
     )
     .is_err());
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL);
-    scan(&mut s, 2, "floor", PARCEL);
-    assert_eq!(reg(&s, 2).floor.lines.len(), 2);
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", PARCEL);
+    scan(&mut s, 1, "counter", PARCEL);
+    assert_eq!(reg(&s, 1).floor.lines.len(), 2);
     assert!(run(
         &mut s,
-        json!({"type":"checkout","register":2,"side":"floor"})
-    )
-    .is_err());
-    assert!(run(
-        &mut s,
-        json!({"type":"scan","register":2,"side":"floor","code":BREAD})
+        json!({"type":"checkout","register":1,"side":"counter"})
     )
     .is_err());
     assert!(run(
         &mut s,
-        json!({"type":"scan","register":2,"side":"floor","code":RECEIVE})
+        json!({"type":"scan","register":1,"side":"counter","code":BREAD})
+    )
+    .is_err());
+    assert!(run(
+        &mut s,
+        json!({"type":"scan","register":1,"side":"counter","code":RECEIVE})
     )
     .is_err());
 }
@@ -896,7 +724,7 @@ fn parcel_cannot_be_mixed_with_other_goods() {
 /// 仕様 13：出金は店舗メニューの中だけ
 #[test]
 fn cash_out_only_inside_the_store_menu() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     let co =
         json!({"type":"cash_out","register":1,"kind":"emergency","amount":5000,"password":"7777"});
@@ -930,7 +758,7 @@ fn cash_out_only_inside_the_store_menu() {
 /// 仕様 13：店舗メニューはレジカウンター側でだけ開く
 #[test]
 fn store_menu_opens_only_on_the_counter_side() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let open = json!({"type":"open_menu","register":1,"screen":"top"});
     assert!(
         run(&mut s, open.clone()).is_err(),
@@ -952,7 +780,7 @@ fn store_menu_opens_only_on_the_counter_side() {
 /// 仕様 11.1：呼び出しは呼んだレジに留まる
 #[test]
 fn calls_stay_on_originating_register() {
-    let mut s = Store::new(1, 4, 2);
+    let mut s = Store::new(1, 4, 0, 2);
     ok(&mut s, json!({"type":"call_staff","register":2}));
     ok(&mut s, json!({"type":"call_staff","register":4}));
     let snap = s.snapshot();
@@ -968,7 +796,7 @@ fn calls_stay_on_originating_register() {
 /// 仕様 11.3：通信ロスがあっても Bell は鳴り、不通を知らせる
 #[test]
 fn bell_rings_despite_loss_and_reports_link_down() {
-    let mut s = Store::new(7, 2, 1);
+    let mut s = Store::new(7, 1, 1, 1);
     ok(&mut s, json!({"type":"set_bell_loss","percent":60}));
     advance(&mut s, 3_000);
     ok(&mut s, json!({"type":"call_staff","register":2}));
@@ -1005,7 +833,7 @@ fn bell_rings_despite_loss_and_reports_link_down() {
 /// 仕様 4.2：売り場側にはスタッフだけの情報を出さない
 #[test]
 fn floor_view_hides_counter_only_information() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     scan(&mut s, 1, "counter", "PC12345678");
@@ -1013,34 +841,36 @@ fn floor_view_hides_counter_only_information() {
     let c = v["floor"].to_string();
     assert!(!c.contains("alcohol") && !c.contains(BEER) && !c.contains("12345678"));
     assert_eq!(v["counter"]["lines"][0]["age"], 20);
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
 }
 
-/// 仕様 4.2：レジカウンター側と売り場側は同時には操作できない
+/// 仕様 4.2：有人レジは触れた側だけ 1 秒ロックし、セルフレジは売り場側だけで操作する
 #[test]
 fn counter_and_floor_screens_are_exclusive() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated);
+    let mut s = Store::new(1, 1, 1, 1);
+    let v = reg(&s, 2);
+    assert_eq!(v.kind, RegisterKind::SelfService);
     assert_eq!(v.active_side, Some(Side::Floor));
-    assert!(run(&mut s, json!({"type":"pause","register":1})).is_err());
+    scan(&mut s, 2, "floor", BREAD);
+    assert!(run(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"counter"})
+    )
+    .is_err());
     ok(
         &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
+        json!({"type":"checkout","register":2,"side":"floor"}),
     );
-    confirm_point(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"qr"}),
-    );
-    scan(&mut s, 1, "counter", "ST002");
+
+    login(&mut s, 1);
+    advance(&mut s, 1_000);
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.kind, RegisterKind::Attended);
     assert_eq!(v.active_side, None);
+    scan(&mut s, 1, "counter", BREAD);
     ok(
         &mut s,
-        json!({"type":"back_to_registering","register":1,"side":"counter"}),
+        json!({"type":"claim","register":1,"side":"counter"}),
     );
     assert_eq!(reg(&s, 1).active_side, Some(Side::Counter));
     assert!(run(
@@ -1048,21 +878,17 @@ fn counter_and_floor_screens_are_exclusive() {
         json!({"type":"checkout","register":1,"side":"floor"})
     )
     .is_err());
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
-    let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated);
-    assert_eq!(v.active_side, Some(Side::Floor));
+    advance(&mut s, 1_000);
     ok(
         &mut s,
         json!({"type":"checkout","register":1,"side":"floor"}),
     );
-    assert!(!reg(&s, 1).floor.point_pending);
 }
 
 /// 仕様 14.1：オーナーが商品ごとに年齢制限を決める
 #[test]
 fn owner_sets_age_rule_per_product() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let set = |id: &str, pw: &str, code: &str, age: Option<u8>| json!({"type":"set_product_age","owner_id":id,"password":pw,"code":code,"min_age":age});
     assert!(run(&mut s, set("001", "1111", SANDWICH, Some(20))).is_err());
     ok(&mut s, set("000", "9999", SANDWICH, Some(20)));
@@ -1078,25 +904,10 @@ fn owner_sets_age_rule_per_product() {
     assert_eq!(age(TEA), Some(18));
 }
 
-/// 仕様 4.1：モードはスタッフバーコードのログインに従う
-#[test]
-fn mode_follows_staff_badge() {
-    let mut s = Store::new(1, 2, 1);
-    assert!(s
-        .snapshot()
-        .registers
-        .iter()
-        .all(|r| r.mode == Mode::SelfOperated && r.counter.state == StaffState::Absent));
-    login(&mut s, 1);
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
-    assert_eq!(reg(&s, 1).mode, Mode::SelfOperated);
-}
-
 /// 仕様 4.1：取引中は担当スタッフを切り替えられない（ログアウトしたあとも担当のまま）
 #[test]
 fn staff_cannot_be_switched_during_a_transaction() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     login_as(&mut s, 1, "ST002");
     assert_eq!(
@@ -1112,42 +923,20 @@ fn staff_cannot_be_switched_during_a_transaction() {
     .unwrap_err();
     assert!(e.contains("担当スタッフを切り替えられません"), "{e}");
     assert_eq!(reg(&s, 1).counter.staff, Some("002"));
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    ok(&mut s, json!({"type":"logout","register":1}));
     assert!(run(
         &mut s,
         json!({"type":"scan","register":1,"side":"counter","code":"ST001"})
     )
     .is_err());
     login_as(&mut s, 1, "ST002");
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
 }
 
-/// 仕様 4.1：セルフ操作モードの取引に応答したスタッフが担当になる
-#[test]
-fn staff_who_answers_a_self_transaction_becomes_its_owner() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    ok(&mut s, json!({"type":"ff_button","register":1}));
-    login_as(&mut s, 1, "ST002");
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
-    assert!(run(
-        &mut s,
-        json!({"type":"scan","register":1,"side":"counter","code":"ST001"})
-    )
-    .is_err());
-    ok(&mut s, json!({"type":"void_transaction","register":1}));
-    login(&mut s, 1);
-    assert_eq!(
-        reg(&s, 1).counter.staff,
-        Some("001"),
-        "取引が終われば誰でもログインできる"
-    );
-}
-
-/// 仕様 4.1：取引を終えると、後始末が済んだところで担当がログアウトしてセルフ操作モードに戻る
+/// 仕様 4.1：取引を終えると、後始末が済んだところで担当がログアウトする。続けて次の取引を始めたスタッフはそのまま担当になる
 #[test]
 fn owner_logs_out_after_each_transaction() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -1158,8 +947,8 @@ fn owner_logs_out_after_each_transaction() {
     pay_cash(&mut s, 1);
     let v = reg(&s, 1);
     assert_eq!(
-        v.mode,
-        Mode::StaffOperated,
+        v.counter.state,
+        StaffState::Ready,
         "お釣りを返すまでは担当がログインしたまま"
     );
     assert!(v.outlet > 0);
@@ -1173,21 +962,24 @@ fn owner_logs_out_after_each_transaction() {
     );
     login(&mut s, 1);
     ok(&mut s, json!({"type":"take_outlet","register":1}));
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
     advance(&mut s, 3_100);
     let v = reg(&s, 1);
     assert!(v.last_receipt.is_none());
     assert_eq!(
-        v.mode,
-        Mode::StaffOperated,
+        v.counter.state,
+        StaffState::Ready,
         "後始末の途中にログインし直したので、次の取引の担当になる"
     );
 
     scan(&mut s, 1, "counter", BREAD);
     ok(&mut s, json!({"type":"void_transaction","register":1}));
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated, "取引中止も取引の終わり");
-    assert_eq!(v.counter.state, StaffState::Absent);
+    assert_eq!(
+        v.counter.state,
+        StaffState::Absent,
+        "取引中止も取引の終わり"
+    );
 
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
@@ -1197,47 +989,34 @@ fn owner_logs_out_after_each_transaction() {
     );
     confirm_point(&mut s, 1);
     pay_cash(&mut s, 1);
-    scan(&mut s, 1, "floor", TEA);
+    scan(&mut s, 1, "counter", TEA);
     let v = reg(&s, 1);
     assert_eq!(
-        v.mode,
-        Mode::SelfOperated,
-        "後始末の途中で次の取引が始まると担当はログアウトする"
+        v.counter.state,
+        StaffState::Ready,
+        "後始末の途中で次の取引を始めたスタッフは、そのまま担当を続ける"
     );
     assert_eq!(v.floor.lines.len(), 1);
 }
 
-/// 仕様 4.3：セルフ操作モードの「FF」ボタン（呼び出し）は FF の呼び出しを立てる
+/// 仕様 12.2：無操作の有人レジはログアウトし、取引は中止になる
 #[test]
-fn ff_button_calls_staff_in_self_operated() {
-    let mut s = Store::new(1, 2, 1);
-    ok(&mut s, json!({"type":"ff_button","register":2}));
-    assert!(s
-        .snapshot()
-        .calls
-        .iter()
-        .any(|c| c.register == 2 && c.kind == CallKind::FastFood));
-}
-
-/// 仕様 12.2：無操作のレジはセルフ操作モードに戻る
-#[test]
-fn idle_register_returns_to_self_operated() {
-    let mut s = Store::new(1, 2, 1);
+fn idle_attended_register_logs_out() {
+    let mut s = Store::new(1, 2, 0, 1);
     login(&mut s, 2);
     advance(&mut s, 4 * 60_000);
     scan(&mut s, 2, "counter", BREAD);
     ok(&mut s, json!({"type":"void_transaction","register":2}));
     assert_eq!(
-        reg(&s, 2).mode,
-        Mode::SelfOperated,
+        reg(&s, 2).counter.state,
+        StaffState::Absent,
         "取引を終えると担当はログアウトする"
     );
     login(&mut s, 2);
     advance(&mut s, 4 * 60_000);
-    assert_eq!(reg(&s, 2).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 2).counter.state, StaffState::Ready);
     advance(&mut s, 61_000);
     let v = reg(&s, 2);
-    assert_eq!(v.mode, Mode::SelfOperated);
     assert_eq!(v.counter.state, StaffState::Absent);
     assert!(v.idle_revert_in.is_none());
     login(&mut s, 1);
@@ -1247,23 +1026,27 @@ fn idle_register_returns_to_self_operated() {
         json!({"type":"checkout","register":1,"side":"counter"}),
     );
     confirm_point(&mut s, 1);
-    ok(&mut s, json!({"type":"insert","register":1,"amount":100}));
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
     let v = reg(&s, 1);
     assert!(v.idle_voids);
     assert!(v.idle_revert_in.is_some());
     advance(&mut s, 4 * 60_000);
     assert_eq!(
-        reg(&s, 1).mode,
-        Mode::StaffOperated,
+        reg(&s, 1).counter.state,
+        StaffState::Ready,
         "財布を取りに行くくらいは待つ"
     );
     advance(&mut s, 61_000);
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
     assert!(v.floor.lines.is_empty());
     assert_eq!(v.floor.inserted, 0);
     assert_eq!(v.outlet, 100);
-    scan(&mut s, 2, "floor", BREAD);
+    login(&mut s, 2);
+    scan(&mut s, 2, "counter", BREAD);
     assert!(reg(&s, 2).idle_voids);
     advance(&mut s, 5 * 60_000 + 1_000);
     assert!(reg(&s, 2).floor.lines.is_empty());
@@ -1273,7 +1056,7 @@ fn idle_register_returns_to_self_operated() {
 /// 仕様 13：店舗メニューから入金・出金する
 #[test]
 fn cash_in_and_out_from_the_floor_side_menu() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let cin = json!({"type":"cash_in","register":1,"kind":"deposit","amount":3000});
     assert!(run(&mut s, cin.clone()).is_err());
     login(&mut s, 1);
@@ -1307,17 +1090,20 @@ fn cash_in_and_out_from_the_floor_side_menu() {
 /// 仕様 6.5：入金ボックスで払い、お釣りは出金ボックスで待つ
 #[test]
 fn inlet_pays_and_change_waits_in_outlet() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
+    let mut s = Store::new(1, 1, 1, 1);
+    login_as(&mut s, 1, "ST001");
+    scan(&mut s, 1, "counter", BREAD);
     assert!(run(&mut s, json!({"type":"insert","register":1,"amount":1000})).is_err());
-    login(&mut s, 1);
     assert!(run(&mut s, json!({"type":"insert","register":1,"amount":1000})).is_err());
     ok(
         &mut s,
         json!({"type":"checkout","register":1,"side":"counter"}),
     );
     confirm_point(&mut s, 1);
-    ok(&mut s, json!({"type":"insert","register":1,"amount":100}));
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
     assert!(
         run(&mut s, json!({"type":"finish_insert","register":1})).is_err(),
         "not enough yet"
@@ -1353,7 +1139,7 @@ fn inlet_pays_and_change_waits_in_outlet() {
 /// 仕様 13：店舗メニューも入金・出金ボックスを使う
 #[test]
 fn store_menu_uses_inlet_and_outlet() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let open =
         |screen: &str| json!({"type":"open_menu","register":1,"side":"counter","screen":screen});
     assert!(
@@ -1399,17 +1185,17 @@ fn store_menu_uses_inlet_and_outlet() {
         &mut s,
         json!({"type":"scan","register":1,"side":"counter","code":"ST002"}),
     );
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    ok(&mut s, json!({"type":"logout","register":1}));
     assert!(reg(&s, 1).menu.is_none());
 }
 
-/// 仕様 4.2：スタッフ操作モードは操作した側だけ 1 秒ロックする
+/// 仕様 4.2：有人レジは操作した側だけ 1 秒ロックする
 #[test]
-fn staff_operated_screens_lock_only_while_touched() {
-    let mut s = Store::new(1, 2, 1);
+fn attended_screens_lock_only_while_touched() {
+    let mut s = Store::new(1, 1, 1, 1);
     scan(&mut s, 1, "counter", "ST001");
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.counter.state, StaffState::Ready);
     assert_eq!(v.active_side, None);
     assert!(allowed(&v, Side::Floor, Action::RegisterFf));
     assert!(allowed(&v, Side::Counter, Action::RegisterFf));
@@ -1460,18 +1246,11 @@ fn staff_operated_screens_lock_only_while_touched() {
 /// 仕様 11.1：呼び出しはすぐに表示され、スタッフが来るまで続く
 #[test]
 fn called_register_lamp_lights_at_once_until_staff_arrives() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
+    let mut s = Store::new(1, 1, 1, 1);
+    ok(&mut s, json!({"type":"call_staff","register":1}));
     assert!(reg(&s, 1).lamp);
     assert!(!reg(&s, 2).lamp, "only the calling register lights");
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":2,"topic":"tobacco"}),
-    );
+    ok(&mut s, json!({"type":"call_staff","register":2}));
     assert!(
         reg(&s, 2).lamp,
         "a second call is not queued behind the first"
@@ -1489,28 +1268,28 @@ fn called_register_lamp_lights_at_once_until_staff_arrives() {
 /// 仕様 6.4：選んだ支払方法と違うカードは受け付けない
 #[test]
 fn wallet_card_must_match_chosen_method() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
     ok(
         &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
+        json!({"type":"checkout","register":2,"side":"floor"}),
     );
-    confirm_point(&mut s, 1);
+    confirm_point(&mut s, 2);
     ok(
         &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"credit"}),
+        json!({"type":"select_payment","register":2,"side":"floor","method":"credit"}),
     );
     let e = run(
         &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"emoney"}),
+        json!({"type":"tap_emoney","register":2,"method":"emoney"}),
     )
     .unwrap_err();
     assert!(e.contains("クレジットカードが選ばれています"), "{e}");
     ok(
         &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"credit"}),
+        json!({"type":"tap_emoney","register":2,"method":"credit"}),
     );
-    let rc = reg(&s, 1).last_receipt.unwrap();
+    let rc = reg(&s, 2).last_receipt.unwrap();
     assert_eq!(rc.total, 160);
     assert_eq!(rc.method, "クレジットカード");
 }
@@ -1522,18 +1301,12 @@ fn neglected_calls_ring_louder() {
     assert_eq!(ring_volume(0), RING_MIN);
     assert_eq!(ring_volume(RING_FULL_MS * 2), 1.0);
     assert!(ring_volume(10_000) < ring_volume(30_000));
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
+    let mut s = Store::new(1, 1, 1, 1);
+    ok(&mut s, json!({"type":"call_staff","register":1}));
+    ok(&mut s, json!({"type":"release_call","register":1}));
     advance(&mut s, 20_000);
-    scan(&mut s, 2, "floor", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"floor"}),
-    );
+    ok(&mut s, json!({"type":"call_staff","register":2}));
+    ok(&mut s, json!({"type":"release_call","register":2}));
     let (r1, r2) = (reg(&s, 1), reg(&s, 2));
     assert!(
         r1.ring_volume > r2.ring_volume,
@@ -1544,72 +1317,32 @@ fn neglected_calls_ring_louder() {
     assert_eq!(reg(&s, 1).ring_volume, 0.0);
 }
 
-/// 仕様 11.1：最下段の呼び出しボタンでスタッフを呼ぶ
-#[test]
-fn shortcut_buttons_call_staff() {
-    let mut s = Store::new(1, 2, 1);
-    let kinds = |s: &Store, r: u8| -> Vec<CallKind> {
-        reg(s, r).counter.calls.iter().map(|c| c.kind).collect()
-    };
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"tobacco"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"voucher"}),
-    );
-    ok(&mut s, json!({"type":"ff_button","register":1}));
-    let k = kinds(&s, 1);
-    assert!(
-        k.contains(&CallKind::Tobacco)
-            && k.contains(&CallKind::Voucher)
-            && k.contains(&CallKind::FastFood)
-    );
-    assert!(reg(&s, 1).lamp);
-    ok(&mut s, json!({"type":"release_call","register":1}));
-    advance(&mut s, 60_000);
-    assert_eq!(kinds(&s, 1).len(), 3);
-    scan(&mut s, 2, "floor", PARCEL);
-    assert!(kinds(&s, 2).contains(&CallKind::Service));
-    login(&mut s, 1);
-    assert!(kinds(&s, 1).is_empty());
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
-    assert!(kinds(&s, 1).is_empty());
-    assert!(!reg(&s, 1).lamp);
-    login(&mut s, 1);
-    ok(&mut s, json!({"type":"call_staff","register":1}));
-    advance(&mut s, 1_000);
-    assert!(s.snapshot().bells[0].buzzing, "SOS rings the bell");
-    assert!(kinds(&s, 1).is_empty());
-}
-
 /// 仕様 11.2：レジカウンター側のベルは応援を呼ぶだけで呼び出し画面を出さない
 #[test]
 fn staff_bell_calls_colleagues_without_call_screen() {
-    let mut s = Store::new(1, 2, 1);
-    assert_eq!(reg(&s, 1).mode, Mode::SelfOperated);
+    let mut s = Store::new(1, 1, 1, 1);
+    assert_eq!(reg(&s, 2).counter.state, StaffState::Absent);
     ok(
         &mut s,
-        json!({"type":"call_staff","register":1,"topic":"sos"}),
+        json!({"type":"call_staff","register":2,"topic":"sos"}),
     );
     advance(&mut s, 1_000);
     assert!(s.snapshot().bells[0].buzzing, "SOS rings the bell");
     assert!(
-        reg(&s, 1).counter.calls.is_empty(),
+        reg(&s, 2).counter.calls.is_empty(),
         "no call record, so no call screen"
     );
-    ok(&mut s, json!({"type":"release_call","register":1}));
+    ok(&mut s, json!({"type":"release_call","register":2}));
 }
 
 /// 仕様 11.2：呼び出しボタンは押している間だけ鳴り、押すたびに鳴る
 #[test]
 fn call_button_rings_only_while_held_and_every_press_rings() {
     for seed in 1..20u64 {
-        let mut s = Store::new(seed, 2, 1);
+        let mut s = Store::new(seed, 1, 1, 1);
         ok(&mut s, json!({"type":"set_bell_loss","percent":70}));
         advance(&mut s, 3_000);
-        for (i, topic) in [json!(null), json!("tobacco"), json!("voucher")]
+        for (i, topic) in [json!(null), json!(null), json!(null)]
             .into_iter()
             .enumerate()
         {
@@ -1640,7 +1373,7 @@ fn call_button_rings_only_while_held_and_every_press_rings() {
                 "delivery is acknowledged"
             );
         }
-        ok(&mut s, json!({"type":"ff_button","register":2}));
+        ok(&mut s, json!({"type":"call_staff","register":2}));
         advance(&mut s, 20_000);
         assert!(s.snapshot().bells[0].buzzing, "held FF keeps ringing");
         ok(&mut s, json!({"type":"release_call","register":2}));
@@ -1649,28 +1382,28 @@ fn call_button_rings_only_while_held_and_every_press_rings() {
     }
 }
 
-/// 仕様 12.3：売り場側が操作中でもログアウトでセルフ操作モードに戻る
+/// 仕様 12.3：売り場側が操作中でもログアウトできる
 #[test]
-fn logout_returns_to_self_operated_even_while_floor_screen_holds() {
-    let mut s = Store::new(1, 2, 1);
+fn staff_can_log_out_even_while_floor_screen_holds() {
+    let mut s = Store::new(1, 1, 1, 1);
     scan(&mut s, 1, "counter", "ST001");
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
     assert_eq!(reg(&s, 1).active_side, None);
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
-    assert_eq!(reg(&s, 1).mode, Mode::SelfOperated);
+    ok(&mut s, json!({"type":"logout","register":1}));
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Absent);
     scan(&mut s, 1, "counter", "ST001");
     ok(
         &mut s,
         json!({"type":"register_ff","register":1,"side":"floor","code":"FF01","qty":1}),
     );
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
-    assert_eq!(reg(&s, 1).mode, Mode::SelfOperated);
+    ok(&mut s, json!({"type":"logout","register":1}));
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Absent);
 }
 
 /// 仕様 6.1：売り場側から会計し、ポイントカードの確認に進む
 #[test]
 fn checkout_from_held_floor_screen_then_point_card_check() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     scan(&mut s, 1, "counter", "ST001");
     assert_eq!(reg(&s, 1).active_side, None);
     ok(
@@ -1730,10 +1463,10 @@ fn checkout_from_held_floor_screen_then_point_card_check() {
 /// 仕様 4.2：年齢確認のほかはどちらの画面からも操作できる
 #[test]
 fn either_screen_can_operate_except_age_confirmation() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     scan(&mut s, 1, "counter", "ST001");
     assert_eq!(reg(&s, 1).active_side, None);
-    scan(&mut s, 1, "floor", BEER);
+    scan(&mut s, 1, "counter", BEER);
     assert!(allowed(&reg(&s, 1), Side::Floor, Action::VoidTransaction));
     ok(
         &mut s,
@@ -1753,7 +1486,7 @@ fn either_screen_can_operate_except_age_confirmation() {
 /// 仕様 9：スタッフが年齢確認をスキップすればお客様の操作は要らない
 #[test]
 fn staff_skipping_the_age_check_needs_no_customer_button() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     ok(
@@ -1785,7 +1518,7 @@ fn affix_stamp(s: &mut Store, r: u8, line_id: u32, affixed: bool) {
 /// 仕様 10.4：払込票の印紙は登録中に確認でき、確認まで決済できない
 #[test]
 fn revenue_stamp_can_be_confirmed_while_registering_and_blocks_payment_until_then() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BILL);
     let id = bill_ids(&s, 1)[0];
@@ -1811,7 +1544,7 @@ fn revenue_stamp_can_be_confirmed_while_registering_and_blocks_payment_until_the
 /// 仕様 10.4：同じ金額でも税金の払込票には印紙が要らない
 #[test]
 fn a_tax_slip_of_the_same_amount_needs_no_revenue_stamp() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", TAX_BILL);
     let v = reg(&s, 1);
@@ -1859,7 +1592,7 @@ fn big_basket(s: &mut Store, side: &str) {
 /// 仕様 10.4：税抜 5 万円の現金のお買い物はレシートに印紙が要る
 #[test]
 fn a_cash_purchase_of_50000_yen_before_tax_needs_a_stamp_on_the_receipt() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     big_basket(&mut s, "counter");
     ok(
@@ -1892,53 +1625,10 @@ fn a_cash_purchase_of_50000_yen_before_tax_needs_a_stamp_on_the_receipt() {
     assert!(reg(&s, 1).last_receipt.is_none());
 }
 
-/// 仕様 10.4：セルフ操作モードで印紙が要ればスタッフを呼ぶ
-#[test]
-fn a_self_operated_purchase_needing_a_stamp_calls_staff() {
-    let mut s = Store::new(1, 2, 1);
-    // 化粧品 2,200円×25＝55,000円（税抜 50,000円）
-    scan(&mut s, 1, "floor", "4910000000069");
-    let id = reg(&s, 1).floor.lines[0].id;
-    ok(
-        &mut s,
-        json!({"type":"set_qty","register":1,"side":"floor","line_id":id,"qty":25}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    confirm_point(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"qr"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"qr"}),
-    );
-    assert_eq!(reg(&s, 1).receipt_stamp.map(|r| r.base), Some(50_000));
-    assert!(s
-        .snapshot()
-        .calls
-        .iter()
-        .any(|c| c.kind == CallKind::ReceiptStamp));
-    assert!(run(
-        &mut s,
-        json!({"type":"affix_receipt_stamp","register":1,"side":"counter"})
-    )
-    .is_err());
-    login(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"affix_receipt_stamp","register":1,"side":"counter"}),
-    );
-    assert!(s.snapshot().calls.is_empty());
-}
-
 /// 仕様 10.4：税抜 5 万円未満かクレジットカードなら印紙は要らない
 #[test]
 fn a_receipt_under_50000_yen_before_tax_or_paid_by_credit_needs_no_stamp() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     big_basket(&mut s, "counter");
     ok(
@@ -1958,20 +1648,6 @@ fn a_receipt_under_50000_yen_before_tax_or_paid_by_credit_needs_no_stamp() {
     assert_eq!(reg(&s, 1).receipt_stamp, None);
 }
 
-/// 仕様 10.4：セルフ操作モードの払込票の印紙はスタッフを待つ
-#[test]
-fn revenue_stamp_waits_for_staff_in_self_operated_mode() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BILL);
-    let id = bill_ids(&s, 1)[0];
-    assert!(run(
-        &mut s,
-        json!({"type":"affix_stamp","register":1,"side":"counter","line_id":id,"affixed":true})
-    )
-    .is_err());
-    assert!(reg(&s, 1).floor.stamp_pending);
-}
-
 fn bill_ids(s: &Store, r: u8) -> Vec<u32> {
     reg(s, r).counter.bills.iter().map(|b| b.line_id).collect()
 }
@@ -1979,7 +1655,7 @@ fn bill_ids(s: &Store, r: u8) -> Vec<u32> {
 /// 仕様 10.3：払込票は会計の後にスタッフが確かめ、現金で払う
 #[test]
 fn utility_bills_are_checked_by_staff_after_checkout_and_paid_in_cash() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     for code in [BILL, WATER_BILL, WATER_BILL, BILL] {
         scan(&mut s, 1, "counter", code);
@@ -2108,48 +1784,10 @@ fn utility_bills_are_checked_by_staff_after_checkout_and_paid_in_cash() {
     assert!(reg(&s, 1).last_receipt.is_none());
 }
 
-/// 仕様 10.3：セルフ操作モードの払込票の会計はスタッフを呼ぶ
-#[test]
-fn self_operated_bill_checkout_calls_staff_to_check_the_slips() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", WATER_BILL);
-    scan(&mut s, 1, "floor", WATER_BILL);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    let calls = s.snapshot().calls;
-    assert!(calls
-        .iter()
-        .any(|c| c.register == 1 && c.kind == CallKind::Bill && c.detail == "2枚"));
-    let v = reg(&s, 1);
-    assert!(v.floor.bill_unchecked && v.floor.staff_called);
-    assert!(!v.floor.point_pending);
-    assert!(run(&mut s, json!({"type":"insert","register":1,"amount":10000})).is_err());
-    let id = bill_ids(&s, 1)[0];
-    assert!(run(
-        &mut s,
-        json!({"type":"check_bill","register":1,"side":"counter","line_id":id,"checked":true})
-    )
-    .is_err());
-    login(&mut s, 1);
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
-    let ids = bill_ids(&s, 1);
-    assert!(s.snapshot().calls.is_empty());
-    check_bill(&mut s, 1, ids[0], true);
-    check_bill(&mut s, 1, ids[1], true);
-    assert!(s.snapshot().calls.is_empty());
-    ok(&mut s, json!({"type":"insert","register":1,"amount":10000}));
-    ok(&mut s, json!({"type":"finish_insert","register":1}));
-    assert_eq!(reg(&s, 1).bill_handover, Some(2));
-    scan(&mut s, 1, "counter", BREAD);
-    assert_eq!(reg(&s, 1).bill_handover, None);
-}
-
 /// 仕様 5.2：払込票はほかの商品と同じ取引にできない
 #[test]
 fn utility_bills_cannot_share_a_transaction_with_other_goods() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     let e = run(
@@ -2183,9 +1821,10 @@ fn utility_bills_cannot_share_a_transaction_with_other_goods() {
 /// 仕様 5.3：払込票は明細ごとに取り消せず、取引の取り消しだけ
 #[test]
 fn registered_bill_slips_cannot_be_removed_only_voided() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BILL);
-    scan(&mut s, 1, "floor", WATER_BILL);
+    let mut s = Store::new(1, 1, 1, 1);
+    login_as(&mut s, 1, "ST001");
+    scan(&mut s, 1, "counter", BILL);
+    scan(&mut s, 1, "counter", WATER_BILL);
     let id = reg(&s, 1).counter.lines[0].line.id;
     let try_remove = |s: &mut Store, side: &str| {
         let e = run(
@@ -2195,8 +1834,9 @@ fn registered_bill_slips_cannot_be_removed_only_voided() {
         .unwrap_err();
         assert!(e.contains("取引を取り消して"), "{e}");
     };
+    advance(&mut s, 1_000);
     try_remove(&mut s, "floor");
-    login(&mut s, 1);
+    advance(&mut s, 1_000);
     try_remove(&mut s, "counter");
     assert_eq!(reg(&s, 1).counter.lines.len(), 2);
     ok(
@@ -2209,7 +1849,7 @@ fn registered_bill_slips_cannot_be_removed_only_voided() {
 /// 仕様 6.4：ポイント利用は付与対象の商品の分だけ
 #[test]
 fn points_pay_only_for_point_eligible_goods() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", "PC12345678");
     scan(&mut s, 1, "counter", TOBACCO);
@@ -2259,7 +1899,7 @@ fn points_pay_only_for_point_eligible_goods() {
     );
     assert_eq!(r.point_balance, Some(1_250 - sand));
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", "PC12345678");
     scan(&mut s, 1, "counter", TOBACCO);
@@ -2274,88 +1914,21 @@ fn points_pay_only_for_point_eligible_goods() {
         .any(|u| u.method == PaymentMethod::Points));
 }
 
-/// 仕様 6.4：セルフ操作モードで現金を選ぶとスタッフを呼ぶ
-#[test]
-fn self_operated_cash_choice_calls_staff() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    confirm_point(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"cash"}),
-    );
-    assert!(reg(&s, 1).counter.calls.iter().any(|c| c.label == "現金"));
-    assert!(run(&mut s, json!({"type":"insert","register":1,"amount":1000})).is_err());
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"emoney"}),
-    );
-    assert!(reg(&s, 1).counter.calls.is_empty());
-}
-
-/// 仕様 6.4：現金の案内からバックすると呼び出しを取り下げる
-#[test]
-fn self_operated_back_from_cash_choice_withdraws_the_call() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    confirm_point(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"cash"}),
-    );
-    assert!(reg(&s, 1).counter.calls.iter().any(|c| c.label == "現金"));
-    ok(
-        &mut s,
-        json!({"type":"back_to_registering","register":1,"side":"floor"}),
-    );
-    assert!(reg(&s, 1).counter.calls.is_empty());
-}
-
 /// 仕様 6.6：切手はほかの商品と一緒でも現金で払う
 #[test]
 fn stamps_are_paid_in_cash_even_with_other_items() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    scan(&mut s, 1, "floor", STAMP);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    let v = reg(&s, 1);
-    assert!(v.counter.calls.iter().any(|c| c.label == "現金"));
-    confirm_point(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"emoney"}),
-    );
-    assert!(run(
-        &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"emoney"})
-    )
-    .is_err());
-    assert!(run(&mut s, json!({"type":"insert","register":1,"amount":500})).is_err());
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
-    assert!(reg(&s, 1).counter.calls.is_empty());
-
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", STAMP);
+    scan(&mut s, 1, "counter", STAMP);
     ok(
         &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
+        json!({"type":"checkout","register":1,"side":"counter"}),
     );
     for m in ["emoney", "qr", "credit", "points"] {
         assert!(
             run(
                 &mut s,
-                json!({"type":"select_payment","register":1,"side":"floor","method":m})
+                json!({"type":"select_payment","register":1,"side":"counter","method":m})
             )
             .is_err(),
             "{m}"
@@ -2367,10 +1940,10 @@ fn stamps_are_paid_in_cash_even_with_other_items() {
         "非課税"
     );
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    scan(&mut s, 1, "floor", STAMP);
+    scan(&mut s, 1, "counter", BREAD);
+    scan(&mut s, 1, "counter", STAMP);
     ok(
         &mut s,
         json!({"type":"checkout","register":1,"side":"counter"}),
@@ -2394,10 +1967,10 @@ fn stamps_are_paid_in_cash_even_with_other_items() {
     assert_eq!(v.outlet, 390);
     assert_eq!(v.last_receipt.unwrap().method, "電子マネー・現金");
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    scan(&mut s, 1, "floor", STAMP);
+    scan(&mut s, 1, "counter", BREAD);
+    scan(&mut s, 1, "counter", STAMP);
     ok(
         &mut s,
         json!({"type":"checkout","register":1,"side":"counter"}),
@@ -2418,14 +1991,14 @@ fn stamps_are_paid_in_cash_even_with_other_items() {
 /// 仕様 5.1：買い物点数は 99 点まで
 #[test]
 fn shopping_is_limited_to_99_items() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", SNACK);
+    let mut s = Store::new(1, 1, 1, 1);
+    login_as(&mut s, 1, "ST001");
+    scan(&mut s, 1, "counter", SNACK);
     let id = reg(&s, 1).floor.lines[0].id;
     ok(
         &mut s,
-        json!({"type":"set_qty","register":1,"side":"floor","line_id":id,"qty":98}),
+        json!({"type":"set_qty","register":1,"side":"counter","line_id":id,"qty":98}),
     );
-    login(&mut s, 1);
     advance(&mut s, 1_000);
     let ff = |qty: u32| json!({"type":"register_ff","register":1,"side":"counter","code":"FF01","qty":qty});
     let e = run(&mut s, ff(2)).unwrap_err();
@@ -2436,7 +2009,7 @@ fn shopping_is_limited_to_99_items() {
     assert!(!allowed(&v, Side::Counter, Action::RegisterFf));
     let e = run(
         &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":SNACK}),
+        json!({"type":"scan","register":1,"side":"counter","code":SNACK}),
     )
     .unwrap_err();
     assert!(e.contains("99点"), "{e}");
@@ -2452,15 +2025,15 @@ fn shopping_is_limited_to_99_items() {
         &mut s,
         json!({"type":"remove_line","register":1,"side":"counter","line_id":ffid}),
     );
-    scan(&mut s, 1, "floor", SNACK);
+    scan(&mut s, 1, "counter", SNACK);
 }
 
 /// 仕様 13：取引中は店舗メニューを開けない
 #[test]
 fn store_menu_cannot_open_during_a_transaction() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
-    scan(&mut s, 1, "floor", BREAD);
+    scan(&mut s, 1, "counter", BREAD);
     let top = json!({"type":"open_menu","register":1,"screen":"top"});
     assert!(run(&mut s, top.clone()).is_err(), "取引中は開けない");
     advance(&mut s, 1_000);
@@ -2473,14 +2046,18 @@ fn store_menu_cannot_open_during_a_transaction() {
     assert!(reg(&s, 1).menu.is_none());
     login(&mut s, 1);
     ok(&mut s, top);
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
-    assert_eq!(reg(&s, 1).mode, Mode::SelfOperated);
+    ok(&mut s, json!({"type":"logout","register":1}));
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Absent);
 }
 
-/// 仕様 9：生年月日を入力し、販売できない商品は回収する
+fn my_number(register: u8, age: u8) -> Value {
+    json!({"type":"read_my_number","register":register,"age":age})
+}
+
+/// 仕様 9：「する」を選ぶとマイナンバーカードで年齢を確かめ、販売できない商品は回収する
 #[test]
-fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
-    let mut s = Store::new(1, 2, 1);
+fn staff_choose_the_my_number_check_and_unsellable_items_are_confiscated() {
+    let mut s = Store::new(1, 1, 1, 1);
     ok(
         &mut s,
         json!({"type":"set_product_age","owner_id":"000","password":"9999","code":LIGHTER,"min_age":18}),
@@ -2497,8 +2074,7 @@ fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
     advance(&mut s, 1_000);
     let v = reg(&s, 1);
     assert!(v.counter.age_choice_pending);
-    let birth = |b: &str| json!({"type":"check_id","register":1,"birth":b,"today":"2026-10-19"});
-    assert!(run(&mut s, birth("20070501")).is_err());
+    assert!(run(&mut s, my_number(1, 19)).is_err(), "「する」を選ぶ前");
     assert!(run(
         &mut s,
         json!({"type":"choose_age_check","register":1,"side":"floor","id_check":true})
@@ -2512,8 +2088,7 @@ fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
     assert!(v.counter.id_pending && !v.counter.age_choice_pending);
     let cash = json!({"type":"insert_cash","register":1,"denomination":1000,"count":1});
     assert!(run(&mut s, cash.clone()).is_err());
-    assert!(run(&mut s, birth("20270101")).is_err());
-    let msg = run(&mut s, birth("20070501")).unwrap().unwrap();
+    let msg = run(&mut s, my_number(1, 19)).unwrap().unwrap();
     assert!(msg.contains("19歳") && msg.contains("アルコール"), "{msg}");
     let v = reg(&s, 1);
     let codes: Vec<&str> = v.counter.lines.iter().map(|l| l.line.code).collect();
@@ -2532,64 +2107,52 @@ fn staff_enters_the_birth_date_and_unsellable_items_are_confiscated() {
     ok(&mut s, cash);
 }
 
-/// 仕様 9：年齢は誕生日の当日に加算する
-#[test]
-fn age_counts_the_birthday() {
-    use janus_pos_core::store::age_on;
-    assert_eq!(age_on("20061019", "2026-10-19"), Ok(20));
-    assert_eq!(age_on("20061020", "2026-10-19"), Ok(19));
-    assert_eq!(age_on("19821002", "2026-10-19"), Ok(44));
-    for bad in ["2006/10/19", "20070231", "570102", "S57.10.2", "2006101"] {
-        assert!(age_on(bad, "2026-10-19").is_err(), "{bad}");
-    }
-}
-
 /// 仕様 5.4：クーポンは対象商品がいつ登録されても効く
 #[test]
 fn coupons_apply_whenever_the_target_is_registered() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", "CP0001");
-    let v = reg(&s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", "CP0001");
+    let v = reg(&s, 2);
     assert_eq!(v.floor.coupons.len(), 1);
     assert_eq!(v.floor.coupons[0].discount, None);
     assert_eq!(v.floor.total, 0);
-    scan(&mut s, 1, "floor", TEA);
-    let v = reg(&s, 1);
+    scan(&mut s, 2, "floor", TEA);
+    let v = reg(&s, 2);
     assert_eq!(v.floor.coupons[0].discount, Some(150));
     assert_eq!(v.floor.total, 0);
-    scan(&mut s, 1, "floor", "CP0001");
-    assert_eq!(reg(&s, 1).floor.coupons[1].discount, None);
-    scan(&mut s, 1, "floor", TEA);
-    let v = reg(&s, 1);
+    scan(&mut s, 2, "floor", "CP0001");
+    assert_eq!(reg(&s, 2).floor.coupons[1].discount, None);
+    scan(&mut s, 2, "floor", TEA);
+    let v = reg(&s, 2);
     assert_eq!(v.floor.coupons[1].discount, Some(150));
     assert_eq!(v.floor.total, 0);
-    scan(&mut s, 1, "floor", SANDWICH);
-    scan(&mut s, 1, "floor", TEA);
-    scan(&mut s, 1, "floor", "CP0002");
-    let v = reg(&s, 1);
+    scan(&mut s, 2, "floor", SANDWICH);
+    scan(&mut s, 2, "floor", TEA);
+    scan(&mut s, 2, "floor", "CP0002");
+    let v = reg(&s, 2);
     assert_eq!(v.floor.total, 150 + 320 - 50);
     assert_eq!(v.counter.lines.iter().map(|l| l.line.qty).sum::<u32>(), 4);
     ok(
         &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
+        json!({"type":"checkout","register":2,"side":"floor"}),
     );
-    confirm_point(&mut s, 1);
+    confirm_point(&mut s, 2);
     ok(
         &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"emoney"}),
+        json!({"type":"select_payment","register":2,"side":"floor","method":"emoney"}),
     );
-    ok(&mut s, json!({"type":"tap_emoney","register":1}));
-    assert_eq!(reg(&s, 1).last_receipt.unwrap().total, 420);
+    ok(&mut s, json!({"type":"tap_emoney","register":2}));
+    assert_eq!(reg(&s, 2).last_receipt.unwrap().total, 420);
 }
 
 /// 仕様 5.4：クーポンは適用先の明細に付き、間に別の商品が挟まっても対象商品の明細を指す
 #[test]
 fn a_coupon_points_at_the_line_it_applies_to() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", SANDWICH);
-    scan(&mut s, 1, "floor", TEA);
-    scan(&mut s, 1, "floor", "CP0002");
-    let v = reg(&s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", SANDWICH);
+    scan(&mut s, 2, "floor", TEA);
+    scan(&mut s, 2, "floor", "CP0002");
+    let v = reg(&s, 2);
     let sandwich = v
         .counter
         .lines
@@ -2601,9 +2164,9 @@ fn a_coupon_points_at_the_line_it_applies_to() {
     assert_eq!(v.counter.coupons[0].line_id, Some(sandwich));
     assert_eq!(v.floor.coupons[0].line_id, Some(sandwich));
     assert_eq!(v.floor.coupons[0].discount, Some(50));
-    scan(&mut s, 1, "floor", "CP0002");
-    scan(&mut s, 1, "floor", SANDWICH);
-    let v = reg(&s, 1);
+    scan(&mut s, 2, "floor", "CP0002");
+    scan(&mut s, 2, "floor", SANDWICH);
+    let v = reg(&s, 2);
     let second = v
         .counter
         .lines
@@ -2616,9 +2179,9 @@ fn a_coupon_points_at_the_line_it_applies_to() {
     assert_eq!(v.counter.coupons[1].line_id, Some(second));
     ok(
         &mut s,
-        json!({"type":"remove_line","register":1,"side":"floor","line_id":sandwich}),
+        json!({"type":"remove_line","register":2,"side":"floor","line_id":sandwich}),
     );
-    let v = reg(&s, 1);
+    let v = reg(&s, 2);
     assert_eq!(v.counter.coupons[0].line_id, Some(second));
     assert_eq!(v.counter.coupons[1].line_id, None);
 }
@@ -2627,12 +2190,12 @@ fn a_coupon_points_at_the_line_it_applies_to() {
 #[test]
 fn a_coupon_goes_to_the_nearest_target() {
     const PAN: &str = "4900000000011";
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     for code in [TEA, PAN, TEA, PAN, TEA] {
-        scan(&mut s, 1, "floor", code);
+        scan(&mut s, 2, "floor", code);
     }
-    scan(&mut s, 1, "floor", "CP0001");
-    let v = reg(&s, 1);
+    scan(&mut s, 2, "floor", "CP0001");
+    let v = reg(&s, 2);
     let teas: Vec<u32> = v
         .counter
         .lines
@@ -2643,13 +2206,13 @@ fn a_coupon_goes_to_the_nearest_target() {
     let last = *teas.iter().max().unwrap();
     assert_eq!(v.counter.coupons[0].line_id, Some(last));
     // 先に読んだクーポンは後から登録した一番古い対象商品に付き、さらに後の商品に奪われない
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", "CP0001");
-    scan(&mut s, 1, "floor", PAN);
-    scan(&mut s, 1, "floor", TEA);
-    scan(&mut s, 1, "floor", PAN);
-    scan(&mut s, 1, "floor", TEA);
-    let v = reg(&s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", "CP0001");
+    scan(&mut s, 2, "floor", PAN);
+    scan(&mut s, 2, "floor", TEA);
+    scan(&mut s, 2, "floor", PAN);
+    scan(&mut s, 2, "floor", TEA);
+    let v = reg(&s, 2);
     let first = v
         .counter
         .lines
@@ -2664,15 +2227,15 @@ fn a_coupon_goes_to_the_nearest_target() {
 /// 仕様 5.4：適用先のないクーポンは返却まで決済を止める
 #[test]
 fn a_coupon_without_its_target_blocks_payment_until_it_is_returned() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", "CP0001");
-    scan(&mut s, 1, "floor", "4900000000028");
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", "CP0001");
+    scan(&mut s, 2, "floor", "4900000000028");
     ok(
         &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
+        json!({"type":"checkout","register":2,"side":"floor"}),
     );
-    confirm_point(&mut s, 1);
-    let v = reg(&s, 1);
+    confirm_point(&mut s, 2);
+    let v = reg(&s, 2);
     assert!(v.counter.coupon_unmatched && v.floor.coupon_unmatched);
     assert!(v
         .floor
@@ -2681,35 +2244,35 @@ fn a_coupon_without_its_target_blocks_payment_until_it_is_returned() {
         .contains("適用先のないクーポン"));
     ok(
         &mut s,
-        json!({"type":"select_payment","register":1,"side":"floor","method":"emoney"}),
+        json!({"type":"select_payment","register":2,"side":"floor","method":"emoney"}),
     );
-    assert!(run(&mut s, json!({"type":"tap_emoney","register":1})).is_err());
-    let id = reg(&s, 1).floor.coupons[0].id;
+    assert!(run(&mut s, json!({"type":"tap_emoney","register":2})).is_err());
+    let id = reg(&s, 2).floor.coupons[0].id;
     ok(
         &mut s,
-        json!({"type":"remove_coupon","register":1,"side":"floor","coupon_id":id}),
+        json!({"type":"remove_coupon","register":2,"side":"floor","coupon_id":id}),
     );
-    let v = reg(&s, 1);
+    let v = reg(&s, 2);
     assert!(v.floor.coupons.is_empty() && !v.floor.coupon_unmatched);
     assert_eq!(v.counter.returned.len(), 1);
     assert!(v.floor.returned[0].unmatched);
-    ok(&mut s, json!({"type":"dismiss_returned","register":1}));
-    assert!(reg(&s, 1).counter.returned.is_empty());
-    ok(&mut s, json!({"type":"tap_emoney","register":1}));
-    assert_eq!(reg(&s, 1).last_receipt.unwrap().total, 320);
+    ok(&mut s, json!({"type":"dismiss_returned","register":2}));
+    assert!(reg(&s, 2).counter.returned.is_empty());
+    ok(&mut s, json!({"type":"tap_emoney","register":2}));
+    assert_eq!(reg(&s, 2).last_receipt.unwrap().total, 320);
 }
 
 /// 仕様 5.1：同じ商品は続けて読んだときだけまとめる
 #[test]
 fn same_item_merges_only_when_scanned_in_a_row() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", SNACK);
-    scan(&mut s, 1, "floor", SNACK);
-    scan(&mut s, 1, "floor", TEA);
-    scan(&mut s, 1, "floor", SNACK);
-    scan(&mut s, 1, "floor", SNACK);
-    scan(&mut s, 1, "floor", SNACK);
-    let v = reg(&s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", SNACK);
+    scan(&mut s, 2, "floor", SNACK);
+    scan(&mut s, 2, "floor", TEA);
+    scan(&mut s, 2, "floor", SNACK);
+    scan(&mut s, 2, "floor", SNACK);
+    scan(&mut s, 2, "floor", SNACK);
+    let v = reg(&s, 2);
     let mut lines: Vec<_> = v.floor.lines.iter().collect();
     lines.sort_by_key(|l| std::cmp::Reverse(l.touched));
     let rows: Vec<_> = lines.iter().map(|l| (l.name, l.qty)).collect();
@@ -2719,14 +2282,14 @@ fn same_item_merges_only_when_scanned_in_a_row() {
 /// 仕様 5.1：スタッフもお客様も明細の数量を変えられる
 #[test]
 fn staff_or_customer_changes_a_line_quantity() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", SNACK);
-    scan(&mut s, 1, "floor", SANDWICH);
-    let id = reg(&s, 1).floor.lines[0].id;
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", SNACK);
+    scan(&mut s, 2, "floor", SANDWICH);
+    let id = reg(&s, 2).floor.lines[0].id;
     let set =
-        |qty: u32| json!({"type":"set_qty","register":1,"side":"floor","line_id":id,"qty":qty});
+        |qty: u32| json!({"type":"set_qty","register":2,"side":"floor","line_id":id,"qty":qty});
     ok(&mut s, set(3));
-    let v = reg(&s, 1);
+    let v = reg(&s, 2);
     let top = v.floor.lines.iter().max_by_key(|l| l.touched).unwrap();
     assert_eq!(top.name, "サンドイッチ", "the changed line keeps its place");
     let bread = v.floor.lines.iter().find(|l| l.id == id).unwrap();
@@ -2735,20 +2298,20 @@ fn staff_or_customer_changes_a_line_quantity() {
     ok(&mut s, set(98));
     assert!(run(&mut s, set(99)).is_err(), "over the 99-item limit");
     ok(&mut s, set(1));
-    assert_eq!(reg(&s, 1).floor.total, 150 + 320);
+    assert_eq!(reg(&s, 2).floor.total, 150 + 320);
     ok(&mut s, set(0));
-    assert_eq!(reg(&s, 1).floor.total, 320, "quantity 0 removes the line");
+    assert_eq!(reg(&s, 2).floor.total, 320, "quantity 0 removes the line");
 }
 
 /// 仕様 5.1：クーポンと明細は同じ通し番号を使う
 #[test]
 fn coupon_and_line_ids_never_collide() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    scan(&mut s, 1, "floor", "4900000000028");
-    scan(&mut s, 1, "floor", "CP0002");
-    scan(&mut s, 1, "floor", "4900000000011");
-    let v = reg(&s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
+    scan(&mut s, 2, "floor", "4900000000028");
+    scan(&mut s, 2, "floor", "CP0002");
+    scan(&mut s, 2, "floor", "4900000000011");
+    let v = reg(&s, 2);
     let mut ids: Vec<u32> = v.floor.lines.iter().map(|l| l.id).collect();
     ids.extend(v.floor.coupons.iter().map(|c| c.id));
     let n = ids.len();
@@ -2760,7 +2323,7 @@ fn coupon_and_line_ids_never_collide() {
 /// 仕様 6.4：スタッフがポイント利用を選べばポイントで払える
 #[test]
 fn points_can_pay_once_staff_chooses_them() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -2784,7 +2347,7 @@ fn points_can_pay_once_staff_chooses_them() {
 /// 仕様 6.4：カードなしでポイント利用を選ぶとポイントカードの確認に戻る
 #[test]
 fn points_payment_without_a_card_goes_back_to_the_point_card_check() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -2810,7 +2373,7 @@ fn points_payment_without_a_card_goes_back_to_the_point_card_check() {
     assert!(v.counter.lines.is_empty());
     assert_eq!(v.last_receipt.map(|r| r.method), Some("ポイント利用"));
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -2828,48 +2391,29 @@ fn points_payment_without_a_card_goes_back_to_the_point_card_check() {
 /// 仕様 11.3：可搬性端末とストアコンピューターの呼び鈴は切れる
 #[test]
 fn handheld_and_store_computer_bells_can_be_turned_off() {
-    let mut s = Store::new(1, 2, 3);
+    let mut s = Store::new(1, 1, 1, 3);
     let ids: Vec<String> = s.snapshot().bells.iter().map(|m| m.id.clone()).collect();
     assert_eq!(ids, ["据え付け端末", "可搬性端末", "ストアコンピューター"]);
     assert!(run(&mut s, json!({"type":"set_bell_on","bell":0,"on":false})).is_err());
     ok(&mut s, json!({"type":"set_bell_on","bell":1,"on":false}));
     ok(&mut s, json!({"type":"set_bell_on","bell":2,"on":false}));
-    ok(&mut s, json!({"type":"call_staff","register":1}));
+    ok(&mut s, json!({"type":"call_staff","register":2}));
     advance(&mut s, 1_000);
     let snap = s.snapshot();
     assert!(snap.bells[0].buzzing);
     assert!(!snap.bells[1].buzzing && !snap.bells[2].buzzing);
     assert!(!snap.bells[1].bell_on);
     advance(&mut s, 8_000);
-    assert!(reg(&s, 1).counter.bell_down.is_empty());
+    assert!(reg(&s, 2).counter.bell_down.is_empty());
     ok(&mut s, json!({"type":"set_bell_on","bell":2,"on":true}));
     advance(&mut s, 1_000);
     assert!(s.snapshot().bells[2].buzzing);
 }
 
-/// 仕様 4.1：たばこの呼び出しはたばこを登録するまで印を残す
-#[test]
-fn tobacco_call_marks_the_register_until_tobacco_is_scanned() {
-    let mut s = Store::new(1, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"tobacco"}),
-    );
-    assert!(!reg(&s, 1).tobacco_asked, "self-operated: not yet");
-    login(&mut s, 1);
-    assert!(reg(&s, 1).tobacco_asked);
-    scan(&mut s, 1, "counter", BREAD);
-    assert!(reg(&s, 1).tobacco_asked);
-    scan(&mut s, 1, "counter", "4900000000127");
-    assert!(!reg(&s, 1).tobacco_asked);
-    login(&mut s, 2);
-    assert!(!reg(&s, 2).tobacco_asked);
-}
-
 /// 仕様 6.9：釣銭忘れは案内してからスタッフを呼ぶ
 #[test]
 fn change_left_in_the_outlet_reminds_then_calls_staff() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -2889,19 +2433,12 @@ fn change_left_in_the_outlet_reminds_then_calls_staff() {
     assert!(!reg(&s, 1).change_left);
     advance(&mut s, 21_000);
     let v = reg(&s, 1);
-    assert!(
-        v.change_left,
-        "staff_operated, 30 seconds: remind the customer"
-    );
+    assert!(v.change_left, "30 seconds: remind the customer");
     assert!(v.counter.calls.is_empty());
     assert_eq!(v.idle_revert_in, Some(frozen), "countdown is paused");
     advance(&mut s, 30_000);
     let v = reg(&s, 1);
-    assert_eq!(
-        v.counter.calls.len(),
-        1,
-        "staff_operated, 1 minute: call staff"
-    );
+    assert_eq!(v.counter.calls.len(), 1, "1 minute: call staff");
     assert_eq!(v.counter.calls[0].label, "釣銭忘れ");
     assert!(
         reg(&s, 1).last_receipt.is_some(),
@@ -2922,8 +2459,8 @@ fn change_left_in_the_outlet_reminds_then_calls_staff() {
     );
     let v = reg(&s, 1);
     assert_eq!(
-        v.mode,
-        Mode::SelfOperated,
+        v.counter.state,
+        StaffState::Absent,
         "取引の後始末が済むと担当はログアウトする"
     );
     assert_eq!(v.counter.state, StaffState::Absent);
@@ -2932,7 +2469,7 @@ fn change_left_in_the_outlet_reminds_then_calls_staff() {
 /// 仕様 14.2：オーナーが 1 回のお会計の販売個数の上限を決める
 #[test]
 fn owner_limits_how_many_of_an_item_one_purchase_can_have() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let limit = |pw: &str, n: Option<u32>| json!({"type":"set_sale_limit","owner_id":"000","password":pw,"code":TEA,"limit":n});
     assert!(run(&mut s, limit("0000", Some(2))).is_err());
     ok(&mut s, limit("9999", Some(2)));
@@ -2943,16 +2480,16 @@ fn owner_limits_how_many_of_an_item_one_purchase_can_have() {
         .find(|p| p.code == TEA)
         .unwrap();
     assert_eq!(item.limit, Some(2));
-    scan(&mut s, 1, "floor", TEA);
-    scan(&mut s, 1, "floor", TEA);
+    scan(&mut s, 2, "floor", TEA);
+    scan(&mut s, 2, "floor", TEA);
     let e = run(
         &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":TEA}),
+        json!({"type":"scan","register":2,"side":"floor","code":TEA}),
     )
     .unwrap_err();
     assert!(e.contains("2点まで"), "{e}");
-    scan(&mut s, 1, "floor", BREAD);
-    let id = reg(&s, 1)
+    scan(&mut s, 2, "floor", BREAD);
+    let id = reg(&s, 2)
         .floor
         .lines
         .iter()
@@ -2960,12 +2497,12 @@ fn owner_limits_how_many_of_an_item_one_purchase_can_have() {
         .unwrap()
         .id;
     let set =
-        |qty: u32| json!({"type":"set_qty","register":1,"side":"floor","line_id":id,"qty":qty});
+        |qty: u32| json!({"type":"set_qty","register":2,"side":"floor","line_id":id,"qty":qty});
     assert!(run(&mut s, set(3)).is_err());
     ok(&mut s, set(1));
     ok(&mut s, set(2));
     ok(&mut s, limit("9999", None));
-    scan(&mut s, 1, "floor", TEA);
+    scan(&mut s, 2, "floor", TEA);
     assert!(s
         .snapshot()
         .age_rules
@@ -2977,7 +2514,7 @@ fn owner_limits_how_many_of_an_item_one_purchase_can_have() {
 /// 仕様 14.3：税率はデータで、変えられるのはオーナーだけ
 #[test]
 fn tax_rates_are_data_and_owner_only() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     let t = reg(&s, 1).counter.taxes;
@@ -3019,7 +2556,7 @@ fn tax_rates_are_data_and_owner_only() {
 /// 仕様 14.3：商品の税区分を変えられる
 #[test]
 fn product_tax_class_can_be_changed() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let class = |s: &Store, code: &str| {
         s.snapshot()
             .catalog
@@ -3052,102 +2589,51 @@ fn emoney_balance(s: &Store) -> u32 {
     s.snapshot().emoney_balance
 }
 
-/// 仕様 7：セルフ操作モードのお買い物中の電子マネーはスタッフを呼ぶ
-#[test]
-fn self_operated_emoney_fan_calls_staff_while_shopping() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"emoney"}),
-    );
-    let kinds =
-        |s: &Store| -> Vec<CallKind> { reg(s, 1).counter.calls.iter().map(|c| c.kind).collect() };
-    assert!(kinds(&s).contains(&CallKind::Emoney));
-    login(&mut s, 1);
-    assert!(
-        !kinds(&s).contains(&CallKind::Emoney),
-        "スタッフが来たら片付く"
-    );
-    ok(
-        &mut s,
-        json!({"type":"start_emoney","register":1,"side":"counter","kind":"menu"}),
-    );
-}
-
-/// 仕様 7：残高確認で残高を出す
+/// 仕様 7：セルフレジは残高照会だけ、チャージは有人レジで承る
 #[test]
 fn emoney_inquiry_shows_the_balance() {
-    let mut s = Store::new(1, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"start_emoney","register":1,"side":"floor","kind":"menu"}),
-    );
+    let mut s = Store::new(1, 1, 1, 1);
+    for kind in ["menu", "charge"] {
+        let e = run(
+            &mut s,
+            json!({"type":"start_emoney","register":2,"side":"floor","kind":kind}),
+        )
+        .unwrap_err();
+        assert!(e.contains("有人レジ"), "{e}");
+    }
+    scan(&mut s, 2, "floor", BREAD);
     assert!(
         run(
             &mut s,
-            json!({"type":"tap_emoney","register":1,"method":"emoney"})
+            json!({"type":"start_emoney","register":2,"side":"floor","kind":"inquiry"})
         )
         .is_err(),
-        "先に選ぶ"
+        "お買い物の途中は残高照会できない"
     );
-    ok(
-        &mut s,
-        json!({"type":"close_emoney","register":1,"side":"floor"}),
-    );
-    scan(&mut s, 1, "floor", BREAD);
-    for kind in ["menu", "charge", "inquiry"] {
-        assert!(
-            run(
-                &mut s,
-                json!({"type":"start_emoney","register":1,"side":"floor","kind":kind})
-            )
-            .is_err(),
-            "お買い物の途中はチャージ・残高確認できない"
-        );
-    }
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     ok(
         &mut s,
-        json!({"type":"start_emoney","register":1,"side":"floor","kind":"inquiry"}),
+        json!({"type":"start_emoney","register":2,"side":"floor","kind":"inquiry"}),
     );
-    assert_eq!(reg(&s, 1).emoney.unwrap().balance, None);
+    assert_eq!(reg(&s, 2).emoney.unwrap().balance, None);
     ok(
         &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"emoney"}),
+        json!({"type":"tap_emoney","register":2,"method":"emoney"}),
     );
-    assert_eq!(reg(&s, 1).emoney.unwrap().balance, Some(1_000));
+    assert_eq!(reg(&s, 2).emoney.unwrap().balance, Some(1_000));
     ok(
         &mut s,
-        json!({"type":"close_emoney","register":1,"side":"floor"}),
+        json!({"type":"close_emoney","register":2,"side":"floor"}),
     );
-    assert!(reg(&s, 1).emoney.is_none());
+    assert!(reg(&s, 2).emoney.is_none());
 }
 
 /// 仕様 7：チャージは紙幣で上限まで
 #[test]
 fn emoney_charge_takes_bills_up_to_the_limit() {
-    let mut s = Store::new(1, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"start_emoney","register":1,"side":"floor","kind":"inquiry"}),
-    );
-    assert!(reg(&s, 1).counter.calls.is_empty(), "残高照会は呼ばない");
-    ok(
-        &mut s,
-        json!({"type":"close_emoney","register":1,"side":"floor"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"start_emoney","register":1,"side":"floor","kind":"charge"}),
-    );
-    let v = reg(&s, 1);
-    assert!(v.emoney.is_none());
-    assert!(v.counter.calls.iter().any(|c| c.label == "電子マネー"));
-    login(&mut s, 1);
-    assert!(reg(&s, 1).counter.calls.is_empty());
-    advance(&mut s, 1_000);
+    let mut s = Store::new(1, 1, 1, 1);
+    login_as(&mut s, 1, "ST001");
     ok(
         &mut s,
         json!({"type":"start_emoney","register":1,"side":"counter","kind":"charge"}),
@@ -3178,8 +2664,8 @@ fn emoney_charge_takes_bills_up_to_the_limit() {
     assert_eq!(emoney_balance(&s), 16_000);
     assert!(reg(&s, 1).emoney.is_none());
     assert_eq!(
-        reg(&s, 1).mode,
-        Mode::SelfOperated,
+        reg(&s, 1).counter.state,
+        StaffState::Absent,
         "チャージを終えると担当はログアウトする"
     );
 
@@ -3197,11 +2683,7 @@ fn emoney_charge_takes_bills_up_to_the_limit() {
     assert_eq!(emoney_balance(&s), 16_000);
 }
 
-fn short_checkout(s: &mut Store) {
-    short_checkout_on(s, "floor");
-}
-
-fn short_checkout_on(s: &mut Store, side: &str) {
+fn short_checkout(s: &mut Store, side: &str) {
     for _ in 0..7 {
         scan(s, 1, side, BREAD);
     }
@@ -3227,104 +2709,21 @@ fn short_checkout_on(s: &mut Store, side: &str) {
 /// 仕様 6.7：電子マネーの残高不足は三つの選択を出す
 #[test]
 fn emoney_short_offers_three_choices() {
-    let mut s = Store::new(1, 2, 1);
-    short_checkout(&mut s);
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    short_checkout(&mut s, "counter");
     ok(
         &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"floor","choice":"cancel"}),
+        json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"cancel"}),
     );
     let v = reg(&s, 1);
     assert_eq!(v.emoney_short, None);
     assert_eq!(v.floor.method, None);
     assert_eq!(emoney_balance(&s), 1_000);
 
-    let mut s = Store::new(1, 2, 1);
-    short_checkout(&mut s);
-    assert!(run(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"floor","choice":"cash"})
-    )
-    .is_err());
-
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
-    short_checkout_on(&mut s, "counter");
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"cash"}),
-    );
-    assert_eq!(reg(&s, 1).emoney_partial, Some(1_000));
-    assert!(
-        run(
-            &mut s,
-            json!({"type":"tap_emoney","register":1,"method":"emoney"})
-        )
-        .is_err(),
-        "案内を確認するまでは引き落とさない（かざしたままでも）"
-    );
-    assert_eq!(emoney_balance(&s), 1_000);
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"cash_confirmed"}),
-    );
-    assert!(
-        run(&mut s, json!({"type":"insert","register":1,"amount":1000})).is_err(),
-        "先に電子マネーをかざす"
-    );
-    ok(
-        &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"emoney"}),
-    );
-    let v = reg(&s, 1);
-    assert_eq!(v.emoney_partial, None);
-    assert_eq!(v.floor.due, 120);
-    assert_eq!(v.prepaid, 1_000);
-    assert_eq!(emoney_balance(&s), 0);
-    assert!(
-        run(
-            &mut s,
-            json!({"type":"back_to_registering","register":1,"side":"counter"})
-        )
-        .is_err(),
-        "電子マネーで払った後は登録に戻れない"
-    );
-    ok(&mut s, json!({"type":"insert","register":1,"amount":1000}));
-    ok(&mut s, json!({"type":"finish_insert","register":1}));
-    let v = reg(&s, 1);
-    assert_eq!(v.outlet, 880);
-    assert_eq!(v.last_receipt.unwrap().method, "電子マネー・現金");
-
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    short_checkout_on(&mut s, "counter");
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"cash"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"cancel"}),
-    );
-    let v = reg(&s, 1);
-    assert_eq!(v.emoney_partial, None);
-    assert_eq!(v.floor.method, None);
-    assert_eq!(emoney_balance(&s), 1_000);
-
-    let mut s = Store::new(1, 2, 1);
-    short_checkout(&mut s);
-    assert!(
-        run(
-            &mut s,
-            json!({"type":"resolve_emoney_short","register":1,"side":"floor","choice":"charge"})
-        )
-        .is_err(),
-        "セミセルフはお買い物の途中にチャージしない"
-    );
-    assert_eq!(reg(&s, 1).emoney_short, Some(1_000));
-
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    short_checkout_on(&mut s, "counter");
+    short_checkout(&mut s, "counter");
     ok(
         &mut s,
         json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"charge"}),
@@ -3346,20 +2745,20 @@ fn emoney_short_offers_three_choices() {
 /// 仕様 12.1：お客様が取引を取り消すとお金が戻る
 #[test]
 fn customer_voids_and_money_comes_back() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     assert!(
-        run(&mut s, json!({"type":"void_transaction","register":1})).is_err(),
+        run(&mut s, json!({"type":"void_transaction","register":2})).is_err(),
         "取引がない"
     );
-    scan(&mut s, 1, "floor", BREAD);
+    scan(&mut s, 2, "floor", BREAD);
     ok(
         &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
+        json!({"type":"checkout","register":2,"side":"floor"}),
     );
-    confirm_point(&mut s, 1);
-    assert!(run(&mut s, json!({"type":"insert","register":1,"amount":100})).is_err());
-    ok(&mut s, json!({"type":"void_transaction","register":1}));
-    let v = reg(&s, 1);
+    confirm_point(&mut s, 2);
+    assert!(run(&mut s, json!({"type":"insert","register":2,"amount":100})).is_err());
+    ok(&mut s, json!({"type":"void_transaction","register":2}));
+    let v = reg(&s, 2);
     assert!(v.floor.lines.is_empty());
     assert_eq!(v.outlet, 0);
 }
@@ -3367,8 +2766,8 @@ fn customer_voids_and_money_comes_back() {
 /// 仕様 12.1：商品取消し＝読んだ商品を一点取り消す。登録していない商品は登録せずに知らせる
 #[test]
 fn cancel_scan_removes_one_and_tells_when_the_item_was_not_registered() {
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    login_as(&mut s, 1, "ST001");
     scan(&mut s, 1, "counter", TEA);
     scan(&mut s, 1, "counter", TEA);
     scan(&mut s, 1, "counter", BREAD);
@@ -3407,22 +2806,22 @@ fn cancel_scan_removes_one_and_tells_when_the_item_was_not_registered() {
         run(&mut s, cancel(BREAD)).is_err(),
         "お会計中は取り消せない"
     );
-    // セルフ操作モードでは商品取消しはできない（取引中止だけ）
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
+    // セルフレジでは商品取消しはできない（取引中止だけ）
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
     let e = run(
         &mut s,
-        json!({"type":"cancel_item","register":1,"side":"floor","code":BREAD}),
+        json!({"type":"cancel_item","register":2,"side":"floor","code":BREAD}),
     )
     .unwrap_err();
-    assert!(e.contains("スタッフ操作モードだけ"), "{e}");
-    assert_eq!(reg(&s, 1).floor.lines.len(), 1);
+    assert!(e.contains("有人レジ"), "{e}");
+    assert_eq!(reg(&s, 2).floor.lines.len(), 1);
 }
 
 /// 仕様 12.1：商品取消しの FF は最下段の FF ボタンで選ぶ（FF のコードで取り消す）
 #[test]
 fn cancel_ff_by_its_button_removes_one() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -3460,12 +2859,12 @@ fn cancel_ff_by_its_button_removes_one() {
 /// 仕様 12.3：店舗メニューからログアウト・休止する
 #[test]
 fn logout_and_pause_from_either_store_menu() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     open_staff_menu(&mut s, 1);
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    ok(&mut s, json!({"type":"logout","register":1}));
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
     assert!(v.menu.is_none());
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
@@ -3476,7 +2875,7 @@ fn logout_and_pause_from_either_store_menu() {
     ok(&mut s, json!({"type":"pause","register":1}));
     let v = reg(&s, 1);
     assert!(v.paused);
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
     assert!(v.menu.is_none());
     assert!(run(
         &mut s,
@@ -3487,7 +2886,7 @@ fn logout_and_pause_from_either_store_menu() {
     scan(&mut s, 1, "counter", "ST001");
     let v = reg(&s, 1);
     assert!(!v.paused);
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.counter.state, StaffState::Ready);
     ok(
         &mut s,
         json!({"type":"open_menu","register":1,"screen":"top"}),
@@ -3499,7 +2898,7 @@ fn logout_and_pause_from_either_store_menu() {
 /// 仕様 8：お渡し済みの FF を増やすと照合に戻り、減らすと回収を求める
 #[test]
 fn changing_handed_ff_rewinds_or_asks_to_collect() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     ok(
         &mut s,
@@ -3566,7 +2965,7 @@ fn changing_handed_ff_rewinds_or_asks_to_collect() {
 /// 仕様 5.5：たばこ・切手・公共料金・荷物にはポイントを付けない
 #[test]
 fn points_are_not_earned_on_tobacco_stamps_bills_or_parcels() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", "PC12345678");
     scan(&mut s, 1, "counter", TOBACCO);
@@ -3595,7 +2994,7 @@ fn points_are_not_earned_on_tobacco_stamps_bills_or_parcels() {
     ok(&mut s, json!({"type":"finish_insert","register":1}));
     assert_eq!(reg(&s, 1).last_receipt.map(|r| r.points), Some(bread / 200));
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", STAMP);
     ok(
@@ -3608,7 +3007,7 @@ fn points_are_not_earned_on_tobacco_stamps_bills_or_parcels() {
 /// 仕様 8：FF のお渡し照合はスタッフだけが行う
 #[test]
 fn staff_alone_is_responsible_for_ff_handover() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     ok(
         &mut s,
@@ -3640,17 +3039,20 @@ fn staff_alone_is_responsible_for_ff_handover() {
 /// 仕様 6.5：足りた状態で 30 秒入れなければ投入おわり
 #[test]
 fn thirty_seconds_without_insert_means_done_inserting() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     s.tick(1000);
     login(&mut s, 1);
-    scan(&mut s, 1, "floor", BREAD);
+    scan(&mut s, 1, "counter", BREAD);
     ok(
         &mut s,
         json!({"type":"checkout","register":1,"side":"counter"}),
     );
     confirm_point(&mut s, 1);
     assert_eq!(reg(&s, 1).counter.method, None, "method not chosen yet");
-    ok(&mut s, json!({"type":"insert","register":1,"amount":100}));
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
     assert_eq!(
         reg(&s, 1).counter.method,
         Some(PaymentMethod::Cash),
@@ -3670,14 +3072,14 @@ fn thirty_seconds_without_insert_means_done_inserting() {
 /// 仕様 8：ログアウト後は FF のお渡しを照合できない
 #[test]
 fn ff_handover_cannot_be_confirmed_after_staff_logs_out() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     ok(
         &mut s,
         json!({"type":"register_ff","register":1,"side":"counter","code":"FF01","qty":1}),
     );
     let id = reg(&s, 1).counter.lines[0].line.id;
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    ok(&mut s, json!({"type":"logout","register":1}));
     advance(&mut s, 2_000);
     for side in ["floor", "counter"] {
         assert!(
@@ -3711,10 +3113,10 @@ fn same_after_reload(s: &Store) -> Store {
 /// 仕様 3.4：保存した状態からすべてのレジを戻す
 #[test]
 fn saved_state_restores_every_register() {
-    let mut s = Store::new(7, 2, 3);
+    let mut s = Store::new(7, 1, 1, 3);
     let set = json!({"type":"set_product_age","owner_id":"000","password":"9999","code":SANDWICH,"min_age":20});
     ok(&mut s, set);
-    scan(&mut s, 2, "floor", BEER);
+    scan(&mut s, 2, "floor", BREAD);
     scan(&mut s, 2, "floor", TEA);
     ok(
         &mut s,
@@ -3749,7 +3151,7 @@ fn saved_state_restores_every_register() {
 #[test]
 fn broken_or_old_saved_state_is_refused() {
     assert!(Store::load_json("{").is_err());
-    let s = Store::new(1, 2, 1);
+    let s = Store::new(1, 1, 1, 1);
     let mut v: Value = serde_json::from_str(&s.save_json()).unwrap();
     v["schema"] = json!(0);
     assert!(Store::load_json(&v.to_string()).is_err());
@@ -3759,7 +3161,7 @@ fn broken_or_old_saved_state_is_refused() {
 #[test]
 fn ff_stock_is_shown_as_four_levels_and_out_of_stock_can_be_reserved() {
     use janus_pos_core::store::StockLevel;
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     let level = |s: &Store, code: &str| {
         s.snapshot()
             .ff_stock
@@ -3811,9 +3213,9 @@ fn ff_stock_is_shown_as_four_levels_and_out_of_stock_can_be_reserved() {
 /// 仕様 6.5：現金投入後のバックで現金を返し、支払方法の選択に戻る
 #[test]
 fn back_after_inserting_cash_returns_it_and_reopens_methods() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    login(&mut s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    login_as(&mut s, 1, "ST001");
+    scan(&mut s, 1, "counter", BREAD);
     ok(
         &mut s,
         json!({"type":"checkout","register":1,"side":"counter"}),
@@ -3850,21 +3252,21 @@ fn back_after_inserting_cash_returns_it_and_reopens_methods() {
 /// 仕様 6.4：選んだ支払方法をもう一度押すと選択を外す
 #[test]
 fn pressing_the_chosen_payment_method_again_clears_it() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
     ok(
         &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
+        json!({"type":"checkout","register":2,"side":"floor"}),
     );
-    confirm_point(&mut s, 1);
-    let pick = json!({"type":"select_payment","register":1,"side":"floor","method":"emoney"});
+    confirm_point(&mut s, 2);
+    let pick = json!({"type":"select_payment","register":2,"side":"floor","method":"emoney"});
     ok(&mut s, pick.clone());
-    assert_eq!(reg(&s, 1).counter.method, Some(PaymentMethod::Emoney));
+    assert_eq!(reg(&s, 2).counter.method, Some(PaymentMethod::Emoney));
     ok(&mut s, pick);
-    assert_eq!(reg(&s, 1).counter.method, None);
+    assert_eq!(reg(&s, 2).counter.method, None);
     let e = run(
         &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"emoney"}),
+        json!({"type":"tap_emoney","register":2,"method":"emoney"}),
     )
     .unwrap_err();
     assert!(!e.is_empty());
@@ -3873,7 +3275,7 @@ fn pressing_the_chosen_payment_method_again_clears_it() {
 /// 仕様 5.5：ポイントカードの確認は一度きりで、決済まではいつでも読める
 #[test]
 fn point_card_is_asked_once_but_can_be_read_until_paid() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -3916,7 +3318,7 @@ fn point_card_is_asked_once_but_can_be_read_until_paid() {
 /// 仕様 9：登録中に年齢確認でき、新しい年齢の商品はやり直す
 #[test]
 fn staff_can_check_age_early_and_new_age_goods_need_it_again() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     scan(&mut s, 1, "counter", BREAD);
@@ -3938,10 +3340,7 @@ fn staff_can_check_age_early_and_new_age_goods_need_it_again() {
         &mut s,
         json!({"type":"choose_age_check","register":1,"id_check":true}),
     );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20100101","today":"2026-11-09"}),
-    );
+    ok(&mut s, my_number(1, 16));
     let v = reg(&s, 1);
     assert!(!v.counter.age_early);
     assert_eq!(v.counter.lines.len(), 1, "beer is removed early");
@@ -3970,7 +3369,7 @@ fn staff_can_check_age_early_and_new_age_goods_need_it_again() {
 /// 仕様 9：早めの年齢確認はやめられ、済めば会計で尋ねない
 #[test]
 fn early_age_check_can_be_cancelled_and_covers_checkout() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     ok(
@@ -4017,7 +3416,7 @@ fn enter_emergency(s: &mut Store, r: u8) {
 /// 仕様 11.4：3 分以内に 30 回鳴らすと入る。29 回では入らない
 #[test]
 fn emergency_after_thirty_rings_within_three_minutes() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     advance(&mut s, 2_000);
     for _ in 0..EMERGENCY_PRESSES - 1 {
         ring(&mut s, 1);
@@ -4030,32 +3429,32 @@ fn emergency_after_thirty_rings_within_three_minutes() {
 /// 仕様 11.4：30 回でも 3 分を超えて間をあけて鳴らしたものは数えない
 #[test]
 fn rings_spread_over_more_than_three_minutes_do_not_count() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let gap = EMERGENCY_WINDOW_MS / (EMERGENCY_PRESSES as u64 - 1) + 1_000;
     for _ in 0..EMERGENCY_PRESSES {
-        ring(&mut s, 1);
+        ring(&mut s, 2);
         advance(&mut s, gap);
     }
-    assert!(!reg(&s, 1).emergency);
+    assert!(!reg(&s, 2).emergency);
 }
 
 /// 仕様 11.4：3 分間鳴らしっぱなし（押しっ放し）にすると入る。手前で離せば入らない
 #[test]
 fn emergency_when_the_bell_is_held_for_three_minutes() {
-    let mut s = Store::new(1, 1, 1);
-    ok(&mut s, json!({"type":"call_staff","register":1}));
+    let mut s = Store::new(1, 1, 1, 1);
+    ok(&mut s, json!({"type":"call_staff","register":2}));
     advance(&mut s, EMERGENCY_WINDOW_MS - 1_000);
-    assert!(!reg(&s, 1).emergency, "2:59");
+    assert!(!reg(&s, 2).emergency, "2:59");
     advance(&mut s, 1_000);
-    assert!(reg(&s, 1).emergency, "3:00");
-    ok(&mut s, json!({"type":"release_call","register":1}));
-    assert!(reg(&s, 1).emergency, "lasts after release");
+    assert!(reg(&s, 2).emergency, "3:00");
+    ok(&mut s, json!({"type":"release_call","register":2}));
+    assert!(reg(&s, 2).emergency, "lasts after release");
 }
 
 /// 仕様 11.4：押しっ放しを手前で離すと数え直す
 #[test]
 fn releasing_before_three_minutes_resets_the_hold() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     ok(&mut s, json!({"type":"call_staff","register":1}));
     advance(&mut s, EMERGENCY_WINDOW_MS - 1_000);
     ok(&mut s, json!({"type":"release_call","register":1}));
@@ -4067,15 +3466,12 @@ fn releasing_before_three_minutes_resets_the_hold() {
 /// 仕様 11.4：呼び出しに応答がないまま時間がたっても入らない（お客様が自己解決しただけで誤って発動しないように）
 #[test]
 fn an_unanswered_call_alone_is_not_an_emergency() {
-    let mut s = Store::new(1, 1, 1);
-    ring(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"tobacco"}),
-    );
-    ok(&mut s, json!({"type":"release_call","register":1}));
+    let mut s = Store::new(1, 1, 1, 1);
+    ring(&mut s, 2);
+    ok(&mut s, json!({"type":"call_staff","register":2}));
+    ok(&mut s, json!({"type":"release_call","register":2}));
     advance(&mut s, 30 * 60 * 1000);
-    let v = reg(&s, 1);
+    let v = reg(&s, 2);
     assert!(!v.waiting_calls.is_empty());
     assert!(!v.emergency);
 }
@@ -4083,14 +3479,14 @@ fn an_unanswered_call_alone_is_not_an_emergency() {
 /// 仕様 11.4：ログインで鳴らした回数は数え直す
 #[test]
 fn login_clears_the_ring_count() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     for _ in 0..EMERGENCY_PRESSES - 1 {
         ring(&mut s, 1);
     }
     login(&mut s, 1);
     ok(
         &mut s,
-        json!({"type":"end_staff_mode","register":1,"side":"counter"}),
+        json!({"type":"logout","register":1,"side":"counter"}),
     );
     ring(&mut s, 1);
     assert!(!reg(&s, 1).emergency);
@@ -4099,7 +3495,7 @@ fn login_clears_the_ring_count() {
 /// 仕様 11.4：呼び鈴が不通でも入る（スタッフが応答しない状況には違いない）
 #[test]
 fn emergency_also_while_the_bell_cannot_reach_anyone() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     ok(
         &mut s,
         json!({"type":"set_bell_offline","bell":0,"offline":true}),
@@ -4109,10 +3505,10 @@ fn emergency_also_while_the_bell_cannot_reach_anyone() {
     enter_emergency(&mut s, 1);
 }
 
-/// 仕様 11.4：スタッフ操作モードでは入らない
+/// 仕様 11.4：有人レジでは入らない
 #[test]
-fn no_emergency_in_staff_operated_mode() {
-    let mut s = Store::new(1, 1, 1);
+fn no_emergency_while_staff_is_logged_in() {
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     for _ in 0..10 {
         ok(
@@ -4133,13 +3529,13 @@ fn no_emergency_in_staff_operated_mode() {
 /// 仕様 11.4：解除はログインなしで誰でもでき、呼び鈴の呼び出しも片付いて通常運転に戻る
 #[test]
 fn anyone_can_end_emergency_without_logging_in() {
-    let mut s = Store::new(1, 1, 1);
-    enter_emergency(&mut s, 1);
-    ok(&mut s, json!({"type":"end_emergency","register":1}));
-    let v = reg(&s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    enter_emergency(&mut s, 2);
+    ok(&mut s, json!({"type":"end_emergency","register":2}));
+    let v = reg(&s, 2);
     assert!(!v.emergency);
     assert!(v.emergency_log.is_some());
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
     assert!(!v.lamp);
     assert!(v.waiting_calls.is_empty());
 }
@@ -4147,17 +3543,17 @@ fn anyone_can_end_emergency_without_logging_in() {
 /// 仕様 11.4：解除すると鳴らした回数を数え直す（解除の直後に一回押しても入り直さない）
 #[test]
 fn ending_emergency_clears_the_ring_count() {
-    let mut s = Store::new(1, 1, 1);
-    enter_emergency(&mut s, 1);
-    ok(&mut s, json!({"type":"end_emergency","register":1}));
-    ring(&mut s, 1);
-    assert!(!reg(&s, 1).emergency);
+    let mut s = Store::new(1, 1, 1, 1);
+    enter_emergency(&mut s, 2);
+    ok(&mut s, json!({"type":"end_emergency","register":2}));
+    ring(&mut s, 2);
+    assert!(!reg(&s, 2).emergency);
 }
 
 /// 仕様 11.4：ログインだけでは続き、解除で発動・解除時刻のレシートを出して通常運転に戻る
 #[test]
 fn emergency_lasts_until_ended() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     enter_emergency(&mut s, 1);
     advance(&mut s, 300_000);
     assert!(reg(&s, 1).emergency);
@@ -4173,17 +3569,17 @@ fn emergency_lasts_until_ended() {
     assert!(log.ended_at > since);
     advance(&mut s, EMERGENCY_LOG_MS);
     assert!(reg(&s, 1).emergency_log.is_none());
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
     advance(&mut s, janus_pos_core::store::IDLE_REVERT_MS);
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
     assert!(!v.emergency);
 }
 
 /// 仕様 6.5：二千円札は出金ボックスに返す
 #[test]
 fn two_thousand_yen_bill_is_returned_to_the_outlet() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -4213,7 +3609,7 @@ const TICKET: &str = "2100000000074";
 /// 仕様 10.5：チケットは支払い後に発券し、枚数が一致したらお渡しを終える
 #[test]
 fn tickets_are_issued_after_payment_and_handed_over_when_the_customer_count_matches() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", TICKET);
     for code in [TICKET, BREAD] {
@@ -4301,7 +3697,7 @@ fn tickets_are_issued_after_payment_and_handed_over_when_the_customer_count_matc
 /// 仕様 10.5：チケットはほかの商品と同じ取引にできない
 #[test]
 fn tickets_cannot_share_a_transaction_with_other_goods() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     let e = run(
@@ -4310,24 +3706,6 @@ fn tickets_cannot_share_a_transaction_with_other_goods() {
     )
     .unwrap_err();
     assert!(e.contains("チケット"), "{e}");
-}
-
-/// 仕様 10.5：セルフ操作モードのチケットは現金でスタッフを呼ぶ
-#[test]
-fn self_operated_ticket_checkout_calls_staff_for_cash() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", TICKET);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    let calls = s.snapshot().calls;
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.register == 1 && c.kind == CallKind::CashOnly && c.detail == "チケット"),
-        "{calls:?}"
-    );
 }
 
 fn receive_tickets(
@@ -4359,7 +3737,7 @@ fn pay_tickets(s: &mut Store, r: u8) {
 /// 仕様 10.5：チケットは店全体で先入れ先出しに発券する
 #[test]
 fn tickets_are_issued_first_in_first_out_across_registers() {
-    let mut s = Store::new(3, 3, 1);
+    let mut s = Store::new(3, 3, 0, 1);
     login_as(&mut s, 1, "ST001");
     login_as(&mut s, 2, "ST002");
     login_as(&mut s, 3, "ST000");
@@ -4408,7 +3786,7 @@ fn tickets_are_issued_first_in_first_out_across_registers() {
 /// 仕様 3.4：発券の列は保存と読み込みで残る
 #[test]
 fn ticket_queue_survives_save_and_load() {
-    let mut s = Store::new(2, 2, 1);
+    let mut s = Store::new(2, 2, 0, 1);
     login_as(&mut s, 1, "ST001");
     login_as(&mut s, 2, "ST002");
     pay_tickets(&mut s, 1);
@@ -4421,7 +3799,7 @@ fn ticket_queue_survives_save_and_load() {
 /// 仕様 5.1：日配食品は数量を増やせない
 #[test]
 fn fresh_food_quantity_cannot_be_raised_on_screen() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     let id = reg(&s, 1).counter.lines[0].line.id;
@@ -4454,7 +3832,7 @@ fn fresh_food_quantity_cannot_be_raised_on_screen() {
 /// 仕様 6.3：販売期限切れの品は取り除くまで会計できない
 #[test]
 fn expired_onigiri_blocks_checkout_until_removed() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     let m = run(
@@ -4487,115 +3865,8 @@ fn expired_onigiri_blocks_checkout_until_removed() {
     );
 }
 
-/// 仕様 11.1：セルフ操作モードで期限切れを読むとスタッフを呼ぶ
-#[test]
-fn self_operated_expired_scan_calls_staff() {
-    let mut s = Store::new(1, 2, 1);
-    let m = run(
-        &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":ONIGIRI}),
-    )
-    .unwrap()
-    .unwrap();
-    assert!(m.contains("スタッフをお呼びしました"), "{m}");
-    assert!(s
-        .snapshot()
-        .calls
-        .iter()
-        .any(|c| c.kind == CallKind::Expired));
-    let id = reg(&s, 1).floor.lines[0].id;
-    assert!(run(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    )
-    .is_err());
-    // セルフの売り場側には、期限切れの明細を消す手段がない（B-3）
-    assert!(run(
-        &mut s,
-        json!({"type":"remove_line","register":1,"side":"floor","line_id":id}),
-    )
-    .is_err());
-    assert!(run(
-        &mut s,
-        json!({"type":"set_qty","register":1,"side":"floor","line_id":id,"qty":0}),
-    )
-    .is_err());
-    assert_eq!(reg(&s, 1).floor.lines.len(), 1);
-    // 消せるのはレジカウンター側の「回収しました」だけ
-    login(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"remove_line","register":1,"side":"counter","line_id":id}),
-    );
-    assert!(reg(&s, 1).counter.lines.is_empty());
-}
-
 fn open_calls(s: &Store, r: u8) -> Vec<CallKind> {
     reg(s, r).waiting_calls
-}
-
-/// 仕様 4.1：販売期限切れを読み、ログインして回収せずにログアウトすると「販売期限切れ」の呼び出しが立ち直る（B-3）
-#[test]
-fn expired_call_comes_back_after_logout_without_collecting() {
-    let mut s = Store::new(1, 1, 1);
-    scan(&mut s, 1, "floor", ONIGIRI);
-    assert_eq!(open_calls(&s, 1), vec![CallKind::Expired]);
-    login(&mut s, 1);
-    assert!(open_calls(&s, 1).is_empty());
-    ok(
-        &mut s,
-        json!({"type":"end_staff_mode","register":1,"side":"counter"}),
-    );
-    let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated);
-    assert_eq!(v.waiting_calls, vec![CallKind::Expired]);
-    assert!(v.lamp, "the customer side shows the staff call");
-}
-
-/// 仕様 4.1：会計後の年齢確認も、ログインして確認せずにログアウトすると「年確」の呼び出しが立ち直る（B-3）
-#[test]
-fn age_check_call_comes_back_after_logout_without_checking() {
-    let mut s = Store::new(1, 1, 1);
-    scan(&mut s, 1, "floor", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    assert!(open_calls(&s, 1).contains(&CallKind::AgeCheck));
-    login(&mut s, 1);
-    assert!(open_calls(&s, 1).is_empty());
-    ok(
-        &mut s,
-        json!({"type":"end_staff_mode","register":1,"side":"counter"}),
-    );
-    assert!(open_calls(&s, 1).contains(&CallKind::AgeCheck));
-}
-
-/// 仕様 4.1：公共料金・受付待ちのサービス商品も、取引に残っていればログアウトで立ち直る（B-3）
-#[test]
-fn bill_and_service_calls_come_back_after_logout() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", WATER_BILL);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    assert!(open_calls(&s, 1).contains(&CallKind::Bill));
-    login(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"end_staff_mode","register":1,"side":"counter"}),
-    );
-    assert!(open_calls(&s, 1).contains(&CallKind::Bill));
-
-    scan(&mut s, 2, "floor", PARCEL);
-    assert!(open_calls(&s, 2).contains(&CallKind::Service));
-    login(&mut s, 2);
-    ok(
-        &mut s,
-        json!({"type":"end_staff_mode","register":2,"side":"counter"}),
-    );
-    assert!(open_calls(&s, 2).contains(&CallKind::Service));
 }
 
 const CARTON: &str = "4900000000158";
@@ -4604,7 +3875,7 @@ const FIREWORKS: &str = "4910000000076";
 /// 仕様 9：確認済みの年齢の商品では年齢確認をやり直さない
 #[test]
 fn goods_needing_an_age_already_checked_do_not_redo_the_check() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", LIGHTER);
     ok(
@@ -4631,7 +3902,7 @@ fn goods_needing_an_age_already_checked_do_not_redo_the_check() {
 /// 仕様 9：20 歳の確認の後の 18 歳の商品はやり直す
 #[test]
 fn an_18_item_after_a_20_check_redoes_the_check_for_18() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     ok(
@@ -4666,69 +3937,6 @@ fn an_18_item_after_a_20_check_redoes_the_check_for_18() {
     assert!(reg(&s, 1).counter.lines.iter().all(|l| l.age_checked));
 }
 
-/// 仕様 6.7：セルフ操作モードの残高不足は頼まれたときだけスタッフを呼ぶ
-#[test]
-fn self_operated_emoney_short_calls_staff_only_when_asked() {
-    let mut s = Store::new(1, 2, 1);
-    short_checkout(&mut s);
-    assert_eq!(reg(&s, 1).emoney_short, Some(1_000));
-    assert!(
-        reg(&s, 1).counter.calls.is_empty(),
-        "残高不足の時点では呼ばない"
-    );
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"floor","choice":"staff"}),
-    );
-    assert_eq!(reg(&s, 1).emoney_short, Some(1_000));
-    assert!(reg(&s, 1)
-        .counter
-        .calls
-        .iter()
-        .any(|c| c.label == "電子マネー"));
-    assert!(
-        run(
-            &mut s,
-            json!({"type":"resolve_emoney_short","register":1,"side":"floor","choice":"cancel"})
-        )
-        .is_err(),
-        "呼んだあとは他の決済に切り替えない（スタッフの無駄足になる）"
-    );
-    assert!(reg(&s, 1)
-        .counter
-        .calls
-        .iter()
-        .any(|c| c.label == "電子マネー"));
-
-    // スタッフがログインすると、スタッフ操作モードの残高不足の画面につながり、不足額を現金で払える
-    let mut s = Store::new(1, 2, 1);
-    short_checkout(&mut s);
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"floor","choice":"staff"}),
-    );
-    login(&mut s, 1);
-    let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::StaffOperated);
-    assert_eq!(v.emoney_short, Some(1_000));
-    assert!(v.counter.calls.is_empty());
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"cash"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"resolve_emoney_short","register":1,"side":"counter","choice":"cash_confirmed"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"tap_emoney","register":1,"method":"emoney"}),
-    );
-    ok(&mut s, json!({"type":"insert","register":1,"amount":1000}));
-    ok(&mut s, json!({"type":"finish_insert","register":1}));
-    assert_eq!(reg(&s, 1).last_receipt.unwrap().method, "電子マネー・現金");
-}
-
 fn pay_cash(s: &mut Store, r: u8) {
     ok(
         s,
@@ -4744,7 +3952,7 @@ fn pay_cash(s: &mut Store, r: u8) {
 /// 仕様 5.5：付与対象 200 円につき 1P を付け、カードに残す
 #[test]
 fn points_are_earned_per_200_yen_of_eligible_goods_and_kept_on_the_card() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", "PC12345678");
     scan(&mut s, 1, "counter", SANDWICH);
@@ -4774,7 +3982,7 @@ fn points_are_earned_per_200_yen_of_eligible_goods_and_kept_on_the_card() {
 /// 仕様 6.4：ポイント残高が足りなければ一部を払い、残りは別の支払方法
 #[test]
 fn a_short_point_balance_pays_part_and_the_rest_goes_to_another_method() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", "PC87654321");
     scan(&mut s, 1, "counter", SANDWICH);
@@ -4813,7 +4021,7 @@ fn a_short_point_balance_pays_part_and_the_rest_goes_to_another_method() {
 /// 仕様 6.4：取引の取り消しで使ったポイントを戻し、残高 0 では払えない
 #[test]
 fn voiding_returns_used_points_and_an_empty_card_cannot_pay() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", "PC87654321");
     scan(&mut s, 1, "counter", BREAD);
@@ -4872,7 +4080,7 @@ fn voiding_returns_used_points_and_an_empty_card_cannot_pay() {
 /// 仕様 5.5：付与対象がない取引だけポイントカードを確認しない
 #[test]
 fn only_non_point_goods_skip_the_point_card_check() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", TOBACCO);
     assert!(!reg(&s, 1).points.eligible);
@@ -4908,7 +4116,7 @@ fn points_can_pay_all_the_odd_yen_or_a_chosen_amount() {
         );
     };
     // 合計 1,080円（うちポイントを使えるのは 480円）
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     start(&mut s);
     let v = reg(&s, 1);
     assert_eq!(v.prepaid, 0, "choosing points alone uses nothing yet");
@@ -4917,7 +4125,7 @@ fn points_can_pay_all_the_odd_yen_or_a_chosen_amount() {
     let v = reg(&s, 1);
     assert_eq!((v.prepaid, v.counter.due), (80, 1_000));
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     start(&mut s);
     assert!(run(
         &mut s,
@@ -4929,7 +4137,7 @@ fn points_can_pay_all_the_odd_yen_or_a_chosen_amount() {
     assert_eq!((v.prepaid, v.counter.due), (300, 780));
     assert_eq!(v.points.balance, Some(950));
 
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     start(&mut s);
     use_points(&mut s, 1, "all", None);
     assert_eq!(reg(&s, 1).prepaid, 480);
@@ -4938,7 +4146,7 @@ fn points_can_pay_all_the_odd_yen_or_a_chosen_amount() {
 /// 仕様 6.8：0 円の取引は会計で支払方法を選ばずに終わる
 #[test]
 fn a_zero_yen_purchase_finishes_on_checkout_without_choosing_a_payment() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
     scan(&mut s, 2, "counter", "4900000000035");
     scan(&mut s, 2, "counter", "CP0001");
@@ -4955,9 +4163,9 @@ fn a_zero_yen_purchase_finishes_on_checkout_without_choosing_a_payment() {
 /// 仕様 10.1：複数口は届け先を共有し、サイズだけ尋ねる
 #[test]
 fn multi_piece_parcels_share_the_address_and_only_ask_for_the_size() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL_MULTI);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL_MULTI);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -4997,9 +4205,9 @@ fn multi_piece_parcels_share_the_address_and_only_ask_for_the_size() {
 /// 仕様 10.1：お客様控えは伝票ごとに一枚、複数口は一枚
 #[test]
 fn customer_copies_are_one_per_slip_and_a_multi_piece_slip_is_one() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 2, "floor", PARCEL_COLLECT);
+    let mut s = Store::new(1, 2, 0, 1);
     login_as(&mut s, 2, "ST001");
+    scan(&mut s, 2, "counter", PARCEL_COLLECT);
     let id = pending_parcel(&s, 2);
     ok(
         &mut s,
@@ -5053,22 +4261,23 @@ fn customer_copies_are_one_per_slip_and_a_multi_piece_slip_is_one() {
 /// 仕様 5.5：ポイントカードだけでも取引が始まり、取引を取り消せる
 #[test]
 fn a_point_card_alone_starts_a_transaction_that_can_be_voided() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", "PC12345678");
-    let v = reg(&s, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", "PC12345678");
+    let v = reg(&s, 2);
     assert!(v.floor.point_card);
     assert!(allowed(&v, Side::Floor, Action::VoidTransaction));
     ok(
         &mut s,
-        json!({"type":"void_transaction","register":1,"side":"floor"}),
+        json!({"type":"void_transaction","register":2,"side":"floor"}),
     );
-    assert!(!reg(&s, 1).floor.point_card);
+    assert!(!reg(&s, 2).floor.point_card);
 }
 
 /// 仕様 14.2：TCG は既定で 1 回のお会計 3 パックまで
 #[test]
 fn trading_cards_sell_at_most_three_packs_by_default() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
     let card = janus_pos_core::catalog::TRADING_CARD;
     // 既定の販売規則：TCG は3点まで、花火は（法令ではなく）店舗の判断で年確18
     let snap = s.snapshot();
@@ -5083,11 +4292,11 @@ fn trading_cards_sell_at_most_three_packs_by_default() {
     let fireworks = find("4910000000076");
     assert_eq!((fireworks.store_age, fireworks.legal_age), (Some(18), None));
     for _ in 0..3 {
-        scan(&mut s, 1, "floor", card);
+        scan(&mut s, 1, "counter", card);
     }
     let e = run(
         &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":card}),
+        json!({"type":"scan","register":1,"side":"counter","code":card}),
     )
     .unwrap_err();
     assert!(e.contains("3点まで"), "{e}");
@@ -5101,7 +4310,7 @@ fn trading_cards_sell_at_most_three_packs_by_default() {
     assert_eq!(qty, 3);
     // ブラウザのアラートではなく、理由（一行目＝上限・二行目＝売れないこと）を返して登録画面の中央に一瞬重ねる
     assert!(e.ends_with("\n3点を超える分はお売りできません"), "{e}");
-    scan(&mut s, 1, "floor", BREAD);
+    scan(&mut s, 1, "counter", BREAD);
     // 上限を超えようとした明細にだけ個数制限のフラグ（お会計は止めない）
     let r = reg(&s, 1);
     assert!(
@@ -5125,7 +4334,7 @@ fn trading_cards_sell_at_most_three_packs_by_default() {
 /// 仕様 5.6：上限を超えて登録しようとした明細にだけ限定n を付ける
 #[test]
 fn trading_cards_are_flagged_only_once_over_the_limit() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let card = janus_pos_core::catalog::TRADING_CARD;
     login(&mut s, 1);
     for _ in 0..3 {
@@ -5148,12 +4357,9 @@ fn trading_cards_are_flagged_only_once_over_the_limit() {
 #[test]
 fn unanswered_call_rings_again_up_to_three_times() {
     use janus_pos_core::store::{BELL_REMINDS, BELL_REMIND_MS};
-    let mut s = Store::new(3, 2, 1);
+    let mut s = Store::new(3, 1, 1, 1);
     advance(&mut s, 3_000);
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"tobacco"}),
-    );
+    ok(&mut s, json!({"type":"call_staff","register":1}));
     advance(&mut s, 50);
     ok(&mut s, json!({"type":"release_call","register":1}));
     advance(&mut s, 2_000);
@@ -5184,7 +4390,7 @@ fn unanswered_call_rings_again_up_to_three_times() {
     // 鳴らし直しは非常事態モードの鳴らした回数に数えない
     assert!(!reg(&s, 1).emergency, "reminders are not customer presses");
     // 新しい呼び出しがあれば、また BELL_REMINDS 回まで鳴らし直す
-    ok(&mut s, json!({"type":"ff_button","register":1}));
+    ok(&mut s, json!({"type":"call_staff","register":1}));
     ok(&mut s, json!({"type":"release_call","register":1}));
     advance(&mut s, 2_000);
     let again = s.snapshot().bells[0].rings;
@@ -5199,103 +4405,23 @@ fn unanswered_call_rings_again_up_to_three_times() {
 /// 仕様 11.1：呼び出しはログインまで出す
 #[test]
 fn customer_call_shows_until_login() {
-    let mut s = Store::new(3, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"tobacco"}),
-    );
+    let mut s = Store::new(3, 1, 1, 1);
+    ok(&mut s, json!({"type":"call_staff","register":1}));
     ok(&mut s, json!({"type":"release_call","register":1}));
     let v = reg(&s, 1);
-    assert_eq!(v.waiting_calls, vec![CallKind::Tobacco]);
+    assert_eq!(v.waiting_calls, vec![CallKind::CustomerHelp]);
 
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"tobacco"}),
-    );
+    ok(&mut s, json!({"type":"call_staff","register":1}));
     ok(&mut s, json!({"type":"release_call","register":1}));
     login_as(&mut s, 1, "ST001");
     let v = reg(&s, 1);
     assert!(v.waiting_calls.is_empty());
-}
-
-/// 仕様 11.1：セルフ操作モードのチャージの呼び出しもほかと同じく待つ
-#[test]
-fn self_emoney_charge_call_waits_like_other_waiting_calls() {
-    let mut s = Store::new(3, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"start_emoney","register":1,"side":"floor","kind":"charge"}),
-    );
-    let v = reg(&s, 1);
-    assert_eq!(v.waiting_calls, vec![CallKind::Emoney]);
-    login_as(&mut s, 1, "ST001");
-    let v = reg(&s, 1);
-    assert!(v.waiting_calls.is_empty());
-}
-
-/// 仕様 11.1：セルフ操作モードの呼び出しは最下段で待ち、ログインで解ける
-#[test]
-fn every_self_call_waits_on_the_bottom_row_until_login() {
-    // 年確
-    let mut s = Store::new(3, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":"4900000000103"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    assert!(reg(&s, 1).waiting_calls.contains(&CallKind::AgeCheck));
-    login_as(&mut s, 1, "ST001");
-    let v = reg(&s, 1);
-    assert!(v.waiting_calls.is_empty());
-    // 宅配便（受付中のサービス商品が呼ぶサービス）。用件は「サービス」ではなく「宅配便」
-    let mut s = Store::new(3, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":"2100000000014"}),
-    );
-    assert_eq!(reg(&s, 1).waiting_calls, vec![CallKind::Service]);
-    assert_eq!(reg(&s, 1).counter.calls[0].topic, "宅配便");
-    login_as(&mut s, 1, "ST001");
-    assert!(reg(&s, 1).waiting_calls.is_empty());
-}
-
-/// 仕様 11.1：用件は具体的
-#[test]
-fn call_topic_is_concrete() {
-    // 公共料金の払込票は「お支払い」
-    let mut s = Store::new(3, 2, 1);
-    ok(
-        &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":"2100000000043"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    assert_eq!(reg(&s, 1).counter.calls[0].topic, "お支払い");
-    // 最下段のボタンはボタンの文言そのまま
-    for (topic, want) in [
-        ("voucher", "金券"),
-        ("other", "その他"),
-        ("tobacco", "たばこ"),
-    ] {
-        let mut s = Store::new(3, 2, 1);
-        ok(
-            &mut s,
-            json!({"type":"call_staff","register":1,"topic":topic}),
-        );
-        ok(&mut s, json!({"type":"release_call","register":1}));
-        assert_eq!(reg(&s, 1).counter.calls[0].topic, want);
-    }
 }
 
 /// 仕様 9.1：年確・FF の照合が済んだ案内はスタッフが次へ進むまで出す
 #[test]
 fn passing_age_or_ff_check_is_shown_until_staff_moves_on() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     ok(
@@ -5307,16 +4433,13 @@ fn passing_age_or_ff_check_is_shown_until_staff_moves_on() {
         json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
     );
     assert_eq!(reg(&s, 1).counter.passed, None);
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"19900101","today":"2026-11-14"}),
-    );
+    ok(&mut s, my_number(1, 36));
     assert_eq!(reg(&s, 1).counter.passed, Some(Passed::Age { age: 20 }));
     ok(&mut s, json!({"type":"dismiss_passed","register":1}));
     assert_eq!(reg(&s, 1).counter.passed, None);
 
     // 年齢が足りないときは照合OKではなく回収
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BEER);
     scan(&mut s, 1, "counter", BREAD);
@@ -5328,16 +4451,13 @@ fn passing_age_or_ff_check_is_shown_until_staff_moves_on() {
         &mut s,
         json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
     );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20100101","today":"2026-11-14"}),
-    );
+    ok(&mut s, my_number(1, 16));
     let v = reg(&s, 1);
     assert_eq!(v.counter.passed, None);
     assert_eq!(v.counter.confiscated.len(), 1);
 
     // FF：最後の一品が一致したときだけ照合OK
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     ok(
         &mut s,
@@ -5356,58 +4476,29 @@ fn passing_age_or_ff_check_is_shown_until_staff_moves_on() {
     assert_eq!(reg(&s, 1).counter.passed, Some(Passed::Handover));
 }
 
-/// 仕様 9：店舗の年齢制限は顔写真付きの身分証、法令の年齢制限は公的な身分証
-#[test]
-fn store_set_age_limits_accept_photo_ids_but_legal_ones_need_official_ids() {
-    const FIREWORKS: &str = "4910000000076";
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert!(
-        !reg(&s, 1).counter.age_official_id,
-        "fireworks is a store rule"
-    );
-    ok(
-        &mut s,
-        json!({"type":"back_to_registering","register":1,"side":"counter"}),
-    );
-    scan(&mut s, 1, "counter", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert!(
-        reg(&s, 1).counter.age_official_id,
-        "alcohol is a legal rule"
-    );
-}
-
 /// 仕様 15.3：受け付けなかった操作は理由を返し、続く操作は妨げない（ソフトドリンクの後の荷物の伝票）（B-2）
 #[test]
 fn a_rejected_scan_returns_its_reason_and_the_next_scan_goes_through() {
-    let mut s = Store::new(1, 1, 1);
-    scan(&mut s, 1, "floor", TEA);
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", TEA);
     let err = run(
         &mut s,
-        json!({"type":"scan","register":1,"side":"floor","code":PARCEL}),
+        json!({"type":"scan","register":1,"side":"counter","code":PARCEL}),
     )
     .unwrap_err();
     assert!(
         err.contains("お荷物同士なら、何個でも一緒に会計できます"),
         "{err}"
     );
-    scan(&mut s, 1, "floor", BREAD);
+    scan(&mut s, 1, "counter", BREAD);
     assert_eq!(reg(&s, 1).floor.lines.len(), 2);
 }
 
 /// 仕様 6.5：現金の投入中、両画面の帯に出す合計（残りのお支払い額）・お預かり・お釣り／不足の元になる値（B-4）
 #[test]
 fn tendered_cash_and_change_are_shown_on_both_sides() {
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", SANDWICH);
     scan(&mut s, 1, "counter", SANDWICH);
@@ -5444,14 +4535,14 @@ fn tendered_cash_and_change_are_shown_on_both_sides() {
 #[test]
 fn idle_countdown_pauses_while_a_call_is_open() {
     use janus_pos_core::store::IDLE_REVERT_MS;
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     advance(&mut s, 60_000);
     let left = reg(&s, 1).idle_revert_in.unwrap();
     assert_eq!(left, IDLE_REVERT_MS - 60_000);
     // ログアウトしてお客様がベルを押す（ログアウトも操作なので、ここから数え直す）
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    ok(&mut s, json!({"type":"logout","register":1}));
     ok(&mut s, json!({"type":"call_staff","register":1}));
     ok(&mut s, json!({"type":"release_call","register":1}));
     advance(&mut s, 200);
@@ -5469,150 +4560,50 @@ fn idle_countdown_pauses_while_a_call_is_open() {
     assert_eq!(reg(&s, 1).idle_revert_in.unwrap(), after - 10_000);
 }
 
-/// 仕様 12.2：セルフ操作モードの呼び出しのあいだも残り時間は変わらない（B-5）
+/// 仕様 12.2：セルフレジの呼び出しのあいだは残り時間が変わらない（B-5）
 #[test]
-fn idle_countdown_is_frozen_for_a_self_operated_call() {
-    let mut s = Store::new(1, 1, 1);
-    scan(&mut s, 1, "floor", BREAD);
+fn idle_countdown_is_frozen_for_a_self_service_call() {
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
     advance(&mut s, 10_000);
-    ok(
-        &mut s,
-        json!({"type":"call_staff","register":1,"topic":"tobacco"}),
-    );
-    ok(&mut s, json!({"type":"release_call","register":1}));
-    let held = reg(&s, 1).idle_revert_in.unwrap();
+    ok(&mut s, json!({"type":"call_staff","register":2}));
+    ok(&mut s, json!({"type":"release_call","register":2}));
+    let held = reg(&s, 2).idle_revert_in.unwrap();
     advance(&mut s, 200_000);
-    assert_eq!(reg(&s, 1).idle_revert_in.unwrap(), held);
+    assert_eq!(reg(&s, 2).idle_revert_in.unwrap(), held);
     assert_eq!(
-        reg(&s, 1).floor.lines.len(),
+        reg(&s, 2).floor.lines.len(),
         1,
         "the transaction is not voided"
     );
 }
 
-/// 仕様 9：学生証など（店舗の年齢制限だけの年確）で確かめた年齢は、同じ年齢の法令の商品（酒・たばこ）には使わない
+/// 仕様 9：最も高い年齢を一度確かめれば、低い年齢の商品も済む。届かない商品だけを取り除く
 #[test]
-fn an_age_confirmed_with_a_student_id_does_not_cover_alcohol_or_tobacco() {
+fn one_check_covers_every_age_and_removes_only_what_is_too_high() {
     const FIREWORKS: &str = "4910000000076";
-    // 登録の途中で年確を始め、身分証の生年月日（2000年生まれ＝26歳）で確かめる
-    let id_check = |s: &mut Store| {
+    let buy = |age: u8| {
+        let mut s = Store::new(1, 1, 1, 1);
+        login(&mut s, 1);
+        scan(&mut s, 1, "counter", TOBACCO);
+        scan(&mut s, 1, "counter", FIREWORKS);
         ok(
-            s,
-            json!({"type":"early_age_check","register":1,"side":"counter","start":true}),
+            &mut s,
+            json!({"type":"checkout","register":1,"side":"counter"}),
         );
+        assert_eq!(reg(&s, 1).counter.required_age, Some(20));
         ok(
-            s,
+            &mut s,
             json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
         );
-        ok(
-            s,
-            json!({"type":"check_id","register":1,"birth":"20000101","today":"2026-11-19"}),
-        );
-        ok(s, json!({"type":"dismiss_passed","register":1}));
+        ok(&mut s, my_number(1, age));
+        reg(&s, 1)
     };
-    let line = |s: &Store, name: &str| {
-        reg(s, 1)
-            .counter
-            .lines
-            .iter()
-            .find(|l| l.line.name == name)
-            .map(|l| l.age_checked)
-            .unwrap()
-    };
-
-    // ライター（店舗の 20 歳）を学生証で確かめたあとに、たばこ（法令の 20 歳）が加わる：公的な身分証でやり直す
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", LIGHTER);
-    assert!(!reg(&s, 1).counter.age_official_id);
-    id_check(&mut s);
-    assert!(line(&s, "ライター"));
-    scan(&mut s, 1, "counter", TOBACCO);
-    let v = reg(&s, 1);
-    assert!(v.counter.age_official_id, "tobacco needs an official ID");
-    let tobacco = v
-        .counter
-        .lines
-        .iter()
-        .find(|l| l.age.is_some() && !l.age_checked);
-    assert!(
-        tobacco.is_some(),
-        "tobacco is not covered by the student ID"
-    );
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert_eq!(reg(&s, 1).counter.required_age, Some(20));
-    assert!(reg(&s, 1).counter.age_official_id);
-
-    // 公的な身分証で 20 歳を確かめたあとなら、ライターが加わってもやり直さない
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", BEER);
-    assert!(reg(&s, 1).counter.age_official_id);
-    id_check(&mut s);
-    scan(&mut s, 1, "counter", LIGHTER);
-    assert!(line(&s, "ライター"), "an official ID covers the store rule");
-
-    // たばこ（20・法令）と花火（18・店舗）を一緒に：厳しい方の 20 歳を公的な身分証で確かめれば両方済む
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", TOBACCO);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert_eq!(reg(&s, 1).counter.required_age, Some(20));
-    assert!(reg(&s, 1).counter.age_official_id);
-    ok(
-        &mut s,
-        json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20000101","today":"2026-11-19"}),
-    );
-    let v = reg(&s, 1);
+    let v = buy(26);
+    assert_eq!(v.counter.lines.len(), 2);
     assert!(v.counter.lines.iter().all(|l| l.age_checked));
-
-    // 花火（18・店舗）を学生証で確かめたあとに酒（20・法令）：20 歳を公的な身分証でやり直す
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    id_check(&mut s);
-    scan(&mut s, 1, "counter", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    assert_eq!(reg(&s, 1).counter.required_age, Some(20));
-    assert!(reg(&s, 1).counter.age_official_id);
-
-    // 19 歳とわかったら、たばこだけを取り除き花火は残す
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    scan(&mut s, 1, "counter", TOBACCO);
-    scan(&mut s, 1, "counter", FIREWORKS);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"counter"}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"20070101","today":"2026-11-19"}),
-    );
-    let names: Vec<_> = reg(&s, 1)
-        .counter
-        .lines
-        .iter()
-        .map(|l| l.line.name)
-        .collect();
+    let v = buy(19);
+    let names: Vec<_> = v.counter.lines.iter().map(|l| l.line.name).collect();
     assert_eq!(names, vec!["花火"]);
 }
 
@@ -5627,7 +4618,7 @@ fn line_codes(v: &RegisterView) -> Vec<&'static str> {
 /// 仕様 5.7：保留した取引は脇に置かれ、割り込みの取引が後始末まで済むと担当ごと戻る
 #[test]
 fn held_transaction_comes_back_after_the_interrupting_one() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     hold(&mut s, 1).unwrap();
@@ -5637,7 +4628,7 @@ fn held_transaction_comes_back_after_the_interrupting_one() {
         v.counter.lines.is_empty(),
         "第二待ち受けから新しい取引を始められる"
     );
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.counter.state, StaffState::Ready);
 
     scan(&mut s, 1, "counter", TEA);
     assert_eq!(line_codes(&reg(&s, 1)), vec![TEA]);
@@ -5655,8 +4646,8 @@ fn held_transaction_comes_back_after_the_interrupting_one() {
     assert!(!v.held);
     assert_eq!(line_codes(&v), vec![BREAD]);
     assert_eq!(
-        v.mode,
-        Mode::StaffOperated,
+        v.counter.state,
+        StaffState::Ready,
         "担当はログインしたまま保留した取引に戻る"
     );
     assert_eq!(v.counter.staff, Some("001"));
@@ -5668,7 +4659,7 @@ fn held_transaction_comes_back_after_the_interrupting_one() {
 /// 仕様 5.7：保留した取引があるあいだは取引中なので、第二待ち受けからも店舗メニューを開けない
 #[test]
 fn store_menu_stays_closed_while_a_transaction_is_held() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     hold(&mut s, 1).unwrap();
@@ -5685,7 +4676,7 @@ fn store_menu_stays_closed_while_a_transaction_is_held() {
 /// 仕様 5.7：割り込みの後始末の途中で次の商品を読むと、保留した取引に戻してから登録する
 #[test]
 fn scanning_during_the_interrupt_aftercare_goes_to_the_held_transaction() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     hold(&mut s, 1).unwrap();
@@ -5708,18 +4699,17 @@ fn scanning_during_the_interrupt_aftercare_goes_to_the_held_transaction() {
     let v = reg(&s, 1);
     assert!(!v.held);
     assert_eq!(line_codes(&v), vec![BREAD, SNACK]);
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.counter.state, StaffState::Ready);
 }
 
-/// 仕様 5.7：保留はスタッフ操作モードの商品登録の画面だけ。お支払い・宅配便・チケットは保留できない
+/// 仕様 5.7：保留は有人レジの商品登録の画面だけ。お支払い・宅配便・チケットは保留できない
 #[test]
 fn only_plain_registering_transactions_can_be_held() {
-    let mut s = Store::new(1, 2, 1);
-    scan(&mut s, 1, "floor", BREAD);
-    assert!(hold(&mut s, 1).unwrap_err().contains("スタッフ操作モード"));
-    ok(&mut s, json!({"type":"void_transaction","register":1}));
-
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
+    assert!(hold(&mut s, 2).unwrap_err().contains("有人レジ"));
     login(&mut s, 1);
+
     assert!(hold(&mut s, 1).unwrap_err().contains("ありません"));
     scan(&mut s, 1, "counter", BREAD);
     ok(
@@ -5747,7 +4737,7 @@ fn only_plain_registering_transactions_can_be_held() {
 /// 仕様 5.7：割り込みの取引を始める前なら保留した取引に戻れる。ログアウトしても戻る。ほかのスタッフには切り替えられない
 #[test]
 fn held_transaction_can_be_resumed_before_an_interrupt() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     hold(&mut s, 1).unwrap();
@@ -5769,11 +4759,11 @@ fn held_transaction_can_be_resumed_before_an_interrupt() {
     ok(&mut s, json!({"type":"void_transaction","register":1}));
 
     hold(&mut s, 1).unwrap();
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    ok(&mut s, json!({"type":"logout","register":1}));
     let v = reg(&s, 1);
     assert!(!v.held, "割り込む前にログアウトしたら保留した取引に戻る");
     assert_eq!(line_codes(&v), vec![BREAD]);
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
     assert!(
         run(
             &mut s,
@@ -5787,7 +4777,7 @@ fn held_transaction_can_be_resumed_before_an_interrupt() {
 /// 仕様 5.7：無操作が続けば、保留した取引も中止する
 #[test]
 fn idle_revert_voids_the_held_transaction_too() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     hold(&mut s, 1).unwrap();
@@ -5796,96 +4786,23 @@ fn idle_revert_voids_the_held_transaction_too() {
     let v = reg(&s, 1);
     assert!(!v.held);
     assert!(v.counter.lines.is_empty());
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
 }
 
-/// 仕様 14.4：売り場に並んでいる榊・仏花（その他の生花のタブ）は、既定ではお客様が選んでも呼び出しにならずに登録できる（user 2026-11-28）
+/// 仕様 8：売り場に並んでいる榊・仏花（その他の生花のタブ）は、セルフレジでお客様がそのまま登録できる
 #[test]
 fn sakaki_and_buddhist_flowers_are_bought_on_the_floor_without_a_call() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     let snap = s.snapshot();
-    let other = snap.floor_nav.iter().find(|b| b.key == "other").unwrap();
+    let other = snap.nav.iter().find(|b| b.key == "other").unwrap();
     let flower = other.tabs.iter().find(|t| t.key == "other_flower").unwrap();
     assert_eq!(flower.codes, vec!["4900000000226", "4900000000233"]);
-    scan(&mut s, 1, "floor", "4900000000226");
-    scan(&mut s, 1, "floor", "4900000000233");
-    let v = reg(&s, 1);
+    scan(&mut s, 2, "floor", "4900000000226");
+    scan(&mut s, 2, "floor", "4900000000233");
+    let v = reg(&s, 2);
     let names: Vec<_> = v.floor.lines.iter().map(|l| (l.name, l.amount)).collect();
     assert_eq!(names, vec![("榊", 200), ("仏花", 400)]);
     assert!(s.snapshot().calls.is_empty(), "呼び出しにならない");
-}
-
-/// 仕様 14.4：設定の「呼出し」は、売り場側でボタン・タブを選んだ時点で呼び出しを立てるかだけを決める。呼び出しのタブでも
-/// お客様は FF を登録できる（user 2026-11-26）。作り置きのない FF はお客様がご自分でお取りになり、作り置きの FF はお渡し前
-#[test]
-fn ff_can_be_bought_on_the_floor_whatever_the_call_setting() {
-    let mut s = Store::new(1, 2, 1);
-    let set_call = |pw: &str, key: &str, call: bool| json!({"type":"set_floor_call","owner_id":"000","password":pw,"key":key,"call":call});
-    let coffee = json!({"type":"register_ff","register":1,"side":"floor","code":"FF32","qty":1});
-    let chicken = json!({"type":"register_ff","register":1,"side":"floor","code":"FF01","qty":1});
-    // 既定でドリンクとたばこ（user 2026-11-26）、その他の生花（user 2026-11-28）は呼び出しにしない
-    let snap = s.snapshot();
-    let nav = |k: &str| snap.floor_nav.iter().find(|b| b.key == k).unwrap();
-    assert!(!nav("ff").call && !nav("tobacco").call && nav("voucher").call && !nav("other").call);
-    assert!(nav("other")
-        .tabs
-        .iter()
-        .all(|t| t.call == (t.key != "other_flower")));
-    assert!(nav("ff").tabs.iter().all(|t| t.call == (t.key != "drink")));
-    assert!(nav("tobacco").tabs.iter().all(|t| !t.call));
-    assert!(
-        run(&mut s, set_call("0000", "drink", true)).is_err(),
-        "オーナーだけ"
-    );
-    assert!(
-        run(&mut s, set_call("9999", "nope", false)).is_err(),
-        "ないボタン・タブ"
-    );
-    ok(&mut s, set_call("9999", "drink", true));
-    ok(&mut s, set_call("9999", "ff", true));
-    assert!(s
-        .snapshot()
-        .age_rules
-        .history
-        .iter()
-        .any(|h| h.change.contains("FF／ドリンク")
-            && h.change.contains("呼出し")
-            && h.change.contains("しない → する")));
-    assert!(
-        run(
-            &mut s,
-            json!({"type":"register_ff","register":1,"side":"counter","code":"FF32","qty":1})
-        )
-        .is_err(),
-        "セルフ操作モードのレジカウンター側は表示だけ"
-    );
-    // 呼び出しの設定でも登録できる
-    ok(&mut s, coffee);
-    let v = reg(&s, 1);
-    assert_eq!(
-        v.counter.lines[0].line.kind,
-        LineKind::Ff {
-            state: FfState::SelfServe
-        },
-        "コーヒーはお客様がご自分でお取りになる"
-    );
-    assert!(
-        s.snapshot().calls.is_empty(),
-        "登録だけではスタッフを呼ばない（呼び出しはタブを選んだ時点）"
-    );
-    ok(&mut s, chicken);
-    assert!(
-        s.snapshot()
-            .calls
-            .iter()
-            .any(|c| c.register == 1 && c.kind == CallKind::FastFood),
-        "作り置きの FF はお渡し前になり、スタッフを呼ぶ"
-    );
-    assert!(run(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"})
-    )
-    .is_err());
 }
 
 /// 仕様 3：店はレジ・Bell とも 10 台まで作れる（現場で思い描いている店の大きさ）。超える指定は 10 台に切り詰める
@@ -5893,7 +4810,7 @@ fn ff_can_be_bought_on_the_floor_whatever_the_call_setting() {
 fn store_supports_up_to_ten_registers_and_bells() {
     use janus_pos_core::store::{BellKind, MAX_BELLS, MAX_REGISTERS};
     assert_eq!((MAX_REGISTERS, MAX_BELLS), (10, 10));
-    let s = Store::new(1, 10, 10);
+    let s = Store::new(1, 10, 0, 10);
     let snap = s.snapshot();
     assert_eq!(snap.registers.len(), 10);
     assert_eq!(snap.bells.len(), 10);
@@ -5906,14 +4823,14 @@ fn store_supports_up_to_ten_registers_and_bells() {
     );
     let back = Store::load_json(&s.save_json()).unwrap_or_else(|e| panic!("load failed: {e}"));
     assert_eq!(back.snapshot().registers.len(), 10);
-    let over = Store::new(1, 20, 20).snapshot();
+    let over = Store::new(1, 20, 0, 20).snapshot();
     assert_eq!((over.registers.len(), over.bells.len()), (10, 10));
 }
 
 /// 仕様 11.3：シミュレーターの Bell は据え付け端末・可搬性端末・ストアコンピューターの 3 台
 #[test]
 fn simulator_bells_are_fixed_handheld_and_store_computer() {
-    let s = Store::new(1, 2, 3);
+    let s = Store::new(1, 1, 1, 3);
     let ids = s
         .snapshot()
         .bells
@@ -5926,7 +4843,7 @@ fn simulator_bells_are_fixed_handheld_and_store_computer() {
 /// 仕様 12：レジの画面に触れると、ほかの操作を伴わなくても無操作の時計が戻る
 #[test]
 fn touching_the_screen_restarts_the_idle_countdown() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", BREAD);
     s.tick(s.now() + 60_000);
@@ -5937,85 +4854,66 @@ fn touching_the_screen_restarts_the_idle_countdown() {
     assert_eq!(after, janus_pos_core::store::IDLE_REVERT_MS);
 }
 
-/// 仕様 12.2：スタッフ操作モードでは売り場側の操作（スキャン・画面に触れる）で無操作の時計を戻さない。
-/// スタッフがいないままお客様が触れ続けても、5 分でセルフ操作モードに戻る
+/// 仕様 12.2：有人レジでは売り場側の操作（スキャン・画面に触れる）で無操作の時計を戻さない。
+/// スタッフがいないままお客様が触れ続けても、5 分でログアウトする
 #[test]
-fn floor_touches_do_not_hold_a_staffed_register() {
+fn floor_touches_do_not_hold_an_attended_register() {
     use janus_pos_core::store::IDLE_REVERT_MS;
-    let mut s = Store::new(1, 3, 1);
+    let mut s = Store::new(1, 3, 0, 1);
     login_as(&mut s, 1, "ST001");
-    scan(&mut s, 1, "floor", TEA);
+    scan(&mut s, 1, "counter", TEA);
     for _ in 0..(IDLE_REVERT_MS / 20_000 - 1) {
         advance(&mut s, 20_000);
         ok(&mut s, json!({"type":"touch","register":1,"side":"floor"}));
-        assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+        assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
     }
     advance(&mut s, 21_000);
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::SelfOperated);
+    assert_eq!(v.counter.state, StaffState::Absent);
     assert!(
         v.floor.lines.is_empty(),
         "戻るときに読んだ商品は取引中止で消える"
     );
 }
 
-/// 仕様 12.2：同じスタッフが別のレジにログインしたら、取引のない有人レジはすぐセルフ操作モードに戻る
+/// 仕様 12.2：同じスタッフが別のレジにログインしたら、取引のない有人レジはすぐログアウトする
 #[test]
-fn empty_staffed_register_returns_to_self_when_its_staff_logs_in_elsewhere() {
-    let mut s = Store::new(1, 3, 1);
+fn empty_attended_register_logs_out_when_its_staff_logs_in_elsewhere() {
+    let mut s = Store::new(1, 3, 0, 1);
     login_as(&mut s, 1, "ST001");
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
     login_as(&mut s, 2, "ST001");
-    assert_eq!(reg(&s, 1).mode, Mode::SelfOperated);
-    assert_eq!(reg(&s, 2).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Absent);
+    assert_eq!(reg(&s, 2).counter.state, StaffState::Ready);
 }
 
-/// 仕様 12.2：取引のある有人レジは、スタッフ操作モードで始めた取引でも呼び出しで入った取引でも、
-/// スタッフが別のレジにログインしてもスタッフ操作モードのまま（スタッフが最後まで受け持つ。5 分の規則）
+/// 仕様 12.2：取引のある有人レジは、スタッフが別の有人レジにログインしても担当がログインしたまま
 #[test]
-fn staffed_register_with_a_transaction_stays_staffed_when_staff_logs_in_elsewhere() {
-    let mut s = Store::new(1, 3, 1);
+fn attended_register_with_a_transaction_keeps_its_staff_when_staff_logs_in_elsewhere() {
+    let mut s = Store::new(1, 3, 0, 1);
     login_as(&mut s, 1, "ST001");
     scan(&mut s, 1, "counter", BREAD);
     login_as(&mut s, 2, "ST001");
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.counter.state, StaffState::Ready);
     assert_eq!(v.counter.lines.len(), 1);
-
-    let mut s = Store::new(1, 3, 1);
-    scan(&mut s, 1, "floor", BEER);
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":1,"side":"floor"}),
-    );
-    login_as(&mut s, 1, "ST001");
-    ok(
-        &mut s,
-        json!({"type":"choose_age_check","register":1,"side":"counter","id_check":true}),
-    );
-    ok(
-        &mut s,
-        json!({"type":"check_id","register":1,"birth":"19900101","today":"2026-11-24"}),
-    );
-    login_as(&mut s, 2, "ST001");
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
 }
 
-/// 仕様 12.2：保留した取引がある有人レジも、スタッフが別のレジにログインしてもスタッフ操作モードのまま
+/// 仕様 12.2：保留した取引がある有人レジも、スタッフが別のレジにログインしてもログインしたまま
 #[test]
-fn staffed_register_with_a_held_transaction_stays_staffed() {
-    let mut s = Store::new(1, 3, 1);
+fn attended_register_with_a_held_transaction_keeps_its_staff() {
+    let mut s = Store::new(1, 3, 0, 1);
     login_as(&mut s, 1, "ST001");
     scan(&mut s, 1, "counter", BREAD);
     hold(&mut s, 1).unwrap();
     login_as(&mut s, 2, "ST001");
-    assert_eq!(reg(&s, 1).mode, Mode::StaffOperated);
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Ready);
 }
 
 /// 仕様 5.1：テンキーで数量 0 を決定すると、数量の多い明細も一度で取り除く
 #[test]
 fn setting_the_quantity_to_zero_removes_the_line() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 1, 1, 1);
     login(&mut s, 1);
     scan(&mut s, 1, "counter", "4900000000158");
     let id = reg(&s, 1).counter.lines[0].line.id;
@@ -6030,233 +4928,6 @@ fn setting_the_quantity_to_zero_removes_the_line() {
     );
     assert!(res.is_ok());
     assert!(reg(&s, 1).counter.lines.is_empty());
-}
-
-/// 仕様 8：たばこの仮登録。お客様が売り場側で棚番号とお求めの個数を何件でも入力し、明細に「たばこ 棚番号」を仮登録する。
-/// 仮登録は FF の「お渡し前」と同じお渡し照合を待つ明細で、スタッフが商品のたばこを読み取ると本登録になり、年確のフラグに替わる
-#[test]
-fn held_tobacco_is_matched_by_scanning_then_needs_age_check() {
-    const CARTON: &str = "4900000000158";
-    let mut s = Store::new(1, 2, 1);
-    let msg = run(
-        &mut s,
-        json!({"type":"hold_shelf","register":2,"side":"floor","entries":[
-            {"shelf":123,"qty":3,"carton":false},
-            {"shelf":44,"qty":2,"carton":true}
-        ]}),
-    )
-    .unwrap();
-    assert!(msg.unwrap().contains("スタッフがお持ちします"));
-    // 仮登録は一行（個数 3 と 2 で 2 行）
-    let v = reg(&s, 2);
-    assert_eq!(v.counter.lines.len(), 2);
-    assert!(v
-        .counter
-        .lines
-        .iter()
-        .all(|l| matches!(l.line.kind, LineKind::Shelf { read: 0, .. })
-            && l.age.is_none()
-            && l.amount == 0));
-    assert!(v.counter.calls.iter().any(|c| c.kind == CallKind::Tobacco));
-    // 仮登録が残るあいだはお会計に進めない
-    let e = run(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"floor"}),
-    )
-    .unwrap_err();
-    assert!(e.contains("お渡し照合"), "{e}");
-    // セルフのままでは本登録できない（スタッフがログインしてから）
-    let ids: Vec<u32> = v.counter.lines.iter().map(|l| l.line.id).collect();
-    assert!(run(
-        &mut s,
-        json!({"type":"match_shelf","register":2,"side":"counter","line_id":ids[0],"code":TOBACCO})
-    )
-    .is_err());
-    scan(&mut s, 2, "counter", "ST002");
-    // たばこ以外は充てられない
-    let e = run(
-        &mut s,
-        json!({"type":"match_shelf","register":2,"side":"counter","line_id":ids[0],"code":BREAD}),
-    )
-    .unwrap_err();
-    assert!(e.contains("たばこではありません"), "{e}");
-    let line = |s: &Store, id: u32| {
-        reg(s, 2)
-            .counter
-            .lines
-            .iter()
-            .find(|l| l.line.id == id)
-            .map(|l| (l.line.kind, l.line.code, l.line.qty, l.amount, l.age))
-    };
-    let match_one = |s: &mut Store, id: u32, code: &str| {
-        run(
-            s,
-            json!({"type":"match_shelf","register":2,"side":"counter","line_id":id,"code":code}),
-        )
-        .unwrap()
-        .unwrap_or_default()
-    };
-    // FF のお渡し照合と同じ形（user 2026-11-27）：仮登録は一行のまま、読み取るたびに読み取り数が増える（個数は減らない）
-    let msg = match_one(&mut s, ids[0], TOBACCO);
-    assert!(msg.contains("1/3"), "{msg}");
-    let (kind, _, qty, amount, age) = line(&s, ids[0]).unwrap();
-    assert!(matches!(kind, LineKind::Shelf { read: 1, .. }));
-    assert_eq!((qty, amount, age), (3, 0, None));
-    match_one(&mut s, ids[0], TOBACCO);
-    // 読み取った数より少なくはできない
-    let e = run(
-        &mut s,
-        json!({"type":"set_qty","register":2,"side":"counter","line_id":ids[0],"qty":1}),
-    )
-    .unwrap_err();
-    assert!(e.contains("より少なくはできません"), "{e}");
-    // 個数に届くと、その行が読んだたばこに置き換わる（年確のフラグ）
-    let msg = match_one(&mut s, ids[0], TOBACCO);
-    assert!(msg.contains("本登録しました"), "{msg}");
-    assert_eq!(
-        line(&s, ids[0]),
-        Some((LineKind::Item, TOBACCO, 3, 1800, Some(20)))
-    );
-    assert!(reg(&s, 2).counter.passed.is_none());
-    let msg = match_one(&mut s, ids[1], CARTON);
-    assert!(!msg.contains("すべてのお渡しを確認しました"), "{msg}");
-    let msg = match_one(&mut s, ids[1], CARTON);
-    assert!(msg.contains("すべてのお渡しを確認しました"), "{msg}");
-    assert_eq!(reg(&s, 2).counter.lines.len(), 2);
-    assert_eq!(reg(&s, 2).counter.passed, Some(Passed::Handover));
-    ok(
-        &mut s,
-        json!({"type":"checkout","register":2,"side":"counter"}),
-    );
-}
-
-/// 仕様 8：棚番号は照らし合わせないが、単位（個・カートン）は合わせる。カートンの行にはカートンだけ、
-/// 個の行には 1 個のたばこだけ。指した行と単位が違えば同じ単位の行に充てる
-#[test]
-fn held_tobacco_unit_must_match_the_scanned_tobacco() {
-    const CARTON: &str = "4900000000158";
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"hold_shelf","register":1,"side":"counter","entries":[
-            {"shelf":123,"qty":3,"carton":false},
-            {"shelf":44,"qty":2,"carton":true}
-        ]}),
-    );
-    let ids: Vec<u32> = reg(&s, 1).counter.lines.iter().map(|l| l.line.id).collect();
-    let kind = |s: &Store, id: u32| {
-        reg(s, 1)
-            .counter
-            .lines
-            .iter()
-            .find(|l| l.line.id == id)
-            .map(|l| (l.line.kind, l.line.code))
-    };
-    // 個の行を指してカートンを読むと、カートンの行に充たる（2 回で本登録）
-    ok(
-        &mut s,
-        json!({"type":"match_shelf","register":1,"side":"counter","line_id":ids[0],"code":CARTON}),
-    );
-    assert!(matches!(
-        kind(&s, ids[1]),
-        Some((LineKind::Shelf { read: 1, .. }, _))
-    ));
-    assert!(matches!(
-        kind(&s, ids[0]),
-        Some((LineKind::Shelf { read: 0, .. }, _))
-    ));
-    ok(
-        &mut s,
-        json!({"type":"match_shelf","register":1,"side":"counter","line_id":ids[0],"code":CARTON}),
-    );
-    assert_eq!(kind(&s, ids[1]), Some((LineKind::Item, CARTON)));
-    // 残りは個の行だけ。もう一度カートンを読んでも受け付けない
-    let e = run(
-        &mut s,
-        json!({"type":"match_shelf","register":1,"side":"counter","line_id":ids[0],"code":CARTON}),
-    )
-    .unwrap_err();
-    assert!(e.contains("カートンの仮登録はありません"), "{e}");
-    // 棚番号は照らし合わせないので、どの棚の 1 個のたばこでも充てられる
-    ok(
-        &mut s,
-        json!({"type":"match_shelf","register":1,"side":"counter","line_id":ids[0],"code":TOBACCO}),
-    );
-    assert!(matches!(
-        kind(&s, ids[0]),
-        Some((LineKind::Shelf { read: 1, .. }, _))
-    ));
-}
-
-/// 仕様 8：仮登録が多いときは、1 個読み取って銘柄を決めてから読み取り数をテンキーで打てる（FF のお渡し数と同じ入力）
-#[test]
-fn held_tobacco_read_count_can_be_typed_after_one_scan() {
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"hold_shelf","register":1,"side":"counter","entries":[{"shelf":5,"qty":10,"carton":false}]}),
-    );
-    let id = reg(&s, 1).counter.lines[0].line.id;
-    let set = |s: &mut Store, read: u32| {
-        run(
-            s,
-            json!({"type":"set_shelf_read","register":1,"side":"counter","line_id":id,"read":read}),
-        )
-    };
-    // 銘柄が決まるまでは打てない
-    let e = set(&mut s, 10).unwrap_err();
-    assert!(e.contains("先にたばこを 1 個読み取って"), "{e}");
-    ok(
-        &mut s,
-        json!({"type":"match_shelf","register":1,"side":"counter","line_id":id,"code":TOBACCO}),
-    );
-    // 個数より多くはできない
-    let e = set(&mut s, 11).unwrap_err();
-    assert!(e.contains("より多くはできません"), "{e}");
-    // 途中の数も打てる（仮登録のまま）
-    set(&mut s, 4).unwrap();
-    assert!(matches!(
-        reg(&s, 1).counter.lines[0].line.kind,
-        LineKind::Shelf { read: 4, .. }
-    ));
-    // 個数を打つと、読んだ銘柄 10 個で本登録
-    let msg = set(&mut s, 10).unwrap().unwrap_or_default();
-    assert!(msg.contains("すべてのお渡しを確認しました"), "{msg}");
-    let l = &reg(&s, 1).counter.lines[0];
-    assert_eq!(
-        (l.line.kind, l.line.code, l.line.qty),
-        (LineKind::Item, TOBACCO, 10)
-    );
-}
-
-/// 仕様 8：仮登録を通さず、スタッフがたばこを直接読み取って登録してもよい。仮登録の明細は取り消せる
-#[test]
-fn tobacco_can_be_scanned_directly_and_held_lines_removed() {
-    let mut s = Store::new(1, 2, 1);
-    login(&mut s, 1);
-    ok(
-        &mut s,
-        json!({"type":"hold_shelf","register":1,"side":"counter","entries":[{"shelf":7,"qty":1,"carton":false}]}),
-    );
-    scan(&mut s, 1, "counter", TOBACCO);
-    let v = reg(&s, 1);
-    let held = v
-        .counter
-        .lines
-        .iter()
-        .find(|l| matches!(l.line.kind, LineKind::Shelf { .. }))
-        .unwrap()
-        .line
-        .id;
-    ok(
-        &mut s,
-        json!({"type":"remove_line","register":1,"side":"counter","line_id":held}),
-    );
-    let v = reg(&s, 1);
-    assert_eq!(v.counter.lines.len(), 1);
-    assert!(allowed(&v, Side::Counter, Action::Checkout));
 }
 
 fn ff_level(s: &Store, code: &str) -> janus_pos_core::store::StockLevel {
@@ -6276,7 +4947,7 @@ fn open_menu_screen(s: &mut Store, r: u8, screen: &str) {
 #[test]
 fn waste_is_registered_like_a_sale_and_settled_by_checkout() {
     use janus_pos_core::store::{StockLevel, TxnPurpose};
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     open_menu_screen(&mut s, 1, "waste");
     let v = reg(&s, 1);
@@ -6354,7 +5025,7 @@ fn waste_is_registered_like_a_sale_and_settled_by_checkout() {
     assert_eq!(v.counter.phase, Phase::Registering);
     assert_eq!(v.purpose, TxnPurpose::Waste);
     assert!(v.menu.is_some(), "廃棄登録の画面に留まる");
-    assert_eq!(v.mode, Mode::StaffOperated, "担当はログアウトしない");
+    assert_eq!(v.counter.state, StaffState::Ready, "担当はログアウトしない");
     // 廃棄した分だけ在庫が減る（3 個の希薄 → 無し）
     assert_eq!(ff_level(&s, "FF62"), StockLevel::Out);
     let snap = s.snapshot();
@@ -6370,7 +5041,7 @@ fn waste_is_registered_like_a_sale_and_settled_by_checkout() {
 #[test]
 fn voiding_waste_keeps_the_waste_screen() {
     use janus_pos_core::store::TxnPurpose;
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     open_menu_screen(&mut s, 1, "waste");
     scan(&mut s, 1, "counter", BREAD);
@@ -6379,10 +5050,10 @@ fn voiding_waste_keeps_the_waste_screen() {
     assert!(v.counter.lines.is_empty());
     assert_eq!(v.purpose, TxnPurpose::Waste);
     assert!(v.menu.is_some());
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.counter.state, StaffState::Ready);
     // ログアウトしたら（メニューが閉じたら）お買い物に戻り、明細も捨てる
     scan(&mut s, 1, "counter", BREAD);
-    ok(&mut s, json!({"type":"end_staff_mode","register":1}));
+    ok(&mut s, json!({"type":"logout","register":1}));
     let v = reg(&s, 1);
     assert_eq!(v.purpose, TxnPurpose::Sale);
     assert!(v.counter.lines.is_empty());
@@ -6392,7 +5063,7 @@ fn voiding_waste_keeps_the_waste_screen() {
 #[test]
 fn ff_freshness_starts_the_sell_by_countdown_at_checkout() {
     use janus_pos_core::store::{StockLevel, TxnPurpose};
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     open_menu_screen(&mut s, 1, "ff_fresh");
     assert_eq!(reg(&s, 1).purpose, TxnPurpose::FfMake);
@@ -6463,7 +5134,7 @@ fn ff_freshness_starts_the_sell_by_countdown_at_checkout() {
 #[test]
 fn expired_batches_are_cleared_by_waste_first() {
     use janus_pos_core::store::StockLevel;
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     // 起動時の在庫はチキン 10 分で切れる。肉まん（18 分）はまだ期限内
     advance(&mut s, 10 * 60_000);
@@ -6507,7 +5178,7 @@ fn expired_batches_are_cleared_by_waste_first() {
 #[test]
 fn sell_by_flag_opens_waste_with_the_expired_ff() {
     use janus_pos_core::store::{MenuScreen, StockLevel, TxnPurpose};
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     // 起動時の在庫はチキン 10 分で切れる。肉まん（18 分）はまだ期限内
     advance(&mut s, 10 * 60_000);
@@ -6560,14 +5231,14 @@ fn sell_by_flag_opens_waste_with_the_expired_ff() {
 #[test]
 fn store_menu_is_exempt_from_idle_timeout() {
     use janus_pos_core::store::IDLE_REVERT_MS;
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     login(&mut s, 1);
     open_menu_screen(&mut s, 1, "waste");
     scan(&mut s, 1, "counter", BREAD);
     assert!(reg(&s, 1).idle_revert_in.is_none());
     advance(&mut s, IDLE_REVERT_MS * 2);
     let v = reg(&s, 1);
-    assert_eq!(v.mode, Mode::StaffOperated);
+    assert_eq!(v.counter.state, StaffState::Ready);
     assert!(v.menu.is_some());
     assert_eq!(v.counter.lines.len(), 1);
     assert!(v.idle_revert_in.is_none());
@@ -6588,7 +5259,7 @@ fn store_menu_is_exempt_from_idle_timeout() {
 #[test]
 fn ff_sell_by_is_spread_per_item() {
     use janus_pos_core::store::StockLevel;
-    let mut s = Store::new(1, 1, 1);
+    let mut s = Store::new(1, 1, 0, 1);
     // ポテト 4 分・チキン 10 分・肉まん 18 分・こんにゃく 28 分
     advance(&mut s, 4 * 60_000);
     assert_eq!(ff_level(&s, "FF04"), StockLevel::Out);
@@ -6609,7 +5280,7 @@ fn ff_sell_by_is_spread_per_item() {
 /// 仕様 13.1：釣銭調整で両替の手順をレシートに出す。手順どおりに受け渡すと、どのレジの在高も目安の範囲に戻る
 #[test]
 fn exchange_plan_evens_out_registers() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 2, 0, 1);
     let print = json!({"type":"print_exchange_plan","register":1});
     assert!(
         run(&mut s, print.clone()).is_err(),
@@ -6704,7 +5375,7 @@ fn inserted(plan: &janus_pos_core::exchange_plan::ExchangePlan, id: u8) -> u32 {
 /// 仕様 13.1：用意できない棒金を指定すると、その棒金を使わない段取りを出し直す
 #[test]
 fn exchange_plan_without_a_rod() {
-    let mut s = Store::new(1, 2, 1);
+    let mut s = Store::new(1, 2, 0, 1);
     login(&mut s, 1);
     open_staff_menu(&mut s, 1);
     ok(&mut s, json!({"type":"print_exchange_plan","register":1}));
@@ -6732,12 +5403,397 @@ fn exchange_plan_without_a_rod() {
 #[test]
 fn exchange_plan_starts_at_the_opener() {
     for r in [1u8, 2] {
-        let mut s = Store::new(1, 2, 1);
+        let mut s = Store::new(1, 2, 0, 1);
         login(&mut s, r);
         open_staff_menu(&mut s, r);
         ok(&mut s, json!({"type":"print_exchange_plan","register":r}));
         let printed = s.snapshot().exchange_plan.unwrap();
         assert_eq!(printed.plan.visits[0].register, r, "{:?}", printed.plan);
         assert!(printed.plan.loose().is_empty(), "{:?}", printed.plan);
+    }
+}
+
+fn badge(s: &mut Store, r: u8) {
+    ok(
+        s,
+        json!({"type":"scan","register":r,"side":"counter","code":"ST001"}),
+    );
+}
+
+fn kinds(s: &Store) -> Vec<RegisterKind> {
+    s.snapshot().registers.iter().map(|r| r.kind).collect()
+}
+
+const NORMAL: [RegisterKind; 2] = [RegisterKind::Attended, RegisterKind::SelfService];
+const SWAPPED: [RegisterKind; 2] = [RegisterKind::SelfService, RegisterKind::Attended];
+
+/// 仕様 4.1：ふだんの役割は固定で、ログイン・ログアウトでもスタッフバーコードを読んだだけでも変わらない
+#[test]
+fn register_roles_stay_fixed_in_normal_operation() {
+    let mut s = Store::new(1, 1, 1, 3);
+    login(&mut s, 1);
+    assert_eq!(kinds(&s), NORMAL);
+    ok(&mut s, json!({"type":"logout","register":1}));
+    assert_eq!(kinds(&s), NORMAL);
+    let swap = json!({"type":"swap_roles","register":2,"with":1});
+    assert!(
+        run(&mut s, swap).is_err(),
+        "スタッフバーコードを読むまで交代できない"
+    );
+    badge(&mut s, 2);
+    assert!(reg(&s, 2).swap_ask);
+    assert_eq!(reg(&s, 2).counter.state, StaffState::Absent);
+    ok(&mut s, json!({"type":"cancel_swap","register":2}));
+    assert!(!reg(&s, 2).swap_ask);
+    badge(&mut s, 2);
+    advance(&mut s, janus_pos_core::store::SWAP_ASK_MS + 100);
+    assert!(!reg(&s, 2).swap_ask, "答えがなければ取りやめる");
+    badge(&mut s, 2);
+    scan(&mut s, 2, "floor", BREAD);
+    advance(&mut s, 100);
+    assert!(!reg(&s, 2).swap_ask, "お客様が使い始めたら取りやめる");
+    let again = json!({"type":"scan","register":2,"side":"counter","code":"ST001"});
+    assert!(run(&mut s, again).is_err(), "お買い物の途中は尋ねない");
+    assert_eq!(kinds(&s), NORMAL);
+}
+
+/// 仕様 4.6：有人レジのトラブルのとき、セルフレジと役割を交代する。途中の取引は中止し、現金は代わりのレジで扱う
+#[test]
+fn a_self_register_takes_over_when_the_attended_register_fails() {
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", BREAD);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"confirm_point_card","register":1,"side":"counter"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"insert_cash","register":1,"denomination":100,"count":1}),
+    );
+    badge(&mut s, 2);
+    ok(&mut s, json!({"type":"swap_roles","register":2,"with":1}));
+    assert_eq!(kinds(&s), SWAPPED);
+    let old = reg(&s, 1);
+    assert!(old.counter.lines.is_empty());
+    assert_eq!(old.counter.state, StaffState::Absent);
+    assert_eq!(old.outlet, 100, "預かっていた現金は返す");
+    assert_eq!(reg(&s, 2).counter.state, StaffState::Ready);
+    ok(&mut s, json!({"type":"take_outlet","register":1}));
+
+    let before = reg(&s, 2).counter.drawer_total;
+    scan(&mut s, 2, "counter", BREAD);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"counter"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"confirm_point_card","register":2,"side":"counter"}),
+    );
+    pay_cash(&mut s, 2);
+    assert_eq!(reg(&s, 2).counter.drawer_total, before + 160);
+    assert!(
+        run(
+            &mut s,
+            json!({"type":"insert_cash","register":1,"denomination":100,"count":1})
+        )
+        .is_err(),
+        "セルフレジになったレジ1は現金を受け取らない"
+    );
+    same_after_reload(&s);
+
+    badge(&mut s, 1);
+    ok(&mut s, json!({"type":"swap_roles","register":1,"with":2}));
+    assert_eq!(kinds(&s), NORMAL, "直ったら同じ手順で戻す");
+}
+
+/// 仕様 4.6：台数の多い店では、スタッフバーコードを読んだセルフレジが、選んだ有人レジの代わりになる
+#[test]
+fn staff_choose_which_registers_swap_in_a_larger_store() {
+    use RegisterKind::{Attended, SelfService};
+    let mut s = Store::new(1, 2, 3, 1);
+    assert_eq!(
+        kinds(&s),
+        [Attended, Attended, SelfService, SelfService, SelfService]
+    );
+    badge(&mut s, 4);
+    let not_attended = json!({"type":"swap_roles","register":4,"with":3});
+    assert!(run(&mut s, not_attended).is_err());
+    ok(&mut s, json!({"type":"swap_roles","register":4,"with":2}));
+    assert_eq!(
+        kinds(&s),
+        [Attended, SelfService, SelfService, Attended, SelfService],
+        "選んだ二台だけが入れ替わる"
+    );
+    assert_eq!(reg(&s, 4).counter.state, StaffState::Ready);
+}
+
+/// 仕様 4.2：有人レジはスタッフがログインしてから商品を登録する。売り場側では商品を登録しない
+#[test]
+fn attended_register_sells_only_with_staff() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let at = |side: &str, code: &str| json!({"type":"scan","register":1,"side":side,"code":code});
+    assert!(run(&mut s, at("counter", BREAD))
+        .unwrap_err()
+        .contains("スタッフバーコード"));
+    assert!(run(&mut s, at("floor", BREAD))
+        .unwrap_err()
+        .contains("呼び鈴"));
+    login(&mut s, 1);
+    advance(&mut s, 1_000);
+    let e = run(&mut s, at("floor", BREAD)).unwrap_err();
+    assert!(e.contains("商品の登録はスタッフが承ります"), "{e}");
+    assert!(reg(&s, 1).counter.lines.is_empty());
+    scan(&mut s, 1, "counter", BREAD);
+    assert_eq!(reg(&s, 1).counter.lines.len(), 1);
+}
+
+/// 仕様 4.4：スタッフの手が要る商品は、セルフレジで読み取った時点で有人レジを案内し、登録も呼び出しもしない
+#[test]
+fn self_register_refuses_staff_goods_at_the_first_scan() {
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
+    let card = janus_pos_core::catalog::TRADING_CARD;
+    for code in [
+        BEER, TOBACCO, LIGHTER, PARCEL, RECEIVE, BILL, STAMP, TICKET, card,
+    ] {
+        let e = run(
+            &mut s,
+            json!({"type":"scan","register":2,"side":"floor","code":code}),
+        )
+        .unwrap_err();
+        assert!(e.contains("は有人レジで承ります\n"), "{code}: {e}");
+    }
+    let e = run(
+        &mut s,
+        json!({"type":"register_ff","register":2,"side":"floor","code":"FF01","qty":1}),
+    )
+    .unwrap_err();
+    assert!(e.contains("有人レジ"), "{e}");
+    let v = reg(&s, 2);
+    assert_eq!(v.floor.lines.len(), 1);
+    assert!(open_calls(&s, 2).is_empty());
+    scan(&mut s, 2, "floor", TEA);
+    assert_eq!(reg(&s, 2).floor.lines.len(), 2, "続けて買い物ができる");
+}
+
+/// 仕様 14.4：設定でセルフレジに足した FF は、お客様がお渡しの照合なしで買える。欠品の予約注文は受け付けない
+#[test]
+fn the_owner_can_open_ff_to_the_self_register() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let out = |s: &Store| {
+        let v = serde_json::to_value(s.snapshot().ff_stock).unwrap();
+        let ff = v.as_array().unwrap().iter().find(|f| f["code"] == "FF01");
+        ff.unwrap()["level"] == "out"
+    };
+    let set = |pw: &str, on: bool| json!({"type":"set_self_ff","owner_id":"000","password":pw,"tab":"fried","on":on});
+    let buy = |force: bool| json!({"type":"register_ff","register":2,"side":"floor","code":"FF01","qty":1,"force":force});
+    assert!(run(&mut s, buy(false)).is_err(), "初期値では扱わない");
+    assert!(run(&mut s, set("1111", true)).is_err(), "オーナーだけ");
+    ok(&mut s, set("9999", true));
+    while !out(&s) {
+        ok(&mut s, buy(false));
+    }
+    let e = run(&mut s, buy(true)).unwrap_err();
+    assert!(e.contains("売り切れ"), "{e}");
+    let v = reg(&s, 2);
+    assert_eq!(v.floor.lines.len(), 1);
+    assert!(open_calls(&s, 2).is_empty());
+    let line = v.floor.lines[0].id;
+    ok(
+        &mut s,
+        json!({"type":"remove_line","register":2,"side":"floor","line_id":line}),
+    );
+    assert!(!out(&s), "取り消すと在庫に戻る");
+    ok(&mut s, buy(false));
+    let mut s = same_after_reload(&s);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"floor"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"back_to_registering","register":2,"side":"floor"}),
+    );
+    ok(&mut s, set("9999", false));
+    assert!(run(&mut s, buy(false)).is_err());
+}
+
+fn sell_tobacco_at_self(s: &mut Store) {
+    ok(
+        s,
+        json!({"type":"set_self_tobacco","owner_id":"000","password":"9999","on":true}),
+    );
+}
+
+/// 仕様 9：設定で「扱う」にしたたばこは、セルフレジでお客様がマイナンバーカードをかざすと買える
+#[test]
+fn tobacco_at_the_self_register_needs_a_my_number_card() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let tobacco = json!({"type":"scan","register":2,"side":"floor","code":TOBACCO});
+    assert!(run(&mut s, tobacco.clone()).is_err(), "初期値では扱わない");
+    sell_tobacco_at_self(&mut s);
+    ok(&mut s, tobacco);
+    for code in [BEER, LIGHTER] {
+        let e = run(
+            &mut s,
+            json!({"type":"scan","register":2,"side":"floor","code":code}),
+        );
+        assert!(e.is_err(), "ほかの年確商品は扱わない");
+    }
+    assert!(run(&mut s, my_number(2, 35)).is_err(), "お会計の案内の前");
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"floor"}),
+    );
+    let mut s = same_after_reload(&s);
+    let credit = json!({"type":"select_payment","register":2,"side":"floor","method":"credit"});
+    let tap = json!({"type":"tap_emoney","register":2,"method":"credit"});
+    assert!(reg(&s, 2).counter.id_pending);
+    assert!(run(&mut s, tap.clone()).is_err(), "確認の前には払えない");
+    ok(&mut s, my_number(2, 35));
+    let v = reg(&s, 2);
+    assert!(!v.counter.id_pending && v.counter.passed.is_none());
+    assert!(open_calls(&s, 2).is_empty(), "スタッフは呼ばない");
+    ok(&mut s, credit);
+    ok(&mut s, tap);
+    assert!(reg(&s, 2).last_receipt.is_some());
+}
+
+/// 仕様 9：年齢に届かなければ、たばこだけをお会計から外す。案内は閉じるか、しばらくたつと消える
+#[test]
+fn tobacco_is_removed_when_the_customer_is_too_young() {
+    let mut s = Store::new(1, 1, 1, 1);
+    sell_tobacco_at_self(&mut s);
+    let checkout = json!({"type":"checkout","register":2,"side":"floor"});
+    scan(&mut s, 2, "floor", BREAD);
+    scan(&mut s, 2, "floor", TOBACCO);
+    ok(&mut s, checkout.clone());
+    ok(&mut s, my_number(2, 19));
+    let v = reg(&s, 2);
+    assert_eq!(v.floor.lines.len(), 1);
+    assert_eq!(v.counter.confiscated.len(), 1);
+    assert_eq!(v.floor.phase, Phase::Paying, "残りの商品はそのまま払える");
+    ok(&mut s, json!({"type":"dismiss_confiscated","register":2}));
+    assert!(reg(&s, 2).counter.confiscated.is_empty());
+    ok(&mut s, json!({"type":"void_transaction","register":2}));
+
+    scan(&mut s, 2, "floor", TOBACCO);
+    ok(&mut s, checkout);
+    ok(&mut s, my_number(2, 19));
+    assert_eq!(reg(&s, 2).counter.confiscated.len(), 1);
+    advance(&mut s, janus_pos_core::store::SELF_AGE_NOTE_MS + 100);
+    let v = reg(&s, 2);
+    assert!(v.counter.confiscated.is_empty() && v.floor.lines.is_empty());
+}
+
+/// 仕様 4.4：セルフレジは現金を扱わない
+#[test]
+fn self_register_takes_no_cash() {
+    let mut s = Store::new(1, 1, 1, 1);
+    let before = reg(&s, 2).counter.drawer_total;
+    to_self_payment(&mut s, BREAD);
+    assert!(run(
+        &mut s,
+        json!({"type":"select_payment","register":2,"side":"floor","method":"cash"})
+    )
+    .is_err());
+    assert!(run(
+        &mut s,
+        json!({"type":"insert_cash","register":2,"denomination":1000,"count":1})
+    )
+    .is_err());
+    let v = reg(&s, 2);
+    assert_eq!(v.floor.inserted, 0);
+    assert_eq!(v.counter.drawer_total, before, "自動釣銭機は使わない");
+}
+
+fn to_self_payment(s: &mut Store, code: &str) {
+    scan(s, 2, "floor", code);
+    ok(s, json!({"type":"checkout","register":2,"side":"floor"}));
+    if reg(s, 2).floor.point_pending {
+        ok(
+            s,
+            json!({"type":"confirm_point_card","register":2,"side":"floor"}),
+        );
+    }
+}
+
+/// 仕様 6.7：セルフレジの残高不足は、ほかの決済を選び直す。現金の併用もチャージもできない
+#[test]
+fn emoney_short_at_the_self_register_leads_to_another_method() {
+    let mut s = Store::new(1, 1, 1, 1);
+    for _ in 0..7 {
+        scan(&mut s, 2, "floor", BREAD);
+    }
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":2,"side":"floor"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"confirm_point_card","register":2,"side":"floor"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"select_payment","register":2,"side":"floor","method":"emoney"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"tap_emoney","register":2,"method":"emoney"}),
+    );
+    assert_eq!(reg(&s, 2).emoney_short, Some(1_000));
+    for choice in ["cash", "charge"] {
+        assert!(run(
+            &mut s,
+            json!({"type":"resolve_emoney_short","register":2,"side":"floor","choice":choice})
+        )
+        .is_err());
+    }
+    ok(
+        &mut s,
+        json!({"type":"resolve_emoney_short","register":2,"side":"floor","choice":"cancel"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"select_payment","register":2,"side":"floor","method":"credit"}),
+    );
+    ok(
+        &mut s,
+        json!({"type":"tap_emoney","register":2,"method":"credit"}),
+    );
+    assert_eq!(emoney_balance(&s), 1_000);
+    assert_eq!(reg(&s, 2).last_receipt.unwrap().total, 1_120);
+    assert!(open_calls(&s, 2).is_empty(), "スタッフは呼ばない");
+}
+
+/// 仕様 11.1：セルフレジの呼び鈴は、「対応しました」かスタッフバーコードで止める。取引はお客様のまま
+#[test]
+fn self_register_calls_are_answered_without_taking_over() {
+    let mut s = Store::new(1, 1, 1, 1);
+    scan(&mut s, 2, "floor", BREAD);
+    let answer = json!({"type":"answer_call","register":2});
+    assert!(
+        run(&mut s, answer.clone()).is_err(),
+        "呼ばれていなければ対応できない"
+    );
+    for how in [
+        answer,
+        json!({"type":"scan","register":2,"side":"counter","code":"ST001"}),
+    ] {
+        ok(&mut s, json!({"type":"call_staff","register":2}));
+        ok(&mut s, json!({"type":"release_call","register":2}));
+        assert_eq!(open_calls(&s, 2), vec![CallKind::CustomerHelp]);
+        ok(&mut s, how);
+        assert!(open_calls(&s, 2).is_empty());
+        let v = reg(&s, 2);
+        assert_eq!(v.counter.state, StaffState::Absent);
+        assert_eq!(v.floor.lines.len(), 1);
+        assert_eq!(v.active_side, Some(Side::Floor));
     }
 }

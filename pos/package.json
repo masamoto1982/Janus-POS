@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "license": "MIT",
-  "description": "Janus POS - コンビニ向けセミセルフ POS レジのシミュレーター",
+  "description": "Janus POS - コンビニ向け POS レジ（有人レジとセルフレジ）のシミュレーター",
   "type": "module",
   "scripts": {
     "build:wasm": "bash ./scripts/rebuild-wasm.sh",

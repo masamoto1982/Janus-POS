@@ -161,7 +161,7 @@ button { touch-action: manipulation; }
 .screen-items:has(> .ff-tabs) { gap: 0; padding-top: 0; padding-bottom: 0; justify-content: space-evenly; }
 .screen-items > .ff-tabs { margin-top: 0; }
 .screen-items:has(> .ff-tabs) > .ff-page { flex: none; }
-/* テキストは五段階（:root の --text-*）：特大（第一待ち受けの稼働モード・休止中・呼び出しの用件）／強調（数字・残高不足）／大（案内の一行目・入力欄）／小（案内の二行目・本文・ボタン）／極小（小ボタン・ラベル・添え字）
+/* テキストは五段階（:root の --text-*）：特大（第一待ち受けのレジの種類・休止中・呼び出しの用件）／強調（数字・残高不足）／大（案内の一行目・入力欄）／小（案内の二行目・本文・ボタン）／極小（小ボタン・ラベル・添え字）
    大テキストは必ず小テキストより上に、4px 空けて置く（web の msg()） */
 .screen { --muted: var(--msg-weak); }
 .screen .big { color: var(--msg-strong); font-size: var(--text-lg); font-weight: 700; line-height: 1.35; margin-bottom: 0; }
@@ -179,14 +179,12 @@ button { touch-action: manipulation; }
 /* タブは白銀比のボタンを上下に二分割した形（user 2026-11-17）：FF のタブは特大の白銀比ボタンの上半分（幅 特大×√2・高さ 特大÷2、縦横比 1:2√2）。
    モバイルの画面切り替えタブも同じ形を横に並べたもの。五つを帯の中央に並べ、入らない狭い画面では縦横比を保って縮む */
 .ff-tabs button.tab { flex: none; width: min(var(--btn-xl-w), calc((100% - 4 * var(--gap)) / 5)); height: auto; aspect-ratio: calc(2 * var(--silver)); }
-/* セルフ操作モードで「FF」から開いた FF タブ：最下段の上に一段（四段目）を設け、「金券」「たばこ」「その他」を中央に並べる（すべて小ボタン、user 2026-11-20）。
+/* 四段目：最下段の上に一段を設け、有人レジは「FF」「金券」「その他」を、セルフレジは有人レジの案内を中央に置く。
    この段には明細を出さない。高さはヘッダーと同じ（最下段＝ヘッダー＋帯なので、ヘッダーとそろうと美しい、user）。
    開いているあいだは五段構成になり、濃淡が交互になるよう ヘッダー（淡）・帯（濃）・登録画面（淡）・この段（濃）・最下段（淡）と塗り分ける */
 .ff-open-foot { flex: none; display: flex; justify-content: center; align-items: center; gap: var(--gap); height: var(--head-h); padding: 0 var(--s11, 8px);
   background: var(--tier-deep); border-top: var(--s17, 1px) solid var(--border); }
 .screen:has(.ff-open-foot) .screen-items { background: var(--screen-bg); }
-/* FF・金券・たばこの呼び出し中にふだんの四段目・五段目へ戻したあいだは、両方の段を呼び出し中の最下段と同じ黄で点滅させる（user 2026-12-07） */
-.screen.nav-calling .ff-open-foot, .screen.nav-calling .screen-items { background: color-mix(in oklch, var(--call-soft) calc(var(--blink-on) * 100%), var(--alert-bg)); }
 /* 幅は law.ts の fitText が文字＋余白＋枠で決める（一文字差は同じ幅）。角の丸みも fitText が高さ÷4 にする（user 2026-11-26） */
 .screen .ff-open-foot button { box-sizing: border-box; height: var(--btn-md-h); padding: 0 var(--s15, 2px); font-size: var(--text-sm); line-height: 1; border-radius: var(--shape-soft); }
 /* FF の単品の群が主役で段の中央。ページ送りの「<」「>」は向きのある脇役で、隠れたページがある側の縁（レイアウトの法則）。
@@ -273,8 +271,8 @@ button {
 /* レジ画面の中のボタンは、大きさを指定していなければ極小ボタンの白銀比の 2 倍（user 2026-11-17）。
    行の高さは文字の高さそのもの・上下の余白なし。大きさを決めている規則（クラス付き）が優先する。
    入力フォーム（数字を打つ欄）はボタンではないので除く */
-:where(.screen) button:where(:not(.pad-field, .birth-field, .ffv-input)) { box-sizing: border-box; width: calc(var(--btn-sm-w) * 2); height: var(--btn-sm-h); padding: 0 var(--s15, 2px); line-height: 1; }
-:where(.screen) button:where(.pad-field, .birth-field, .ffv-input) { line-height: 1; }
+:where(.screen) button:where(:not(.pad-field, .ffv-input)) { box-sizing: border-box; width: calc(var(--btn-sm-w) * 2); height: var(--btn-sm-h); padding: 0 var(--s15, 2px); line-height: 1; }
+:where(.screen) button:where(.pad-field, .ffv-input) { line-height: 1; }
 /* 入力フォーム・セレクタの大きさはボタンと同じ理屈（user 2026-11-20、law.ts fitForms）：高さはボタンの四段から選び、
    文字＝高さ÷2、幅＝文字（いちばん長く打ったときの見本 data-fit か入力例）＋左右の余白 高さ÷4＋枠、一文字差は同じ幅。
    ここで決めるのは高さの段だけ。指定がなければ小（W/16） */
@@ -422,7 +420,7 @@ details summary h3 { display: inline; }
    幅は中身に合わせて白銀比の 1・2・3 倍から law.ts fitText が選ぶ（ここの 3 倍は計る前の仮の幅） */
 .guide-btn, .screen button.seg, .screen .method-row button, .screen .method-list .seg { box-sizing: border-box; width: calc(var(--btn-md-w, 34px) * 3); height: var(--btn-md-h, 24px); padding: 0 var(--s15, 2px); font-size: var(--text-sm); border-radius: var(--shape-pill); white-space: nowrap; }
 .welcome .guide { margin-top: var(--s11, 8px); font-weight: 700; }
-.staff-operated-welcome .mirror-only { pointer-events: none; cursor: default; }
+.attended-welcome .mirror-only { pointer-events: none; cursor: default; }
 .big { font-weight: 700; }
 .mirror { margin-top: 18px; }
 .card { border-radius: 10px; padding: 12px; margin: 8px 0; text-align: center; }
@@ -432,11 +430,11 @@ details summary h3 { display: inline; }
 .point-service { display: flex; flex-direction: column; align-items: center; gap: var(--s13, 4px); min-width: var(--s4, 96px); padding: var(--s11, 8px) var(--s10, 12px); font-size: var(--text-sm); }
 .point-service .icon { font-size: var(--text-num); line-height: 1; }
 .point-choices button { flex: 0 1 auto; min-width: 0; font-size: var(--text-sm); }
-.confirm button:not(.tag):not(.seg):not(.pad-field):not(.back-btn):not(.skip) { box-sizing: border-box; width: calc(var(--btn-w) * 2); max-width: 100%; height: var(--btn-h); padding: 0 var(--s15, 2px); }
+:is(.confirm, .call-screen) button:not(.tag):not(.seg):not(.pad-field):not(.back-btn):not(.skip) { box-sizing: border-box; width: calc(var(--btn-w) * 2); max-width: 100%; height: var(--btn-h); padding: 0 var(--s15, 2px); }
 .method-row { flex-wrap: wrap; justify-content: center; gap: var(--gap); }
 /* 支払方法は文字なりの幅をやめて、いちばん長い「クレジットカード」が入る幅（強い角丸のボタンの大きさは .guide-btn の規則）（user 2026-11-17）。対になる売り場側の一覧も同じ */
 
-/* 売り場側の支払方法一覧（スタッフ操作モード、表示のみ）はレジカウンター側の支払方法ボタンと同じ大きさ（user 2026-11-12） */
+/* 売り場側の支払方法一覧（有人レジ、表示のみ）はレジカウンター側の支払方法ボタンと同じ大きさ（user 2026-11-12） */
 .method-list .seg { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
 /* フラグ＝取引の阻害因子。行を警告色に染め、フラグは別画面を呼び出す部品なので小さな消極ボタン
    （操作できる側では青枠・青文字、背景なし）。確認や入力を終えると行の色ごと外れる。
@@ -590,10 +588,6 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .item-name { font-weight: 600; font-size: var(--text-sm); }
 .item-sub { font-size: var(--text-sm); color: var(--muted); }
 .item-sub b { color: var(--warn); font-weight: 600; }
-@keyframes item-call-blink { 50% { border-color: var(--border); color: var(--ink); } }
-.item.call-blink { border: 2px solid var(--call); color: var(--call); animation: item-call-blink 1s steps(1) infinite; }
-.item.call-blink .item-name, .item.call-blink .item-sub, .item.call-blink .item-sub b { color: inherit; }
-@media (prefers-reduced-motion: reduce) { .item.call-blink { animation: none; } }
 .item.staff { background: var(--staff-bg); color: var(--staff-ink); border-color: var(--border); }
 .item.staff .item-sub { color: var(--grey-2); }
 .item.coupon { background: var(--danger-bg); color: var(--danger); }
@@ -637,7 +631,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .screen .call-reason, .screen .point-service .icon { filter: grayscale(1); }
 /* ボタン操作で出すガイダンス（案内ボタン・支払方法の選択）は青文字（濃いグレーを青のランプで青にする） */
 .screen p.guide { filter: url(#ramp); }
-/* 操作できない画面（セルフ操作モードのレジカウンター側）の案内は青にせず、操作できない部品と同じグレー */
+/* 操作できない画面（セルフレジのレジカウンター側）の案内は青にせず、操作できない部品と同じグレー */
 .screen p.guide.off { filter: grayscale(1); color: var(--off-ink); }
 .screen.inactive [data-region] button, .screen.inactive [data-region] input,
 .screen.inactive [data-region] select, .screen.inactive [data-region] summary {
@@ -659,10 +653,10 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .parcel-fields { display: flex; flex-wrap: wrap; gap: var(--s11, 8px) var(--s9, 16px); justify-content: center; }
 .parcel-fields label { display: flex; align-items: center; gap: var(--s11, 8px); font-size: var(--text-sm); }
 .points-amount { align-items: center; }
-/* 案内画面の入力フォーム（宅配便の長さ・重さ・郵便番号、年確の生年月日、チケット枚数・ポイント数・取り消す枚数）は
+/* 案内画面の入力フォーム（宅配便の長さ・重さ・郵便番号、チケット枚数・ポイント数・取り消す枚数）は
    打ち込む数字が大テキストなので高さは大（W/11.3＝大テキストの 2 倍、user 2026-11-20）。幅は law.ts fitForms */
-.screen :is(.parcel-fields, .parcel-entry, .id-entry) button.pad-field { height: var(--btn-h); }
-.parcel-entry p, .parcel-ask p, .parcel-wait p { margin: 0; }
+.screen :is(.parcel-fields, .parcel-entry) button.pad-field { height: var(--btn-h); }
+.parcel-entry p, .parcel-ask p { margin: 0; }
 .parcel-no { margin-right: var(--s11, 8px); }
 .parcel-fee { margin-left: var(--s11, 8px); }
 .collect-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s11, 8px); min-width: min(var(--s0, 370px), 100%); }
@@ -725,7 +719,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .money-io-boxes { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .money-io-floor { grid-column: 2; min-width: 0; }
 .money-io-floor > *, .money-io-boxes > * { min-width: 0; }
-/* 稼働モード表示は背景も枠線もない、ただのテキスト（濃い背景・白文字は FF 単品ボタンと紛れるため） */
+/* レジの種類表示は背景も枠線もない、ただのテキスト（濃い背景・白文字は FF 単品ボタンと紛れるため） */
 .mode-title { display: inline-flex; align-items: center; height: var(--s8, 24px); font-size: var(--text-sm); font-weight: 700; line-height: 1; white-space: nowrap; color: var(--msg-strong); }
 .money-io .inlet, .money-io .outlet, .money-io .terminal {
   height: 40px; padding: 0 12px; border: var(--frame-w) solid var(--msg-strong); border-radius: 0;
@@ -768,9 +762,9 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 }
 .money-io .outlet.blink b { color: var(--accent); animation: io-blink 1s steps(1) infinite; }
 
-/* スタッフ操作モードの売り場側の最下段＝サイネージ（販促の告知・公共性の情報）。押せる部品は置かない */
+/* 有人レジの売り場側の最下段＝サイネージ（販促の告知・公共性の情報）。押せる部品は置かない */
 .signage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-/* 第一待ち受け：三段目いっぱいに稼働モードを特大の文字で（有人レジ／セルフレジ） */
+/* 第一待ち受け：三段目いっぱいにレジの種類を特大の文字で（有人レジ／セルフレジ） */
 .first-welcome { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 var(--s9, 16px); text-align: center; }
 .first-welcome:has(> .mode-sub) { flex-direction: column; gap: var(--s13, 4px); }
 .first-welcome .mode-sub { color: var(--msg-weak); font-size: var(--text-sm); font-weight: 400; line-height: 1.35; }
@@ -790,14 +784,9 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .screen .screen-items:has(> .call-row.call-wait), .screen.sos .screen-items:has(> .call-row.calling) { height: calc(var(--head-h) * 2 + var(--band-h)); }
 .screen.sos .screen-items:has(> .call-row.calling) { background: color-mix(in oklch, var(--sos-head) calc(var(--blink-on) * 100%), var(--tier-deep)); }
 .screen.sos .call-row.calling :is(.big, p.small) { color: color-mix(in oklch, var(--sos-head-ink) calc(var(--blink-on) * 100%), var(--msg-strong)); }
-/* セルフ操作モードの最下段：ボタン群の上に「カウンター内の商品はスタッフが対応いたします（一部商品除く）」を添え、案内とボタン群をまとめて縦の中央に置く（user 2026-11-16） */
-.screen-items:has(> .call-note) { justify-content: center; }
-.screen-items:has(> .call-note) > .call-row { flex: none; }
+/* セルフレジの四段目の案内「カウンター内の商品は有人レジでお取り扱いいたします」 */
 .call-note { margin: 0; color: var(--msg-strong); font-size: var(--text-sm); line-height: 1.35; text-align: center; white-space: nowrap; overflow: hidden; }
 .call-note > span { display: inline-block; }
-/* 売り場側に開示した FF タブがあるときは、添え書きをサイネージと同じ間隔で切り替える。切り替わりはふわっと出す */
-.call-note.rotating { animation: note-in 0.4s ease-out; }
-@keyframes note-in { from { opacity: 0; } to { opacity: 1; } }
 /* 一行に入りきらない添え書きは電光掲示板のように流す（文字は縮めない、user 2026-11-20）：
    文頭で止まって読ませ、文末まで流し、文末で止まる。一巡はサイネージの切り替えと同じ 8 秒 */
 .call-note.marquee { text-align: left; }
@@ -862,7 +851,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .screen { --tier-deep: var(--off-bg);
   /* レジ画面ヘッダーの背景は普段は無色（段の色）。呼び出し中は黄、エマージェンシー中は赤で点滅する */
   --head-bg: transparent; }
-.scan-welcome, .staff-operated-welcome { position: relative; margin: calc(-1 * var(--s11, 8px)) calc(-1 * var(--s10, 12px)); min-height: calc(100% + var(--s9, 16px)); padding: var(--s11, 8px) var(--s10, 12px); }
+.scan-welcome, .attended-welcome { position: relative; margin: calc(-1 * var(--s11, 8px)) calc(-1 * var(--s10, 12px)); min-height: calc(100% + var(--s9, 16px)); padding: var(--s11, 8px) var(--s10, 12px); }
 .hover-tip { position: fixed; z-index: 50; max-width: 260px; padding: 6px 10px; border-radius: 8px; background: var(--grey-4); color: var(--white); font-size: var(--text-sm); font-weight: 500; line-height: 1.5; pointer-events: none; }
 .hover-tip[hidden] { display: none; }
 
@@ -901,6 +890,8 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 /* モバイルモードでは一つの面だけを出してタブで切り替える。デスクトップは常に二つの面を並べる（user 2026-11-20） */
 @media (max-width: 760px) {
   .register h2 { flex-wrap: wrap; row-gap: 4px; margin-bottom: 4px; }
+  /* レジの種類とスタッフのセレクタを一行に収める（幅は law.ts が文字から決めて直書きするので、ここで上書きする。閉じた表示は番号まで見えればよい） */
+  .login-sel select { width: 100px !important; }
   /* 無操作の残り時間は見出しの下の一行に回す（レジ番号・スタッフのセレクタの行を崩さない） */
   .register h2 > [data-region^="mode-"] { order: 1; flex-basis: 100%; font-size: var(--text-sm); line-height: 1.4; }
   .swipe-tabs { display: flex; border-bottom: none; }
@@ -935,7 +926,6 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .bill-verify > p { margin: var(--s15, 2px) 0 0; }
 .bill-tick { text-align: center; width: var(--s6, 48px); }
 .bill-tick input { width: var(--s9, 18px); height: var(--s9, 18px); margin: 0; accent-color: var(--accent); cursor: pointer; }
-.bill-call { margin: 0; }
 .ffv-screen .lines.bill-table { table-layout: fixed; width: 100%; }
 .ffv-screen .lines.bill-table th, .ffv-screen .lines.bill-table td { text-align: center; }
 .bill-table th:nth-child(1), .bill-table th:nth-child(2) { width: 22%; }
@@ -974,7 +964,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
    左＝言語切り替え、中央＝呼び鈴（大きめ）、右＝電子マネー。ボタンはどちらも消極 */
 .screen-main:has(> .welcome-band) { display: flex; flex-direction: column; }
 .screen-main > .welcome-band { flex: none; position: static; margin-bottom: 0; }
-.welcome-band ~ :is(.scan-welcome, .staff-operated-welcome) { flex: 1 0 auto; min-height: 0; margin-top: 0; }
+.welcome-band ~ :is(.scan-welcome, .attended-welcome) { flex: 1 0 auto; min-height: 0; margin-top: 0; }
 /* 帯の中の位置はレイアウトの法則（law.ts）が決める。下の flex は法則を当てはめる前の仮の並び */
 /* 行は帯の上下の中央に置く（呼び鈴のない帯では行がボタンの高さだけになり、上に寄っていた） */
 .screen-main > .welcome-band { display: flex; flex-direction: column; justify-content: center; align-items: stretch; }
@@ -985,28 +975,24 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 /* 第二待ち受けの Language・電子マネーは主役が大・添え字が極小（user 2026-11-17）：二行の文字はボタンの高さ B から 大 B÷2√2・極小 B÷4√2 なので、高さを特大 W/8 にして主役＝大 W/22.6 */
 .welcome-band .band-row:has(> .msg) { height: var(--s6, 48px); }
 .welcome-band .mirror-only { pointer-events: none; cursor: default; }
-/* 言語切り替えは押した側だけを切り替えるので、表示のみの側（スタッフ操作モードの売り場側）でも押せる＝青 */
+/* 言語切り替えは押した側だけを切り替えるので、表示のみの側（有人レジの売り場側）でも押せる＝青 */
 .screen [data-region] .welcome-band .lang-btn:not(.mirror-only) { filter: url(#ramp); }
 .screen.inactive [data-region] .welcome-band .lang-btn:not(.mirror-only) { pointer-events: auto; }
 /* 呼び鈴は待ち受けでは帯の中央に大きめに出し、商品登録が始まるとヘッダーに戻る */
 .welcome-band .bell-btn { width: var(--s6, 48px); height: var(--s6, 48px); }
 .screen:has(.welcome-band .bell-btn) .screen-head .bell-btn { display: none; }
 
-/* 稼働モードの背景色：スタッフ操作モード＝ピンク、セルフ操作モード＝ミント（グレー・青・黄と P/D/T 型でも区別できる淡い色）。
-   グラデーションは使わず段ごとに塗り分ける：一段目（ヘッダー）と三段目は薄く、二段目（帯）と四段目（FF・サイネージ）は濃いめ。
+/* 段の背景色：グラデーションは使わず段ごとに塗り分ける。一段目（ヘッダー）と三段目は薄く、二段目（帯）と四段目（FF・サイネージ）は濃いめ。
    呼び出し中のレジカウンター側画面は、エマージェンシーと同じやわらかい黄色を同じ塗り分けで */
-:root { --mode-staff-bg: var(--white); --mode-staff-deep: var(--grey-1);
-  --mode-self-bg: var(--white); --mode-self-deep: var(--grey-1); --alert-deep: var(--orange-2); }
-:root .screen.mode-staff { --screen-bg: var(--mode-staff-bg); --tier-deep: var(--mode-staff-deep); }
-:root .screen.mode-self { --screen-bg: var(--mode-self-bg); --tier-deep: var(--mode-self-deep); }
+:root { --alert-deep: var(--orange-2); }
 /* 操作できる側（アクティブ側）の画面は肯定の緑（ミント。user 2026-11-20 に一度薄い青にしたが、縁の青のグラデーションが文字を沈めたので戻した）、操作できない側は否定の赤：一段目・三段目は淡（濃度1）、二段目（帯）と四段目（最下段）は薄（濃度2） */
 :root .screen.operable { --screen-bg: var(--green-1); --tier-deep: var(--green-2); }
 :root .screen:not(.operable) { --screen-bg: var(--red-1); --tier-deep: var(--red-2); }
-/* セルフ操作モードのレジカウンター側（操作できない側）は、赤だと呼び鈴が目立たないのでグレーアウトの段（グレーの淡・薄）にする */
-:root .counter-screen.mode-self:not(.operable, .calling) { --screen-bg: var(--grey-1); --tier-deep: var(--grey-2); }
+/* セルフレジのレジカウンター側（操作できない側）は、赤だと呼び鈴が目立たないのでグレーアウトの段（グレーの淡・薄）にする */
+:root .counter-screen.kind-self:not(.operable, .calling) { --screen-bg: var(--grey-1); --tier-deep: var(--grey-2); }
 /* 呼び出し中のレジカウンター側は黄の段が優先。段の色の規則を足すときは :not(.calling) で呼び出し中を外す（styles.test.ts で守る） */
 :root .counter-screen.calling { --screen-bg: var(--alert-bg); --tier-deep: var(--alert-deep); }
-/* 非常事態モード中は両画面ともモードの色（ピンク・ミント）もグレーアウトも出さず、黄の段にする。
+/* 非常事態モード中は両画面とも段の色（ピンク・ミント）もグレーアウトも出さず、黄の段にする。
    ヘッダー・最下段は消えているあいだもこの黄なので、黄と赤（--sos-head）で点滅する（user 2026-11-14） */
 /* 店舗メニュー・店舗処理モードのあいだは両画面とも、非常事態モードの段の塗り分けから点滅の赤（--sos-head）を除いた二色にする（user 2026-12-01）：
    ヘッダー・三段目は薄い黄、二段目・四段目は濃い黄（ヘッダーは薄い黄、user 2026-12-01 改め）。点滅はしない（Claude の判断：
@@ -1014,8 +1000,8 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
    呼び出しが重なればヘッダー・最下段は呼び出しの点滅が優先する */
 :root .screen.store.store.store { --screen-bg: var(--alert-bg); --tier-deep: var(--alert-deep); }
 :root .screen.sos.sos.sos { --screen-bg: var(--alert-bg); --tier-deep: var(--alert-deep); }
-/* 商品が登録された行を一瞬だけ染めるエフェクトも、濃いめの段と同じモードの色 */
-:root .screen:is(.mode-staff, .mode-self) { --flash: var(--tier-deep); }
+/* 商品が登録された行を一瞬だけ染めるエフェクトも、濃いめの段と同じ色 */
+:root .screen { --flash: var(--tier-deep); }
 
 /* レイアウトの法則（law.ts, user 2026-11-16）：[data-law] の子要素の位置・幅は applyLaw が決める。
    同じ種類が続けば群、群は中心か縁の近い方へ、最小間隔は --gap、入らなければ殻のように行を一つずつ満たして中央揃え、
@@ -1037,9 +1023,9 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .icon-btn:hover { color: var(--operable-blue); }
 /* Item・Wallet の品物は消極ボタン（弱い角丸、硬貨は円）：青の枠線・青の名前・背景なし。お金・カードの種類の淡い塗り（濃度1）は残す。
    スタッフのカードは積極（青の背景・白文字）。押せない品物（スタッフ不在のたばこ など）はグレーのまま */
-.item:not(.off, .call-blink) { border: var(--frame-w) solid var(--operable-blue); border-radius: var(--shape-soft); }
-.item:not(.off, .call-blink, .bill, .coin, .pay, .card, .coupon, .staff) { background: transparent; }
-.item:not(.off, .call-blink, .staff) .item-name { color: var(--operable-blue); }
+.item:not(.off) { border: var(--frame-w) solid var(--operable-blue); border-radius: var(--shape-soft); }
+.item:not(.off, .bill, .coin, .pay, .card, .coupon, .staff) { background: transparent; }
+.item:not(.off, .staff) .item-name { color: var(--operable-blue); }
 .item.coin:not(.off) { border-radius: var(--shape-round); }
 .item.staff:not(.off) { background: var(--operable-blue); color: var(--white); }
 
@@ -1057,14 +1043,14 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 /* Item・Wallet の品物（user 2026-11-20 に確認中、Claude の推奨案）：大きさは今のまま（高さ 64・幅 116、硬貨は 48 の円）。
    消極ボタンなので背景なし（Wallet の種類は行で分かれている）。余白は高さの 1/8。
    名前を大にすると幅 116 に収まらず省略・折り返しが出たので、名前・添え字とも小のまま */
-.item:not(.off, .call-blink) { background: transparent; }
+.item:not(.off) { background: transparent; }
 .items.uniform .item, .wallet-cards .item, .item.bill { padding: calc(var(--btn-xl-h) / 8); }
 .wallet-cards .item, .item.bill { padding: calc(var(--btn-h) / 8); }
 
-/* スタッフ操作モードのレジカウンター側の操作（user 2026-11-20：スワイプをやめ、とりあえずボタン）。中の高さ・幅は文字なり。
+/* 有人レジのレジカウンター側の操作（user 2026-11-20：スワイプをやめ、とりあえずボタン）。中の高さ・幅は文字なり。
    ヘッダー中央＝店舗メニュー（取引がないとき）、待ち受けの左下＝保留に戻る（戻る部品は左）・最上部の中央＝無操作の残り時間、登録画面の明細の左下＝保留 */
 .screen button.staff-btn { width: auto; height: var(--btn-md-h); padding: 0 var(--s11, 8px); font-size: var(--text-sm); white-space: nowrap; }
-.staff-operated-welcome { position: relative; }
+.attended-welcome { position: relative; }
 .welcome-idle { position: absolute; left: var(--gap); right: var(--gap); top: var(--s13, 4px); text-align: center; pointer-events: none; }
 .welcome-foot { position: absolute; left: var(--gap); right: var(--gap); bottom: var(--gap); display: flex; justify-content: space-between; align-items: center; }
 
@@ -1125,35 +1111,14 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   .splash-logo, .splash-heading, .splash-lead { animation: none; opacity: 1; transform: none; }
   .splash-howto { transition: none; opacity: 1; transform: none; }
 }
-/* 四段目の「FF」「金券」「たばこ」「その他」（user 2026-11-25・26、スタッフ操作モードのレジカウンター側とセルフ操作モードの売り場側）：選んでいるものは積極（濃い背景・白文字・枠線なし）、ほかは消極 */
+/* 四段目の「FF」「金券」「その他」（user 2026-11-25・26、有人レジのレジカウンター側）：選んでいるものは積極（濃い背景・白文字・枠線なし）、ほかは消極 */
 .screen .goods-foot button.on { background: var(--btn-on); color: var(--btn-on-ink); border-color: var(--btn-on); font-weight: 700; }
 /* 金券のタブの単品：一行だけのボタン（切手の「85円」など）も二行のボタンの主役（額面）と同じ太字にそろえる */
 .screen .goods-grid button.ff-item { font-weight: 700; }
-/* スタッフ操作モードで、レジカウンター側に四段目（FF・金券・拡張用の段）があるあいだ、売り場側の最下段はその四段目と最下段を足した高さ（user 2026-11-26）。
+/* 有人レジで、レジカウンター側に四段目があるあいだ、売り場側の最下段はその四段目と最下段を足した高さ（user 2026-11-26）。
    両画面の三段目の高さがそろい、売り場側は四段目を設けずにサイネージの枠を広げる
    第一待ち受けのサイネージも同じ高さ＝第二待ち受けの四段目＋五段目（user 2026-11-26） */
 .screen.items-tall .screen-items { height: calc(var(--items-h) + var(--head-h)); }
-/* 売り場側のナビゲーションで、呼び出しにしないボタンがないときの添え書き（user 2026-11-26）：五段目の高さの中央に */
-.self-nav.nav-note { flex: 1; display: flex; align-items: center; justify-content: center; }
-/* タブがすべて呼び出しのボタンは単品の代わりに添え書き。タブの中身（単品・添え書き・たばこの入力）が何であってもタブの位置が動かないように、
-   中身の高さは単品ボタンと同じ --btn-xl-h に固定し、その中で縦の中央に置く（user 2026-11-26：タブ内部のボタンの有無で余白が変動するのは気に入らない） */
-.screen-items:has(> .ff-tabs):has(> .call-note) { justify-content: space-evenly; }
-.ff-tabs + .call-note { flex: none; height: var(--btn-xl-h); display: flex; align-items: center; justify-content: center; }
-.ff-tabs + .call-note.marquee { justify-content: flex-start; }
-.rules tr.nav-button-row td { border-top: var(--s17, 1px) solid var(--border); }
-
-/* たばこの仮登録（user 2026-11-26）：五段目で完結、銘柄のタブはない。案内の一行の下に、棚番号・個数の入力欄、単位、「次の銘柄」 */
-/* タブの段がないので、入力は五段目の高さの中央に置く（銘柄のタブは廃止、user 2026-11-26） */
-.screen-items:has(> .shelf-row) { justify-content: center; }
-.shelf-row { flex: 0 0 auto; height: var(--btn-xl-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--gap); min-height: 0; }
-.shelf-row .shelf-guide { margin: 0; color: var(--msg-strong); font-size: var(--text-sm); line-height: 1.2; white-space: nowrap; }
-.shelf-row .shelf-inputs { display: flex; align-items: center; justify-content: center; gap: var(--gap); flex-wrap: nowrap; }
-.shelf-row .shelf-unit { display: inline-flex; align-items: center; gap: var(--gap); }
-.shelf-row .shelf-inputs button:not(.pad-field) { height: var(--btn-md-h); }
-/* 「次の銘柄」は入力（棚番号・個数・単位）とは別の群なので、単位の選択肢から離す（user 2026-11-26） */
-.ffv-wait { font-weight: 700; color: var(--msg-strong); white-space: nowrap; }
-.ffv-screen .lines.ffv tr.shelf-target td { font-weight: 700; }
-
 /* 仕様 13.1：釣銭管理。全レジ×金種の在高の一覧。目安の範囲内は肯定の緑、範囲外は否定の赤の文字（背景は塗らない、user 2026-12-05） */
 .cash-table { border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; line-height: 1.25; }
 .cash-table :is(th, td) { padding: 0 var(--s11, 8px); text-align: right; border-bottom: var(--s17, 1px) solid var(--border); }

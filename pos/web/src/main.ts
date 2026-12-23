@@ -1,6 +1,6 @@
 import { applyLaw, fitForms, fitText, MOBILE as MOBILE_MQ } from "./law";
 import init, { PosSimulator } from "./wasm/generated/janus_pos.js";
-import type { CashOutKind, Command, PaymentMethod, RegisterView, Rounding, Side, Snapshot, TaxKind } from "./types";
+import type { CashOutKind, Command, FfTab, PaymentMethod, RegisterView, Rounding, Side, Snapshot, TaxKind } from "./types";
 import type { CancelStage, GuideKind, RulesTab } from "./view";
 import { beepError, beepPress, beepScan, chimeOk, chimePay, setBellRinging, unlockAudio } from "./sound";
 import logoUrl from "./logo.jpg";
@@ -16,8 +16,6 @@ import {
   esc,
   FF_TABS,
   ffVerifying,
-  shelfVerifying,
-  shelfTarget,
   stampVerifying,
   expiredClosed,
   ffvInput,
@@ -46,7 +44,6 @@ import {
   type PadTarget,
   screenHead,
   idleText,
-  isoDate,
   scanGuide,
   cancelAsk,
   navFoot,
@@ -61,7 +58,6 @@ import {
   rejectFlash,
   shownOnScreen,
   allFfExpired,
-  navCalling,
 } from "./view";
 
 declare global {
@@ -165,10 +161,10 @@ function save(): void {
 }
 
 /** シミュレーターの機器の台数は固定（user 2026-11-24：台数を増やせてもデモ性は変わらない）。
- *  デスクトップ・モバイルともレジ 2 台、Bell は据え付け端末・可搬性端末・ストアコンピューターの 3 台。
- *  レジを 2 台にするのは、1 台では呼び出しの通知が発生したレジにだけ出ることや、チケットの取引が僅差で重なるケースのデモができないため（user 2026-11-21）。
+ *  最小の構成（user 2026-12-23）：有人レジ 1 台（レジ1）、セルフレジ 1 台（レジ2）、Bell は据え付け端末・可搬性端末・ストアコンピューターの 3 台。
  *  実機のソリューションはレジ 10 台・Bell 10 台まで（core MAX_REGISTERS・MAX_BELLS） */
-const REGISTERS = 2;
+const ATTENDED = 1;
+const SELF_SERVICE = 1;
 const BELLS = 3;
 
 /** デスクトップは、レジ全体（見出し・画面・入出金ボックス）が画面の高さに収まるよう、レジ画面の W の上限 --W-max を決める。
@@ -202,11 +198,11 @@ function start(): void {
   let restored = restore();
   // 台数の違う保存状態（以前の「+」で足した店など）は捨てて、決まった台数で作り直す
   const saved = restored && (JSON.parse(restored.snapshot()) as Snapshot);
-  if (saved && (saved.registers.length !== REGISTERS || saved.bells.length !== BELLS)) {
+  if (saved && (saved.registers.length !== ATTENDED + SELF_SERVICE || saved.bells.length !== BELLS)) {
     forget();
     restored = null;
   }
-  sim = restored ?? new PosSimulator(Date.now() & 0xffff, REGISTERS, BELLS);
+  sim = restored ?? new PosSimulator(Date.now() & 0xffff, ATTENDED, SELF_SERVICE, BELLS);
   snap = JSON.parse(sim.snapshot()) as Snapshot;
   t0 = performance.now() - snap.now;
   buildSkeleton();
@@ -246,10 +242,10 @@ function start(): void {
 function buildSkeleton(): void {
   const regs = snap.registers
     .map(
-      (r) => `<section class="register" data-register="${r.id}" aria-label="レジ${r.id}">
-      <h2>レジ${r.id}
+      (r) => `<section class="register" data-register="${r.id}" aria-label="レジ${r.id}（${r.kind_label}）">
+      <h2><span data-kind="${r.id}">レジ${r.id} ${r.kind_label}</span>
         <label class="login-sel">スタッフ
-          <select data-login="${r.id}" aria-label="レジ${r.id}のスタッフログイン">
+          <select data-login="${r.id}" aria-label="レジ${r.id}のスタッフバーコード">
             <option value="">未ログイン</option>
             ${snap.accounts.map((a) => `<option value="${esc(a.barcode)}">${esc(a.id)}${a.role === "owner" ? "（オーナー）" : ""}</option>`).join("")}
           </select>
@@ -470,7 +466,7 @@ function inTransaction(r: RegisterView): boolean {
  *  シミュレーターでは、マウスならカーソルがレジ画面に重なっている間、タッチなら最後に触れてから PRESENCE_TOUCH_MS の間 */
 const PRESENCE_TOUCH_MS = 30_000;
 /** 第一待ち受けへ戻るまでの猶予。取引が始まってから完了するまでは決して戻らない。
- *  取引のない待ち受けでレジ前に人がいなければ、この短い猶予ののちに第一待ち受けへ（行列のお客様にレジの稼働モードを見せる） */
+ *  取引のない待ち受けでレジ前に人がいなければ、この短い猶予ののちに第一待ち受けへ（行列のお客様にレジの種類を見せる） */
 const FIRST_WAIT_AFTER_MS = 3_000;
 const lastBusy = new Map<number, number>();
 const hovering = new Set<number>();
@@ -478,7 +474,7 @@ const touchedAt = new Map<number, number>();
 /** 取引を終えたお客様はレジを離れる：取引の完了から猶予のあいだは人の検知を受け付けない（シミュレーターではカーソルが残っていても離れたとみなす） */
 const leftAt = new Map<number, number>();
 const leaving = (reg: number): boolean => Date.now() - (leftAt.get(reg) ?? -Infinity) < FIRST_WAIT_AFTER_MS;
-/** スタッフがログインしているレジ。ログアウトしたら即座にセルフ操作モードの第一待ち受けで立ち上がる（user 2026-11-26）：
+/** スタッフがログインしているレジ。ログアウトしたら即座に第一待ち受けに戻る（user 2026-11-26）：
  *  ログアウトしたスタッフはレジを離れるので、取引の完了と同じく猶予のあいだは人の検知を受け付けない */
 const loggedIn = new Set<number>();
 /** 取引を終えた時刻 */
@@ -538,6 +534,12 @@ function render(): void {
     }
     if (staffIn) loggedIn.add(r.id);
     else loggedIn.delete(r.id);
+    // 役割は有人レジのトラブルのときに入れ替わる（仕様 4.6）
+    const name = `レジ${r.id} ${r.kind_label}`;
+    const heading = app.querySelector(`[data-kind="${r.id}"]`);
+    if (heading && heading.textContent !== name) heading.textContent = name;
+    app.querySelector(`[data-register="${r.id}"]`)?.setAttribute("aria-label", name);
+    app.querySelector(`[data-screen="${r.id}:counter"]`)?.classList.toggle("kind-self", r.kind === "self_service");
     const sel = app.querySelector<HTMLSelectElement>(`[data-login="${r.id}"]`);
     if (sel && document.activeElement !== sel) {
       const acc = r.counter.state === "absent" ? undefined : snap.accounts.find((a) => a.id === r.counter.staff);
@@ -580,10 +582,8 @@ function render(): void {
       const locked = r.active_side !== null && r.active_side !== side;
       const el = app.querySelector(`[data-screen="${r.id}:${side}"]`);
       el?.classList.toggle("inactive", locked);
-      const operable = r.active_side !== null ? r.active_side === side : r.mode !== "staff_operated" || side === "counter";
+      const operable = r.active_side !== null ? r.active_side === side : r.kind === "self_service" ? side === "floor" : side === "counter";
       el?.classList.toggle("operable", operable);
-      el?.classList.toggle("mode-staff", r.mode === "staff_operated");
-      el?.classList.toggle("mode-self", r.mode === "self_operated");
       // 保留した取引があるあいだ、レジカウンター側の明細を注意喚起の薄い黄色に（user 2026-11-24）
       el?.classList.toggle("has-held", side === "counter" && r.held);
       el?.classList.toggle("calling", side === "counter" && r.lamp);
@@ -598,21 +598,17 @@ function render(): void {
       const lang = langOf(r.id, side);
       setRegion(`head-${r.id}-${side}`, screenHead(r, new Date(), side, counterIdle), lang);
       setRegion(`items-${r.id}-${side}`, items, lang);
-      // スタッフ操作モードのレジカウンター側は、FF タブを出しているあいだ常に「FF」「金券」「拡張用」「拡張用」の段を置く（user 2026-11-25・26）
+      // 有人レジのレジカウンター側は、FF などのタブを出しているあいだ常に「FF」「金券」「その他」の段を置く。セルフレジは両画面に有人レジの案内の段。
       // FF鮮度管理（作り置きのある FF のタブだけ）は四段目を置かない
-      const goods = r.mode === "staff_operated" && side === "counter" && r.purpose !== "ff_make" && (items.includes("ff-tabs") || items.includes("nav-body"));
-      // セルフ操作モードは両画面に同じ四段目（売り場側のナビゲーション、user 2026-11-26）。呼び出し中など五段目を差し替えている場面では出さない
-      const selfNav = r.mode === "self_operated" && (items.includes("self-nav") || items.includes("nav-body"));
-      setRegion(`foot-${r.id}-${side}`, goods || selfNav ? navFoot(r, snap, ffUi(r.id).tab) : "", lang);
-      if (side === "counter") counterGoods = goods;
-      // 最下段の高さ＝第二待ち受けの四段目＋五段目（user 2026-11-26）。サイネージ（スタッフ操作モードの売り場側・第一待ち受け・休止中）は
+      const goods = r.purpose !== "ff_make" && items.includes("ff-tabs");
+      setRegion(`foot-${r.id}-${side}`, goods ? navFoot(r, snap, ffUi(r.id).tab) : "", lang);
+      if (side === "counter" && r.kind === "attended") counterGoods = goods;
+      // 最下段の高さ＝第二待ち受けの四段目＋五段目（user 2026-11-26）。サイネージ（有人レジの売り場側・第一待ち受け・休止中）は
       // いつもこの高さ（user 2026-12-01：レジカウンター側に四段目がないお支払い中などで低くなっていた）。
       // 四段目を置かない FF鮮度管理のレジカウンター側も、FF のタブの段をこの高さにする（user 2026-12-01）
       const tallSignage = items.includes('class="signage"');
       const tallFresh = side === "counter" && r.purpose === "ff_make" && items.includes("ff-tabs");
       el?.classList.toggle("items-tall", (side === "floor" && counterGoods) || tallSignage || tallFresh);
-      // FF・金券・たばこの呼び出し中に四段目・五段目へ戻したあいだは、その背景を呼び出し中の黄で点滅させる（user 2026-12-07）
-      el?.classList.toggle("nav-calling", navCalling(r, snap.now));
       const pad = padEntry.get(`${r.id}:${side}`);
       if (pad && pad.target !== "inlet" && !el?.querySelector(`[data-padopen="${r.id}:${side}:${pad.target}:${pad.line ?? ""}"]`)) padEntry.delete(`${r.id}:${side}`);
       if (side === "counter" && !["refund", "emergency", "expense"].includes(r.menu?.screen ?? "")) {
@@ -633,7 +629,7 @@ function render(): void {
       setRegion(`pop-${r.id}-${side}`, qtyPopup(r, side) || padPopup(r, side), lang);
       el?.classList.toggle("no-items", !items);
     }
-    const face: Side = r.menu ? "counter" : r.mode === "staff_operated" ? "counter" : "floor";
+    const face: Side = r.kind === "attended" ? "counter" : "floor";
     if (face !== activeShown.get(r.id)) {
       activeShown.set(r.id, face);
       swipeTo(r.id, face);
@@ -669,7 +665,7 @@ function render(): void {
     if (terminal) {
       // 決済端末は、電子マネー・クレジットカードを待っているあいだだけ青白くゆったり明滅する（スキャナは待機中は光らない）。
       // かざした直後に決済が終わっても、光が広がり終わるまでは待ち受けの見た目のまま
-      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || terminal.classList.contains("fx-tap");
+      const reader = (paying && READER_METHODS.has(r.counter.method!)) || partial || tapping || r.counter.id_pending || terminal.classList.contains("fx-tap");
       terminal.classList.toggle("reader", reader);
     }
   }
@@ -756,7 +752,6 @@ function toast(where: string, text: string, error: boolean): void {
 /** テンキーの「決定」でそのまま送る入力欄（画面側に決定・判定ボタンを置かない）。
  *  テンキーの「決定」が画面の決定ボタンとほぼ同じ位置に重なり、二度押しが要るように見えたため（動作試験 第2回） */
 const SUBMIT: Partial<Record<PadTarget, (register: number, side: Side, digits: string, line?: number) => Command | null>> = {
-  birth: (register, side, birth) => ({ type: "check_id", register, side, birth, today: isoDate(new Date()) }),
   pcm: (register, _side, digits, line) => ({ type: "parcel_length", register, line_id: line!, sum_cm: Number(digits) }),
   pkg: (register, _side, digits, line) => {
     const sum = snap.registers.find((r) => r.id === register)?.counter.lines.find((l) => l.id === line)?.parcel?.sum_cm;
@@ -765,16 +760,6 @@ const SUBMIT: Partial<Record<PadTarget, (register: number, side: Side, digits: s
   post: (register, _side, postal, line) => ({ type: "parcel_postal", register, line_id: line!, postal }),
   ppt: (register, side, digits) => ({ type: "use_points", register, side, how: "amount", points: Number(digits) }),
 };
-
-/** たばこの仮登録の入力を閉じる（両画面、入力途中の欄も消す） */
-function closeShelfForm(register: number): void {
-  padValue.delete(padValueKey(register, "shf"));
-  padValue.delete(padValueKey(register, "shq"));
-  for (const side of ["floor", "counter"]) {
-    const t = padEntry.get(`${register}:${side}`)?.target;
-    if (t === "shf" || t === "shq") padEntry.delete(`${register}:${side}`);
-  }
-}
 
 function padKey(key: string, k: string): void {
   const e = padEntry.get(key);
@@ -806,9 +791,6 @@ function padKey(key: string, k: string): void {
       const ffKey = `${register}:${side}:${e.line}`;
       ffvInput.set(ffKey, String(value));
       send({ type: "check_ff", register, side: side as Side, line_id: e.line!, handed: value });
-    } else if (e.target === "shr") {
-      if (e.digits === "") return;
-      send({ type: "set_shelf_read", register, side: "counter", line_id: e.line!, read: value });
     } else if (e.target === "cpn") {
       // 取り消す枚数：新しく読んだクーポンから、その枚数だけ取り消す（返却の案内が出る）
       if (e.digits === "") return;
@@ -823,14 +805,6 @@ function padKey(key: string, k: string): void {
       for (const c of cs.slice(-value).reverse()) send({ type: "remove_coupon", register, side: side as Side, coupon_id: c.id });
       couponCancel.delete(`${register}:${side}`);
       padValue.delete(padValueKey(register, "cpn"));
-    } else if (e.target === "shf" || e.target === "shq") {
-      // たばこの仮登録：棚番号を決めたら、数量がまだなら数量のテンキーを続けて開く（「パック」「カートン」で一件を仮登録する）
-      if (e.digits === "" || value <= 0) return;
-      padValue.set(padValueKey(register, e.target), String(value));
-      if (e.target === "shf" && !padValue.get(padValueKey(register, "shq"))) {
-        padEntry.set(key, { target: "shq", digits: "" });
-        return frame();
-      }
     } else if (e.target in SUBMIT) {
       // 入力欄ひとつの画面：テンキーの「決定」でそのまま送る。受け付けられなければ理由を出してテンキーを開いたままにする
       if (e.digits === "") return;
@@ -948,22 +922,11 @@ function send(cmd: Command, quiet = false): boolean {
     cancelAsk.delete(cmd.register);
     cmd = { type: "cancel_item", register: cmd.register, side: asked.side, code: cmd.code };
   }
-  // たばこの本登録の画面を開いているあいだにレジカウンター側で読んだ商品は、仮登録のたばこ（上の行から順に）に充てる（本登録）
-  if (cmd.type === "scan" && !cmd.code.startsWith(STAFF_BARCODE_PREFIX) && shelfVerifying.has(`${cmd.register}:counter`)) {
-    const { register, code } = cmd;
-    const target = shelfTarget(snap.registers.find((x) => x.id === register)?.counter.lines ?? []);
-    if (target) cmd = { type: "match_shelf", register, side: "counter", line_id: target.id, code };
-  }
   // 最下段の FF ボタンで取り消したときも一度きり（user 2026-11-21）
   if (cmd.type === "cancel_item") cancelAsk.delete(cmd.register);
   sim.tick(performance.now() - t0);
   const res = JSON.parse(sim.dispatch(JSON.stringify(cmd))) as { ok: boolean; message?: string; error?: string };
   lastError = res.ok ? undefined : res.error;
-  // FF のお渡し照合が済んでも仮登録のたばこが残っていれば、続けてたばこの本登録の画面を開く（確認の画面は分けるが流れは一続き）
-  if (res.ok && cmd.type === "check_ff" && cmd.side === "counter" && ffVerifying.has(`${cmd.register}:counter`)) {
-    const lines = (JSON.parse(sim.snapshot()) as Snapshot).registers.find((x) => x.id === cmd.register)?.counter.lines ?? [];
-    if (!lines.some((l) => l.kind === "ff" && l.state === "waiting") && lines.some((l) => l.kind === "shelf")) shelfVerifying.add(`${cmd.register}:counter`);
-  }
   // 取引を取り消して保留した取引に戻ったときも、取消しの画面は閉じる（戻った取引に持ち越さない）
   if (res.ok && cmd.type === "void_transaction") cancelAsk.delete(cmd.register);
   // 取り消せたら、登録済みだったことを操作した側の登録画面の中央に一瞬だけ知らせる
@@ -1012,7 +975,7 @@ function send(cmd: Command, quiet = false): boolean {
   const emoneyShort = cmd.type === "tap_emoney" && !!res.message?.startsWith("電子マネーの残高が足りません");
   if (["scan", "cancel_item", "register_ff", "tap_emoney"].includes(cmd.type)) (res.ok && !expired && !emoneyShort ? (paidAtTerminal ? chimePay : beepScan) : beepError)();
   // 照合イベント（年確・FFのお渡し）が済んだら「ピンポン」
-  if (res.ok && ((cmd.type === "check_id" && !!res.message?.includes("年齢確認が済みました")) || ((cmd.type === "check_ff" || cmd.type === "match_shelf") && !!res.message?.includes("すべてのお渡しを確認しました")))) chimeOk();
+  if (res.ok && ((cmd.type === "read_my_number" && !!res.message?.includes("年齢確認が済みました")) || (cmd.type === "check_ff" && !!res.message?.includes("すべてのお渡しを確認しました")))) chimeOk();
   frame();
   fx?.();
   if (res.ok) save();
@@ -1140,8 +1103,10 @@ app.addEventListener("change", (e) => {
     if (!ok) for (const o of sel.options) o.selected = o.defaultSelected;
     return;
   }
-  if (sel.dataset.floorCall && ownerAuth) {
-    const ok = send({ type: "set_floor_call", ...ownerAuth, key: sel.dataset.floorCall, call: sel.value === "1" });
+  if (sel.dataset.selfGoods && ownerAuth) {
+    const goods = sel.dataset.selfGoods;
+    const on = sel.value === "on";
+    const ok = send(goods === "tobacco" ? { type: "set_self_tobacco", ...ownerAuth, on } : { type: "set_self_ff", ...ownerAuth, tab: goods as FfTab, on });
     if (!ok) for (const o of sel.options) o.selected = o.defaultSelected;
     return;
   }
@@ -1158,14 +1123,14 @@ app.addEventListener("change", (e) => {
   if (!sel.dataset.login) return;
   const register = Number(sel.dataset.login);
   if (sel.value) send({ type: "scan", register, side: "counter", code: sel.value });
-  else send({ type: "end_staff_mode", register });
+  else send({ type: "logout", register });
   sel.blur();
 });
 
 const RULES_GEAR = `<button type="button" class="icon-btn rules-open" data-open-rules aria-haspopup="dialog" aria-label="設定" title="設定">⚙</button>`;
 const rulesDlg = (): HTMLDialogElement => document.getElementById("rules-dlg") as HTMLDialogElement;
 
-const RULE_CMDS = ["verify_owner", "set_product_age", "set_sale_limit", "set_floor_call", "set_tax_rate", "add_tax_class", "set_product_tax", "set_invoice"];
+const RULE_CMDS = ["verify_owner", "set_product_age", "set_sale_limit", "set_self_ff", "set_self_tobacco", "set_tax_rate", "add_tax_class", "set_product_tax", "set_invoice"];
 let ownerAuth: { owner_id: string; password: string } | null = null;
 let rulesTab: RulesTab = "tax";
 
@@ -1294,27 +1259,6 @@ app.addEventListener("click", (e) => {
     const [reg, tab] = b.dataset.fftab.split(":");
     const register = Number(reg);
     ffTabs.set(register, { tab, page: 0 });
-    // 「たばこ」：セルフ操作モードの売り場側の五段目をすぐ棚番号と個数の入力にする（銘柄のタブは廃止、user 2026-11-26）。ほかのボタン・タブに移ったら閉じる。
-    // スタッフはたばこのバーコードを直接読み取るので、レジカウンター側には出さない（user 2026-11-26）
-    if (!(tab === "tobacco" && snap.registers.find((x) => x.id === register)?.mode === "self_operated")) closeShelfForm(register);
-    // 呼び出しのボタン・タブ（と「たばこ」）は、選んだ時点でそのボタンの用件の呼び出しを立てる（user 2026-11-26）
-    if (b.dataset.navcall) {
-      if (send(JSON.parse(b.dataset.navcall) as Command)) send({ type: "release_call", register });
-      return;
-    }
-    return frame();
-  }
-  if (b.dataset.shelfUnit) {
-    // 「パック」「カートン」：押した方の単位で一つの銘柄（棚番号と数量）をその場で仮登録し、欄を空けて次の銘柄の入力に移る
-    const [reg, side, carton] = b.dataset.shelfUnit.split(":");
-    const register = Number(reg);
-    const shelf = padValue.get(padValueKey(register, "shf"));
-    const qty = padValue.get(padValueKey(register, "shq"));
-    if (!shelf || !qty) return;
-    if (send({ type: "hold_shelf", register, side: side as Side, entries: [{ shelf: Number(shelf), qty: Number(qty), carton: carton === "1" }] })) {
-      padValue.delete(padValueKey(register, "shf"));
-      padValue.delete(padValueKey(register, "shq"));
-    }
     return frame();
   }
   if (b.dataset.ffpage) {
@@ -1348,16 +1292,6 @@ app.addEventListener("click", (e) => {
   }
   if (b.dataset.ffverify) {
     ffVerifying.add(b.dataset.ffverify);
-    frame();
-    return;
-  }
-  if (b.dataset.shelfverify) {
-    shelfVerifying.add(b.dataset.shelfverify);
-    frame();
-    return;
-  }
-  if (b.dataset.shelfverifyClose) {
-    shelfVerifying.delete(b.dataset.shelfverifyClose);
     frame();
     return;
   }
@@ -1486,14 +1420,15 @@ type Dest = { register: number; side: Side; device?: Device; cashBox?: boolean }
 function deliver({ register, side, device, cashBox }: Dest, code?: string, wallet?: string): void {
   const toScanner = !!code || wallet === "pay:qr" || wallet === "pay:points";
   if (device === "terminal" && toScanner) return toast("toast-store", "商品・決済用バーコード・ポイントカードは、スキャナにかざしてください", false);
-  if (device === "scanner" && !toScanner && !wallet?.startsWith("cash")) return toast("toast-store", "電子マネー・クレジットカードは、決済端末にかざしてください", false);
+  if (device === "scanner" && !toScanner && !wallet?.startsWith("cash")) return toast("toast-store", "電子マネー・クレジットカード・マイナンバーカードは、決済端末にかざしてください", false);
   if (code) return void send({ type: "scan", register, side, code });
   const [kind, value] = wallet!.split(":");
   if (kind === "cash") {
-    if (side === "floor") return toast("toast-store", "現金はレジカウンター側の入金ボックスに入れてください（売り場側はキャッシュレス専用です）", false);
+    if (side === "floor") return toast("toast-store", "現金はレジカウンター側の入金ボックスに入れてください", false);
     send(cashDrop(register, Number(value)));
   } else {
-    if (cashBox) return toast("toast-store", "キャッシュレスは、売り場側の決済端末かスキャナにかざしてください", false);
+    if (cashBox) return toast("toast-store", kind === "id" ? "マイナンバーカードは、売り場側の決済端末にかざしてください" : "キャッシュレスは、売り場側の決済端末かスキャナにかざしてください", false);
+    if (kind === "id") return void send({ type: "read_my_number", register, age: Number(value) });
     send({ type: "tap_emoney", register, method: value as PaymentMethod });
   }
 }

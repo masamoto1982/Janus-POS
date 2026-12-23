@@ -120,47 +120,23 @@ describe("view helpers", () => {
     expect(floor).not.toContain("お渡し済");
   });
 
-  it("shows the open calls only on the self-operated counter-side screen", () => {
+  it("shows one call reason, with a button at the self register and a login note at the attended register", () => {
     const call = (kind: string, topic: string, created_at: number) => ({ id: 1, register: 1, kind, label: kind, topic, created_at, detail: "" });
-    const r = {
-      counter: { calls: [call("tobacco", "たばこ", 2000), call("fast_food", "FF", 1000), call("bill", "お支払い", 3000)], bell_down: [] },
-      floor: { staff_called: true },
-    } as unknown as RegisterView;
-    const counter = callScreen(r);
-    expect(counter).toContain(">FF<");
-    expect(counter).not.toContain("たばこ");
-    expect(counter).not.toContain("＆");
-    expect(counter).not.toContain("🔔");
-    expect(counter).not.toContain("経過");
-    expect(counter).toContain("鳴動を止めるにはログインしてください");
-  });
-
-  it("puts no bell-down band on the call screen", () => {
-    const r = {
-      counter: { calls: [{ id: 1, register: 1, kind: "customer_help", label: "呼び出し", created_at: 1000, detail: "" }], bell_down: ["据え付け端末"] },
-      floor: {},
-    } as unknown as RegisterView;
-    expect(callScreen(r)).not.toContain("不通");
-    expect(callScreen(r)).not.toContain("banner");
-  });
-
-  it("shows no elapsed time for an age-check call", () => {
-    const r = {
-      counter: { calls: [{ id: 1, register: 1, kind: "age_check", label: "年確", topic: "年確", created_at: 1000, detail: "20歳以上" }], bell_down: [] },
-      floor: { staff_called: true },
-    } as unknown as RegisterView;
-    expect(callScreen(r)).toContain("年確");
-    expect(callScreen(r)).not.toContain("経過");
-  });
-
-  it("names the goods, not 現金, for a cash-only call", () => {
-    const r = {
-      counter: { calls: [{ id: 1, register: 1, kind: "cash_only", label: "現金", topic: "チケット", created_at: 1000, detail: "チケット" }], bell_down: [] },
-      floor: {},
-    } as unknown as RegisterView;
-    const counter = callScreen(r);
-    expect(counter).toContain(">チケット<");
-    expect(counter).not.toContain("現金");
+    const at = (kind: string) =>
+      callScreen({
+        id: 2,
+        kind,
+        counter: { calls: [call("customer_help", "呼び出し", 2000), call("change_left", "釣銭忘れ", 1000)], bell_down: ["据え付け端末"] },
+        floor: {},
+      } as unknown as RegisterView);
+    const self = at("self_service");
+    expect(self).toContain(">釣銭忘れ<");
+    for (const no of [">呼び出し<", "＆", "🔔", "経過", "不通", "banner", "ログイン"]) expect(self).not.toContain(no);
+    expect(self).toContain("対応しました");
+    expect(self).toContain("answer_call");
+    const attended = at("attended");
+    expect(attended).toContain("鳴動を止めるにはログインしてください");
+    expect(attended).not.toContain("answer_call");
   });
 
   it("does not mark the item count when the demo item limit is reached (browser alert instead)", () => {

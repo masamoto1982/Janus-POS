@@ -107,55 +107,18 @@ export function backBtn(cmd: Command, a?: Gate): string {
 }
 const backFootRow = (cmd: Command, a?: Gate): string => `<div class="screen-foot">${backBtn(cmd, a)}</div>`;
 const backCorner = (cmd: Command, a?: Gate): string => `<div class="back-foot">${backBtn(cmd, a)}</div>`;
-const cashCorner = (reg: number, side: Side, method: string | null, st: Gate): string =>
-  `<div class="skip-foot">${btn("現金", { type: "select_payment", register: reg, side, method: "cash" }, st, `md skip${method === "cash" ? " on" : ""}`)}</div>`;
-
 const skipCorner = (cmd: Command, a?: Gate): string => `<div class="skip-foot">${btn("スキップ", cmd, a, "md skip")}</div>`;
 
 const flagSpan = (label: string): string => `<span class="flag">${esc(label)}</span>`;
 
-/** 仮登録のたばこ（棚番号だけで、まだどの商品か決まっていない明細） */
-type ShelfLike = { kind: string; shelf?: number; carton?: boolean };
-const isShelf = (l: ShelfLike): boolean => l.kind === "shelf";
-/** 五段目：棚番号と数量の入力欄、単位の「パック」「カートン」。銘柄のタブは置かず、「たばこ」を選ぶとすぐこの入力になる（user 2026-11-26）。
- *  「パック」「カートン」はどちらも消極で選択中の状態を持たず、押した方の単位でその一件を明細に仮登録して欄を空ける（user 2026-11-27、
- *  旧「個」「カートン」の選択＋「次の銘柄」）。ほかにもお求めの銘柄があれば続けて入力できる（宅配便の複数口と同じ考え方）。
- *  棚番号と数量がそろうまでは押せない（グレー）。仮登録した行は三段目の明細ですぐに確かめられる */
-function shelfRow(reg: number, side: Side, st: Gate): string {
-  const shelf = padValue.get(padValueKey(reg, "shf")) ?? "";
-  const qty = padValue.get(padValueKey(reg, "shq")) ?? "";
-  const ready = shelf !== "" && qty !== "" && st.allowed;
-  const off = ready ? "" : ` disabled${st.reason ? ` title="${esc(st.reason)}"` : ""}`;
-  const unit = (carton: boolean) =>
-    `<button type="button" class="seg" data-shelf-unit="${reg}:${side}:${carton ? 1 : 0}"${off}>${carton ? "カートン" : "パック"}</button>`;
-  return `<div class="shelf-row nav-body">
-      <p class="shelf-guide">棚番号とお求めの数量をご入力ください</p>
-      <div class="shelf-inputs">${padField(reg, side, "shf", shelf, "棚番号", "棚番号", undefined, "", st)}${padField(reg, side, "shq", qty, "数量", "お求めの数量", undefined, "", st)}<span class="shelf-unit">${unit(false)}${unit(true)}</span></div>
-    </div>`;
-}
-
-/** 明細の品目名。仮登録のたばこは「たばこ 棚番号」（カートンなら「たばこ 棚番号 カートン」） */
-export function lineName(l: ShelfLike & { name: string }): string {
-  return isShelf(l) ? `${l.name} ${l.shelf}${l.carton ? " カートン" : ""}` : l.name;
-}
-
-/** お渡し照合を待つ明細のフラグ：FF の「お渡し前」と仮登録のたばこの「仮登録」。仕組み（会計の止め方・済んだ案内）は共通だが、
- *  確認の画面は分ける（user 2026-11-26）：「お渡し前」は FF のお渡し照合、「仮登録」はたばこの本登録の画面を開く。
- *  「お渡し前」はお客様側に出さない、「仮登録」はお客様が入力したものなので売り場側にも（押せない札で）出す */
+/** お渡し照合を待つ FF のフラグ「お渡し前」。押すとお渡し照合を開く。お客様側には出さない */
 function ffFlag(reg: number, side: Side, l: { kind: string; state?: FfState }, a: Gate, ro: boolean): string {
-  if (isShelf(l)) {
-    if (ro) return flagSpan("仮登録");
-    const title = a.allowed ? "押して、仮登録のたばこを読み取る" : (a.reason ?? "");
-    return `<button type="button" class="flag ff-verify" data-shelfverify="${reg}:${side}" title="${esc(title)}"${a.allowed ? "" : " disabled"}>仮登録</button>`;
-  }
   if (l.kind !== "ff" || l.state !== "waiting" || ro) return "";
   const title = a.allowed ? "押してお渡しした個数を照合" : (a.reason ?? "");
   return `<button type="button" class="flag ff-verify" data-ffverify="${reg}:${side}" title="${esc(title)}"${a.allowed ? "" : " disabled"}>お渡し前</button>`;
 }
 
 export const ffVerifying = new Set<string>();
-/** たばこの本登録の画面を開いているレジ・側（`${reg}:${side}`）。FF のお渡し照合とは別の画面（user 2026-11-26） */
-export const shelfVerifying = new Set<string>();
 export const ffvInput = new Map<string, string>();
 
 function closeFfVerify(reg: number, side: Side): void {
@@ -168,18 +131,13 @@ function ffVerifyRows<L extends { id: number; kind: string; state?: FfState }>(r
   return lines.filter((l) => l.kind === "ff" && (l.state === "waiting" || ffvInput.has(`${reg}:${side}:${l.id}`)));
 }
 
-/** お渡し照合の画面で、次に読み取ったたばこを充てる仮登録の明細（入力した順に一つずつ） */
-export function shelfTarget<L extends { id: number; kind: string }>(lines: L[]): L | undefined {
-  return lines.filter(isShelf).sort((a, b) => a.id - b.id)[0];
-}
-
 function ffVerifyOpen<L extends { id: number; kind: string; state?: FfState }>(reg: number, side: Side, lines: L[]): boolean {
   if (!ffVerifying.has(`${reg}:${side}`)) return false;
   const rows = ffVerifyRows(reg, side, lines);
   return rows.length > 0 && !rows.every((l) => l.state === "received");
 }
 
-function ffVerifyScreen(reg: number, side: Side, lines: { id: number; name: string; kind: string; state?: FfState; touched: number; qty: number; ff_base?: number; shelf?: number; carton?: boolean }[], floor: boolean): string {
+function ffVerifyScreen(reg: number, side: Side, lines: { id: number; name: string; kind: string; state?: FfState; touched: number; qty: number; ff_base?: number }[]): string {
   const ff = ffVerifyRows(reg, side, lines).sort((a, b) => b.touched - a.touched);
   const rows = ff
     .map((l) => {
@@ -191,36 +149,15 @@ function ffVerifyScreen(reg: number, side: Side, lines: { id: number; name: stri
       const judge = value === "" ? "" : l.state === "received" ? `<span class="ffv-ok">OK</span>` : `<span class="ffv-ng">NG</span>`;
       if (need === 1) {
         const done = l.state === "received";
-        return `<tr><td>${esc(name)}</td><td class="num">1</td><td class="num"><input type="checkbox" class="ffv-check" data-ffcheck="${l.id}" data-ffreg="${reg}:${side}" ${done ? "checked disabled" : ""} aria-label="${esc(l.name)}の${floor ? "お受け取り" : "お渡し"}を確認した" /></td><td class="ffv-judge">${done ? `<span class="ffv-ok">OK</span>` : ""}</td></tr>`;
+        return `<tr><td>${esc(name)}</td><td class="num">1</td><td class="num"><input type="checkbox" class="ffv-check" data-ffcheck="${l.id}" data-ffreg="${reg}:${side}" ${done ? "checked disabled" : ""} aria-label="${esc(l.name)}のお渡しを確認した" /></td><td class="ffv-judge">${done ? `<span class="ffv-ok">OK</span>` : ""}</td></tr>`;
       }
-      return `<tr><td>${esc(name)}</td><td class="num">${need}</td><td class="num">${padField(reg, side, "ffv", value, "", `${l.name}の${floor ? "お受け取り" : "お渡し"}数`, l.id, "ffv-input")}</td><td class="ffv-judge">${judge}</td></tr>`;
+      return `<tr><td>${esc(name)}</td><td class="num">${need}</td><td class="num">${padField(reg, side, "ffv", value, "", `${l.name}のお渡し数`, l.id, "ffv-input")}</td><td class="ffv-judge">${judge}</td></tr>`;
     })
     .join("");
-  const head = floor ? "お受け取りした数を入力してください" : "お渡しした数を入力してください";
   return `<div class="ffv-screen">
-      <div class="big">${head}</div>
-      <table class="lines ffv"><thead><tr><th>品目</th><th class="num">注文数</th><th class="num">${floor ? "お受け取り数" : "お渡し数"}</th><th class="ffv-judge">照合</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="big">お渡しした数を入力してください</div>
+      <table class="lines ffv"><thead><tr><th>品目</th><th class="num">注文数</th><th class="num">お渡し数</th><th class="ffv-judge">照合</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="ffv-foot"><button type="button" class="md ghost back-btn" data-ffverify-close="${reg}:${side}" >バック</button></div>
-    </div>`;
-}
-
-function shelfVerifyOpen<L extends { kind: string }>(reg: number, side: Side, lines: L[]): boolean {
-  return side === "counter" && shelfVerifying.has(`${reg}:${side}`) && lines.some(isShelf);
-}
-
-/** たばこの本登録の画面（user 2026-11-26：FF のお渡し照合とは分ける）。1 個読み取って銘柄が決まった行は、読み取り数を
- *  FF のお渡し数と同じ入力欄でテンキーから打てる（user 2026-11-27：仮登録が多いとスキャンが大変）。仮登録の行を入力した順に並べ、棚から取ったたばこを
- *  読み取ると上の行から順に充てて本登録にする（照合の列に「読み取り待ち」）。読み取りで照合するので、数を打つ欄はない */
-function shelfVerifyScreen(reg: number, side: Side, lines: { id: number; name: string; kind: string; qty: number; shelf?: number; carton?: boolean; read?: number }[]): string {
-  const shelves = lines.filter(isShelf).sort((a, b) => a.id - b.id);
-  const target = shelfTarget(shelves);
-  const rows = shelves
-    .map((l) => `<tr${l === target ? ` class="shelf-target"` : ""}><td>${esc(lineName(l))}</td><td class="num">${l.qty}</td><td class="num">${l.read ? padField(reg, side, "shr", String(l.read), "", `${lineName(l)}の読み取り数`, l.id, "ffv-input") : "0"}</td><td class="ffv-judge">${l === target ? `<span class="ffv-wait">読み取り待ち</span>` : ""}</td></tr>`)
-    .join("");
-  return `<div class="ffv-screen shelf-verify">
-      <div class="big">棚のたばこを読み取ってください</div>
-      <table class="lines ffv"><thead><tr><th>品目</th><th class="num">個数</th><th class="num">読み取り数</th><th class="ffv-judge">照合</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="ffv-foot"><button type="button" class="md ghost back-btn" data-shelfverify-close="${reg}:${side}" >バック</button></div>
     </div>`;
 }
 
@@ -252,10 +189,6 @@ function changeDue(side: Side, amount: number, tendered: number): string {
   return `<div class="thanks"><div class="big">${msg}</div>${tendered ? `<p class="small">お預かり ${yen(tendered)}</p>` : ""}</div>`;
 }
 
-export function isoDate(t: Date): string {
-  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
-}
-
 function idCard(reg: number, age: number, v: CounterView, a: (n: Action) => Gate): string {
   const choose = (idCheck: boolean, label: string, cls = "") =>
     btn(label, { type: "choose_age_check", register: reg, side: "counter", id_check: idCheck }, a("choose_age_check"), cls);
@@ -265,14 +198,8 @@ function idCard(reg: number, age: number, v: CounterView, a: (n: Action) => Gate
         <div class="point-choices">${choose(true, "する", "primary")}</div>
       </div>${skipCorner({ type: "choose_age_check", register: reg, side: "counter", id_check: false }, a("choose_age_check"))}`;
   }
-  const st = a("check_id");
-  // 法令の年齢制限（酒・たばこ）は免許証・マイナンバーカード、店舗が任意で決めた年齢制限だけなら学生証など顔写真付きの身分証も可。
-  // デジタル身分証は偽造が容易なので、どちらでも認めない
-  // 外国人の在留カード・特別永住者証明書・パスポートは法令の年確でも認める
-  const ids = v.age_official_id ? "運転免許証またはマイナンバーカードで確認してください<br>在留カード・特別永住者証明書・パスポートも可" : "学生証など顔写真付きの身分証で確認できます<br>デジタル身分証は不可";
-  return `<div class="point-screen id-entry">
-      ${msg("身分証の生年月日を入力してください", ids)}
-      ${padField(reg, "counter", "birth", padValue.get(padValueKey(reg, "birth")) ?? "", "例 19821002", "身分証の生年月日（西暦8桁）", undefined, "birth-field", st)}
+  return `<div class="point-screen">
+      ${msg("マイナンバーカードをお願いしてください", `お客様が${device("決済端末")}にかざすと、年齢を確かめます`)}
     </div>${skipCorner({ type: "choose_age_check", register: reg, side: "counter", id_check: false }, a("choose_age_check"))}`;
 }
 
@@ -396,13 +323,11 @@ function passedCard(reg: number, side: Side, v: CounterView): string {
   const next = `<div class="point-choices">${btn("次へ", { type: "dismiss_passed", register: reg }, { allowed: true, reason: null }, "primary")}</div>`;
   if (p.kind === "age")
     return side === "counter"
-      ? `<div class="point-screen passed">${mark}${msg(`${p.age}歳以上であることを確認しました`, "身分証をお返しください")}${next}</div>`
+      ? `<div class="point-screen passed">${mark}${msg(`${p.age}歳以上であることを確認しました`)}${next}</div>`
       : `<div class="point-screen passed">${mark}${msg("年齢確認が完了しました", "ご協力ありがとうございました")}</div>`;
-  // FF はスタッフが取り仕切るので、スタッフ操作モードの売り場側には出さない。たばこの本登録の画面で済んだときは、その画面の言葉で
+  // FF はスタッフが取り仕切るので、売り場側には出さない
   if (side !== "counter") return "";
-  return shelfVerifying.has(`${reg}:counter`)
-    ? `<div class="point-screen passed">${mark}${msg("たばこを本登録しました", "仮登録がすべて済みました")}${next}</div>`
-    : `<div class="point-screen passed">${mark}${msg("お渡しを確認しました", "お渡し照合がすべて済みました")}${next}</div>`;
+  return `<div class="point-screen passed">${mark}${msg("お渡しを確認しました", "お渡し照合がすべて済みました")}${next}</div>`;
 }
 
 export function pendingParcel(lines: CounterLine[]): CounterLine | undefined {
@@ -424,12 +349,6 @@ function parcelNote(reg: number, l: CounterLine): string {
       ? ["重さを計測しています", "重さが30kg以内の荷物についてお取り扱いします"]
       : ["長さを計測しています", "三辺の合計が200cm以内の荷物についてお取り扱いします"];
   return pairNote(head, parcelError.get(reg) ?? sub);
-}
-
-function parcelWait(): string {
-  return `<div class="point-screen pair-note parcel-wait">
-      ${msg("スタッフがお伺いします", "伝票を貼り付けてお待ちください<br>伝票の貼り付け、梱包はお客様責となります")}
-    </div>`;
 }
 
 function parcelStep(reg: number, l: CounterLine, st: Gate, count: number): string {
@@ -556,9 +475,9 @@ export function stampVerifyScreen(reg: number, side: Side, bills: BillRow[], st:
 
 // 通常のお買い物：税抜 5 万円以上をクレジットカード以外で受け取ると、レシートに収入印紙が要る。
 // レシートは決済のあとに出るので、確認も決済のあと（お釣り・お礼の案内の前）
-export function receiptStampScreen(reg: number, side: Side, rs: { stamp: number; base: number }, receiptNo: number | undefined, st: Gate, staffPresent = true): string {
+export function receiptStampScreen(reg: number, side: Side, rs: { stamp: number; base: number }, receiptNo: number | undefined, st: Gate): string {
   if (side === "floor")
-    return `<div class="point-screen pair-note">${staffPresent ? msg("レシートに収入印紙を貼り付けています", "少々お待ちください") : msg("レシートに収入印紙を貼り付けます", "スタッフが向かっています")}</div>`;
+    return `<div class="point-screen pair-note">${msg("レシートに収入印紙を貼り付けています", "少々お待ちください")}</div>`;
   const off = st.allowed ? "" : ` disabled title="${esc(st.reason ?? "")}"`;
   return `<div class="ffv-screen bill-verify stamp-verify">
       <div class="big">収入印紙の貼り付け確認</div>
@@ -567,9 +486,9 @@ export function receiptStampScreen(reg: number, side: Side, rs: { stamp: number;
     </div>`;
 }
 
-export function billPayCard(count: number, selfOperated = false): string {
+export function billPayCard(count: number): string {
   return `<div class="point-screen bill-pay">
-      ${msg(`公共料金${billN(count)}を受け付けます`, selfOperated ? "現金はスタッフがお預かりします<br>スタッフをお呼びください" : "現金でお支払いください")}
+      ${msg(`公共料金${billN(count)}を受け付けます`, "現金でお支払いください")}
     </div>`;
 }
 
@@ -655,17 +574,17 @@ const splitNote = (method: string, cashlessDue: number, due: number): string =>
   `${METHOD_LABEL[method]}で <b>${yen(cashlessDue)}</b>、切手・チケット・お支払いの <b>${yen(due - cashlessDue)}</b> はそのあと現金で`;
 
 /** 支払方法を選んだときの案内。選んだ側には青文字（p.guide）で出す。
- *  inert＝その画面からは操作できない（セルフ操作モードのレジカウンター側）。青文字にせず、操作できない部品と同じグレー */
-function payHint(method: string | null, blocker: string | null, inserted: number, due: number, cashlessDue = due, counter = false, settleIn: number | null = null, selfOperated = false, inert = false): string {
+ *  inert＝その画面からは操作できない（セルフレジのレジカウンター側）。青文字にせず、操作できない部品と同じグレー */
+function payHint(method: string | null, blocker: string | null, inserted: number, due: number, cashlessDue = due, counter = false, settleIn: number | null = null, selfService = false, inert = false): string {
   if (blocker) return `<p class="muted">${esc(blocker)}</p>`;
   const guide = inert ? `<p class="guide off">` : `<p class="guide">`;
   if (method && method !== "cash") {
-    // スタッフ操作モードのレジカウンター側は、キャッシュレスでスタッフのなすべき作業を出す（かざすのはお客様、バーコード決済はスタッフがスキャン）
+    // 有人レジのレジカウンター側は、キャッシュレスでスタッフのなすべき作業を出す（かざすのはお客様、バーコード決済はスタッフがスキャン）
     const op = counter ? (method === "qr" ? "決済用バーコードをスキャンしてください" : `お客様に${TAP_DEVICE(method)}の位置を案内してください`) : `${TAP_THING[method]}を${TAP_DEVICE(method)}にかざしてください`;
     const split = cashlessDue < due ? `<br>${splitNote(method, cashlessDue, due)}` : "";
     return `${guide}${op}${split}</p>`;
   }
-  if (selfOperated) return "";
+  if (selfService) return "";
   if (inserted && due > 0) return `<div class="big">不足額 ${yen(due)}</div>`;
   const sec = Math.ceil((settleIn ?? INSERT_DONE_MS) / 1000);
   if (inserted) return counter ? `<div class="big">${sec}秒の無操作で、お支払いを確定します</div>` : `<div class="big">追加投入の受付 残り${sec}秒</div>`;
@@ -674,7 +593,7 @@ function payHint(method: string | null, blocker: string | null, inserted: number
   return counter ? `<p>お預かりした現金を${device("入金ボックス")}に入れるか、支払方法を選んでください</p>` : `<p>お支払い方法をお申しつけください</p>`;
 }
 
-/** スタッフ操作モードの売り場側：スタッフが支払方法を選んだら、その決済の操作を案内する。
+/** 有人レジの売り場側：スタッフが支払方法を選んだら、その決済の操作を案内する。
  *  お客様が押したボタンの案内ではないので青文字にせず、大きなテキスト／小さなテキストで出す */
 function floorPayGuide(method: string, cashlessDue: number, due: number): string {
   if (method === "cash") return msg("スタッフが現金をお預かりします");
@@ -735,7 +654,7 @@ function counterLine(reg: number, l: CounterLine, v: CounterView, side: Side): s
       ? `${n}`
       : qtyCell(reg, side, { id: l.id, qty: n }, remove, { type: "remove_line", register: reg, side, line_id: l.id }, l.kind === "service", l.fresh, lineMax(l, v.lines));
   return `<tr class="${flash(reg, l.id)}${tags.length ? " flagged" : ""}">
-    <td>${esc(lineName(l))} ${[...tags, ...coupon].join(" ")}${svc}</td>
+    <td>${esc(l.name)} ${[...tags, ...coupon].join(" ")}${svc}</td>
     <td class="num">${qty}</td>
     <td class="num">${l.kind === "service" && !l.done && !l.amount ? "—" : amountCell(l.amount, v.coupons, l.id)}</td>
   </tr>`;
@@ -750,7 +669,7 @@ export const qtyEntry = new Map<string, { id: number; digits: string }>();
 
 /** 数量 0 の確認（user 2026-11-25）。テンキーで 0 を決定したら、すぐには取り除かず年確と同じ形の確認の画面を出す。
  *  同じ商品の行が複数あると（ソフトドリンク×3・サンドイッチ×1・ソフトドリンク×24）どの行が消えたかわかりにくく、
- *  とくにセルフ操作モードで困るので、「はい」で取り除いたら回収イベントと同じ形で、取り除いた品名と点数を見せてから明細に戻る。
+ *  とくにセルフレジで困るので、「はい」で取り除いたら回収イベントと同じ形で、取り除いた品名と点数を見せてから明細に戻る。
  *  received：お渡し済みの FF（取り除くと回収の案内が出るので、取り除いた案内は出さない） */
 export const zeroAsk = new Map<string, { id: number; name: string; qty: number; received: boolean }>();
 export const zeroDone = new Map<string, { name: string; qty: number }>();
@@ -814,7 +733,7 @@ export function qtyPopup(r: RegisterView, side: Side): string {
     </div>`;
 }
 
-export type PadTarget = "pcm" | "pkg" | "post" | "birth" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn" | "shf" | "shq" | "shr";
+export type PadTarget = "pcm" | "pkg" | "post" | "ffv" | "tkh" | "tkr" | "inlet" | "mamt" | "mpw" | "ppt" | "cpn";
 /** error：テンキーの「決定」で送った入力が受け付けられなかった理由。テンキーを開いたまま表示し、次のキーで消す */
 export type PadEntry = { target: PadTarget; line?: number; digits: string; error?: string };
 export const padEntry = new Map<string, PadEntry>();
@@ -824,7 +743,6 @@ export const PAD: Record<PadTarget, { title: string; unit: string; max: number; 
   pcm: { title: "三辺の長さの合計", unit: "cm", max: 3 },
   pkg: { title: "荷物の重さ", unit: "kg", max: 3, decimal: true },
   post: { title: "お届け先の郵便番号（7桁）", unit: "", max: 7, code: true },
-  birth: { title: "身分証の生年月日（西暦8桁）", unit: "", max: 8, code: true },
   ffv: { title: "お渡し数", unit: "", max: 3, code: true },
   tkh: { title: "お渡し枚数", unit: "枚", max: 3, code: true },
   tkr: { title: "受け取り枚数", unit: "枚", max: 3, code: true },
@@ -833,9 +751,6 @@ export const PAD: Record<PadTarget, { title: string; unit: string; max: number; 
   mpw: { title: "店舗パスワード", unit: "", max: 8, code: true },
   ppt: { title: "使うポイント数", unit: "P", max: 5 },
   cpn: { title: "取り消す枚数", unit: "枚", max: 3 },
-  shf: { title: "棚番号", unit: "番", max: 3 },
-  shq: { title: "お求めの数量", unit: "", max: 2 },
-  shr: { title: "読み取り数", unit: "", max: 2, code: true },
 };
 /** 入力フォームの幅の見本：いちばん長く打ち込んだときの表示（law.ts fitForms が幅を決める） */
 const padFit = (target: PadTarget): string => padShow(target, "0".repeat(PAD[target].max)) + (PAD[target].decimal ? "." : "");
@@ -863,8 +778,7 @@ export function padPopup(r: RegisterView, side: Side): string {
   const ok = e.digits !== "" ? d.code || Number(e.digits) > 0 : e.target === "inlet" && !r.menu && inserted > 0;
   const now = e.target === "inlet" && inserted ? `<div class="qty-pop-note muted">入金済み ${yen(inserted)}</div>` : "";
   const name = e.target === "ffv" ? r.counter.lines.find((l) => l.id === e.line)?.name : undefined;
-  const held = e.target === "shr" ? r.counter.lines.find((l) => l.id === e.line) : undefined;
-  const title = name ? `${name}の${side === "floor" ? "お受け取り数" : "お渡し数"}` : held ? `${lineName(held)}の読み取り数` : d.title;
+  const title = name ? `${name}のお渡し数` : d.title;
   // 最下段は左から バック・削除（←）・決定、どれも数字のキーと同じ大きさ（user 2026-11-17）
   const last = `${PAD_GAP}${k("0")}${d.decimal ? k(".", ".") : PAD_GAP}${k("cancel", "バック", "pad-key pad-fn ghost back-btn")}${k("back", "←", "pad-key pad-fn neg")}<button type="button" class="pad-key pad-fn primary" data-pad="${reg}:${side}:ok"${ok ? "" : " disabled"}>決定</button>`;
   const shown = padShow(e.target, e.digits);
@@ -890,7 +804,7 @@ function returned2000(side: Side): string {
   );
 }
 
-/** 呼び鈴が不通（セルフ操作モード）：呼び出しが届かないので、お客様に店員へ直接声をかけてもらう */
+/** 呼び鈴が不通（スタッフのいないレジ）：呼び出しが届かないので、お客様に店員へ直接声をかけてもらう */
 function bellDeadScreen(): string {
   return confirm(msg("呼び出し端末が動作していません", "お手数ですが、店員に直接お声かけください"));
 }
@@ -909,7 +823,7 @@ function simClock(snap: Snapshot, t: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-/** 非常事態モード（旧 エマージェンシーモード）：セルフ操作モードでスタッフがログインしないまま、呼び鈴を3分以上押しっ放し、
+/** 非常事態モード（旧 エマージェンシーモード）：スタッフがログインしていないレジで、呼び鈴を3分以上押しっ放し、
  *  または3分以内に30回以上鳴らした（core emergency_due）。両画面を警告（赤の大きなテキスト・オレンジの小さなテキスト・やわらかい黄色）に置き換える。
  *  レジカウンター側は帯（二段目）を出さず、「非常事態モードを解除します」の案内と解除ボタンだけ。オーナーと担当スーパーバイザーの連絡先は最下段
  *  （emergencyContactsRow）。解除はログインなしで誰でも押せる（駆け付けた警察官・救急隊が解除する、user 2026-11-14）。ログインだけでは解除しない */
@@ -937,55 +851,32 @@ function emergencyEnded(snap: Snapshot, log: { started_at: number; ended_at: num
 export function callScreen(r: RegisterView): string {
   const v = r.counter;
   // 用件は最初の呼び出しの一件だけ（「＆」で繋がない）。スタッフがレジに着けば、残りはお客様との対話でわかる（user 2026-11-14）。
-  // 用件はコアが決める：ボタンの呼び出しはボタンの文言、商品登録・お会計からの呼び出しは「お支払い」「宅配便」など具体的に
+  // セルフレジにはログインがないので、「対応しました」で鳴動を止める（スタッフバーコードを読んでも同じ）
   const first = [...v.calls].sort((a, b) => a.created_at - b.created_at || a.id - b.id)[0];
   const reason = first?.topic ?? "";
-  const bill = first?.kind === "bill" ? first : undefined;
-  // 用件だけを第一待ち受けの「セルフレジ」と同じ特大の文字で（呼び鈴の絵・詳細・経過時間は出さない。経過秒数は最下段に出す、user 2026-11-14）。
-  // 公共料金の枚数だけは対応の準備に要るので残す。長い用件は画面の幅に収まるよう文字を小さくする
   return `<div class="call-screen">
       <b class="call-reason mode-big">${esc(reason)}</b>
-      ${bill ? `<p class="bill-call"><span class="bill-n">${esc(bill.detail)}</span></p>` : ""}
-      <p class="small">鳴動を止めるにはログインしてください</p>
+      ${r.kind === "self_service" ? `<div class="point-choices counter-only">${btn("対応しました", { type: "answer_call", register: r.id }, undefined, "primary")}</div>` : `<p class="small">鳴動を止めるにはログインしてください</p>`}
     </div>`;
 }
 
-function cashOnlyWait(names: string[]): string {
-  return `<div class="point-screen">
-      ${msg(`${esc(names.join("・"))}は現金のみのお取り扱いです`, "スタッフをお呼びしました<br>そのままお待ちください")}
-    </div>`;
+/** セルフレジのレジカウンター側でスタッフバーコードを読んだとき：有人レジのトラブルのときだけ、役割を交代する（仕様 4.6） */
+function swapScreen(r: RegisterView, snap: Snapshot): string {
+  const swaps = snap.registers
+    .filter((o) => o.kind === "attended")
+    .map((o) => btn(`レジ${o.id}と交代する`, { type: "swap_roles", register: r.id, with: o.id }, undefined, "primary"))
+    .join("");
+  return confirm(`${msg("有人レジと役割を交代しますか？", "有人レジのトラブルのときだけ交代してください")}
+      <div class="point-choices counter-only">${swaps}</div>
+      <div class="back-foot counter-only">${btn("バック", { type: "cancel_swap", register: r.id }, undefined, "md ghost back-btn")}</div>`);
 }
 
-function cashCallWait(): string {
-  return `<div class="point-screen">
-      ${msg("現金は店員がお預かりいたします", "店員が向かっています")}
-    </div>`;
-}
+/** 売り場側の年齢確認（有人レジで「する」を選んだとき、セルフレジでたばこを買うとき）。お客様がマイナンバーカードを決済端末にかざす */
+const myNumberNote = (v: CounterView, extra = ""): string =>
+  `<div class="point-screen pair-note">${msg("マイナンバーカードをかざしてください", `${device("決済端末")}で、${v.required_age}歳以上であることを確かめます<br>個人情報は保存しません${extra}`)}</div>`;
 
-function ageWait(age: number): string {
-  return `<div class="point-screen">
-      ${msg("年齢確認が必要な商品が含まれています", `${age}歳前後のお客様は身分証をご準備ください`)}
-    </div>`;
-}
-
-/** 外国人の身分証（法令の年確でも認める）。並べると日本人にも外国人にも冗長なので、日本語の案内の下に英語で添える。
- *  店舗が任意で決めた年確（花火など）には添えない：日本語を介さない外国人の小中高生が買うのはまれ */
-const FOREIGN_IDS = `<span lang="en" data-i18n-skip>Also OK: Residence Card, Special Permanent Resident Certificate, Passport</span>`;
-
-/** 年確のあいだの売り場側。スタッフが「する」を選んだら身分証の提示をお願いし、
- *  スタッフが生年月日を打ち始めたら（テンキーを開いたら）判定中であることと、個人情報を残さないことを伝える */
-function ageNote(reg: number, v: CounterView): string {
-  if (!v.id_pending) return pairNote("年齢確認が必要な商品が含まれています");
-  const typing = padEntry.get(`${reg}:counter`)?.target === "birth" || !!padValue.get(padValueKey(reg, "birth"));
-  return typing
-    ? pairNote("生年月日から年齢を判定しています", "端末は個人情報を保存しません")
-    : `<div class="point-screen pair-note">${msg(
-        "年齢確認が必要な商品が含まれています",
-        v.age_official_id
-          ? `免許証またはマイナンバーカードの提示をお願いいたします<br>${FOREIGN_IDS}`
-          : "学生証など顔写真付きの身分証の提示をお願いいたします<br>デジタル身分証はご利用いただけません",
-      )}</div>`;
-}
+/** 年確のあいだの売り場側 */
+const ageNote = (v: CounterView): string => (v.id_pending ? myNumberNote(v) : pairNote("年齢確認が必要な商品が含まれています"));
 
 function ageStep(reg: number, v: CounterView, side: Side, a: (n: Action) => Gate): string {
   const age = v.required_age;
@@ -1110,42 +1001,44 @@ export function returnedCard(reg: number, side: Side, returned: Returned[], done
 }
 
 export const scanGuide = new Map<string, GuideKind>();
-export type GuideKind = "item" | "bag" | "point" | "pay" | "coupon" | "shop" | "parcel" | "bill";
-/** セルフ操作モードの案内ボタン。一段目＝商品・レジ袋・お支払い・宅配便、二段目＝ポイント・クーポン（user 2026-11-16） */
+export type GuideKind = "item" | "bag" | "point" | "coupon" | "shop" | "parcel" | "bill";
+/** セルフレジの案内ボタン */
 // 並べ方（行の分け方・位置）はレイアウトの法則（law.ts）が決めるので、ここでは順番だけを書く
 const GUIDES: [GuideKind, string, string][] = [
   ["item", "商品", "商品のバーコードをスキャンしてください"],
   ["bag", "レジ袋", "レジ袋のバーコードをスキャンしてください"],
-  ["pay", "お支払い", "支払い用紙のバーコードをスキャンしてください"],
-  ["parcel", "宅配便", "送り状または受け取り用のバーコードをスキャンしてください"],
   ["point", "ポイント", "ポイントカードまたはポイントアプリのバーコードをスキャンしてください"],
   ["coupon", "クーポン", "引換券、割引券のバーコードをスキャンしてください"],
 ];
 
-const modeTitle = (staffOperated: boolean): string => `<span class="mode-title ${staffOperated ? "staff-operated" : "self-operated"}">${staffOperated ? "スタッフ操作モード" : "セルフ操作モード"}</span>`;
+const KIND_JA: Record<RegisterView["kind"], string> = { attended: "有人レジ", self_service: "セルフレジ" };
+const KIND_EN: Record<RegisterView["kind"], string> = { attended: "Staffed Checkout", self_service: "キャッシュレス専用 Cashless Only" };
+const selfService = (r: RegisterView): boolean => r.kind === "self_service";
+/** 有人レジにスタッフがログインしているか */
+export const staffed = (r: RegisterView): boolean => r.counter.state === "ready";
 
 /** 待ち受けの帯：会計ボタンを含む帯（.reg-top）と同じ縦幅。呼び鈴（大きめ）を中央に、左に言語切り替え、右に電子マネー（チャージ・残高照会）を寄せる
- *  言語切り替えは押した側の画面だけを切り替える（日本語・英語、標準は英語）。セルフ操作モードのレジカウンター側は操作不可。
- *  電子マネーはスタッフ操作モードの売り場側では表示のみ。その側は呼び鈴がないので、言語と電子マネーを中央に詰める。商品登録が始まると呼び鈴はヘッダーに戻る */
+ *  言語切り替えは押した側の画面だけを切り替える（日本語・英語、標準は英語）。セルフレジのレジカウンター側は操作不可。
+ *  電子マネーは有人レジの売り場側では表示のみ、セルフレジでは残高照会だけ。呼び鈴のない側は、言語と電子マネーを中央に詰める。商品登録が始まると呼び鈴はヘッダーに戻る */
 function welcomeBand(r: RegisterView, side: Side, emoney: Gate, emoneyRo: boolean): string {
   const mirror = ' tabindex="-1" aria-disabled="true"';
   const big = (cls: string, main: string, sub: string, ro: boolean, attrs: string) =>
     `<button type="button" class="band-btn neg ${cls}${ro ? " mirror-only" : ""}"${cls === "lang-btn" ? " data-i18n-skip" : ""}${ro ? mirror : attrs}><b>${main}</b><small>${sub}</small></button>`;
-  const langRo = r.mode === "self_operated" && side === "counter";
-  const cmd = { type: "start_emoney", register: r.id, side, kind: "menu" };
+  const langRo = r.kind === "self_service" && side === "counter";
+  const cmd = { type: "start_emoney", register: r.id, side, kind: selfService(r) ? "inquiry" : "menu" };
   const lang = big("lang-btn", "Language", "言語", langRo, ` data-lang="${r.id}:${side}" title="この画面の言語を切り替える／Switch this screen's language"`);
-  const money = big("emoney-btn", "電子マネー", "チャージ・残高照会", emoneyRo, ` data-cmd="${esc(JSON.stringify(cmd))}"${emoney.allowed ? "" : ` disabled title="${esc(emoney.reason ?? "")}"`}`);
-  // 呼び鈴のない側（スタッフ操作モードの売り場側）は空きを作らず、両ボタンを中央に詰める
+  const money = big("emoney-btn", "電子マネー", selfService(r) ? "残高照会" : "チャージ・残高照会", emoneyRo, ` data-cmd="${esc(JSON.stringify(cmd))}"${emoney.allowed ? "" : ` disabled title="${esc(emoney.reason ?? "")}"`}`);
+  // 呼び鈴のない側（スタッフがいる有人レジの売り場側）は空きを作らず、両ボタンを中央に詰める
   const bell = bellBtn(r, side);
   return `<div class="reg-top welcome-band"><div class="band-row" data-law>${lang}${bell ? `<span class="bell-slot">${bell}</span>` : ""}${money}</div></div>`;
 }
 
-export function welcome(r: RegisterView, side: Side, emoney?: Gate): string {
+export function welcome(r: RegisterView, side: Side, emoney?: Gate, tobacco = false): string {
   const reg = r.id;
   const on = scanGuide.get(`${reg}:${side}`);
   const guide = GUIDES.find(([k]) => k === on);
   return `<div class="welcome${emoney ? " scan-welcome" : ""}">
-      ${msg("バーコードをスキャンしてください", "すべてのバーコードを受け付けます")}
+      ${msg("バーコードをスキャンしてください", tobacco ? "現金・お酒・公共料金・宅配便は有人レジで承ります" : "現金・お酒・たばこ・公共料金・宅配便は有人レジで承ります")}
       <div class="guide-row" data-law>${GUIDES.map(([k, label]) => `<button type="button" class="guide-btn ${k === on ? "on" : ""}" data-guide="${reg}:${side}:${k}">${label}</button>`).join("")}</div>
       ${guide ? `<p class="guide">${guide[2]}</p>` : ""}
     </div>`;
@@ -1156,26 +1049,26 @@ export type CancelStage = "choose" | "void" | "item";
 /** 取消しを押したレジと、押した側・段階（user 2026-11-20、旧「取引中止」） */
 export const cancelAsk = new Map<number, { side: Side; stage: CancelStage }>();
 
-/** 帯の左のボタンの名前：スタッフ操作モードは「取消し」、セルフ操作モードは「取引中止」（user 2026-11-21） */
-const cancelLabel = (r: RegisterView) => (r.mode === "staff_operated" ? "取消し" : "取引中止");
+/** 帯の左のボタンの名前：有人レジは「取消し」、セルフレジは「取引中止」（user 2026-11-21） */
+const cancelLabel = (r: RegisterView) => (r.kind === "attended" ? "取消し" : "取引中止");
 
 /** 取消し：取引を取り消すか、明細があれば商品を取り消すかを選ぶ入口。取引を取り消せるときに押せる。
- *  商品取消し（取消しキー＋スキャン）はレジの素人のお客様には学習の負担が大きいので、スタッフ操作モードだけ（user 2026-11-21）。
- *  セルフ操作モードは「取引中止」で、押すとすぐ取引の中止の確認に進む */
+ *  商品取消し（取消しキー＋スキャン）はレジの素人のお客様には学習の負担が大きいので、有人レジだけ（user 2026-11-21）。
+ *  セルフレジは「取引中止」で、押すとすぐ取引の中止の確認に進む */
 function cancelBtn(r: RegisterView, side: Side, st: Gate): string {
-  const staff = r.mode === "staff_operated";
+  const staff = r.kind === "attended";
   const title = st.allowed ? (staff ? "取引か商品を取り消す" : "取引を中止する（確認があります）") : (st.reason ?? "");
   return `<button type="button" class="void-btn"${st.allowed ? ` data-cancel-ask="${r.id}:${side}:${staff ? "choose" : "void"}"` : " disabled"} title="${esc(title)}">${cancelLabel(r)}</button>`;
 }
 
 function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number }[]; total: number; inserted: number }): string {
   const reg = r.id;
-  const staff = r.mode === "staff_operated";
+  const staff = r.kind === "attended";
   const stage = staff ? (cancelAsk.get(reg)?.stage ?? "choose") : "void";
   // 廃棄登録・FF鮮度管理の取消しは、取引ではなく登録（明細）を取り消す
   const whole = stockEntry(r) ? "登録" : "取引";
-  const acts = r.mode === "staff_operated" ? r.counter.actions : r.floor.actions;
-  if (r.mode === "staff_operated" && side === "floor") return pairNote(stage === "void" ? "取引の取り消しを確認しています" : "スタッフが取り消しの操作をしています");
+  const acts = r.kind === "attended" ? r.counter.actions : r.floor.actions;
+  if (r.kind === "attended" && side === "floor") return pairNote(stage === "void" ? "取引の取り消しを確認しています" : "スタッフが取り消しの操作をしています");
   const backTo = (to: CancelStage | "") => `<div class="back-foot"><button type="button" class="md ghost back-btn" data-cancel-ask="${reg}:${side}:${to}">バック</button></div>`;
   if (stage === "choose") {
     const item = find(acts, "remove_line");
@@ -1204,30 +1097,35 @@ function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number 
     </div>${backTo(staff ? "choose" : "")}`;
 }
 
-const STAFF_OP_GUIDES: [GuideKind, string, string][] = [
+const ATTENDED_GUIDES: [GuideKind, string, string][] = [
   ["shop", "お買い物", "商品のバーコードをスキャンしてください"],
   ["parcel", "宅配便", "送り状または受け取り用のバーコードをスキャンしてください"],
   ["bill", "お支払い", "支払い用紙のバーコードをスキャンしてください"],
 ];
 
-function staffOperatedWelcome(r: RegisterView, side: Side): string {
+function attendedWelcome(r: RegisterView, side: Side): string {
   const reg = r.id;
   const on = scanGuide.get(`${reg}:counter`);
   const ro = side === "floor";
-  const guide = STAFF_OP_GUIDES.find(([k]) => k === on);
-  const guides = STAFF_OP_GUIDES.map(
+  // スタッフがいないあいだは、レジカウンター側にログイン、売り場側に呼び鈴を案内する
+  if (!staffed(r)) {
+    const [head, sub] = ro ? ["いらっしゃいませ", r.waiting_calls.length ? "少々お待ちください" : "呼び鈴を押してスタッフをお呼びください"] : ["スタッフバーコードを読み取ってください", "読み取ると接客を始められます"];
+    return `${welcomeBand(r, side, find(r.counter.actions, "emoney"), ro)}<div class="welcome attended-welcome">${msg(head, sub)}</div>`;
+  }
+  const guide = ATTENDED_GUIDES.find(([k]) => k === on);
+  const guides = ATTENDED_GUIDES.map(
     ([k, label]) =>
       `<button type="button" class="guide-btn ${k === on ? "on" : ""}${ro ? " mirror-only" : ""}"${ro ? ' tabindex="-1" aria-disabled="true"' : ` data-guide="${reg}:counter:${k}"`}>${label}</button>`,
   ).join("");
   const [head, sub] = ro ? ["いらっしゃいませ", "ご用件をお申し付けください"] : ["お辞儀とご挨拶をしましょう", "ご用件をお伺いしてください"];
-  return `${welcomeBand(r, side, find(r.counter.actions, "emoney"), ro)}<div class="welcome staff-operated-welcome">${msg(head, sub)}
+  return `${welcomeBand(r, side, find(r.counter.actions, "emoney"), ro)}<div class="welcome attended-welcome">${msg(head, sub)}
       <div class="guide-row" data-law>${guides}</div>
       ${guide && !ro ? `<p class="guide">${guide[2]}</p>` : ""}
       ${welcomeFoot(r, side)}
     </div>`;
 }
 
-export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "counter", snap?: Snapshot): string {
+export function attendedScreen(r: RegisterView, side: Side = r.active_side ?? "counter", snap?: Snapshot): string {
   // 廃棄登録・FF鮮度管理はレジカウンター側に買い物の明細画面を流用し、売り場側は店舗メニュー中と同じ休止中
   const stock = stockEntry(r);
   if (r.menu && !(stock && side === "counter")) return side === "counter" ? storeMenu(r, snap) : pausedScreen();
@@ -1243,7 +1141,7 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
   if (r.last_receipt && !v.lines.length) return (r.change_left ? changeLeft() : confirm(r.outlet ? changeDue(side, r.outlet, r.last_receipt.method.includes("現金") ? r.last_receipt.paid : 0) : thanks(r.last_receipt)));
   if (!v.lines.length && !v.coupons.length && !v.point_card) cancelAsk.delete(reg);
   // ポイントカード（アプリ）だけ読んだときも取引は始まっているので、登録画面に進む
-  if (!v.lines.length && !v.coupons.length && !v.point_card && !v.returned.length && !v.confiscated.length && !v.ff_collect.length && !zeroDone.has(`${reg}:${side}`)) return staffOperatedWelcome(r, side);
+  if (!v.lines.length && !v.coupons.length && !v.point_card && !v.returned.length && !v.confiscated.length && !v.ff_collect.length && !zeroDone.has(`${reg}:${side}`)) return attendedWelcome(r, side);
   const ro = side === "floor";
   const rows = newestFirst([...couponRows(reg, side, v.coupons, a("remove_coupon"), ro), ...v.lines.map((l): Row => [l.touched, counterLine(reg, l, v, side)])]);
   const paying = v.phase === "paying";
@@ -1267,9 +1165,8 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
       ? ageStep(reg, v, side, a)
       : "";
 
-  // お渡し前の FF と仮登録のたばこが残るあいだ、会計ボタンは確認の画面を開く。両方あれば FF のお渡し照合が先、済むとたばこの本登録へ
-  const ffWaiting = v.lines.some((l) => l.kind === "ff" && l.state === "waiting");
-  const ffFirst = !paying && (ffWaiting || v.lines.some(isShelf)) && a("check_handover").allowed;
+  // お渡し前の FF が残るあいだ、会計ボタンはお渡し照合を開く
+  const ffFirst = !paying && v.lines.some((l) => l.kind === "ff" && l.state === "waiting") && a("check_handover").allowed;
   // 販売期限切れの品を回収するまで会計は押せないので、会計ボタンはグレーアウト（core の checkout が理由つきで拒む）
   const expiredAny = v.lines.some((l) => l.expired);
   // 一部を払ったあと（電子マネーの残高を使い切って残りを現金で払うときなど）は、合計を残りのお支払い額にする
@@ -1279,7 +1176,7 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
     (ro || paying
         ? ""
         : ffFirst && !expiredAny
-          ? `<button type="button" class="primary" data-${ffWaiting ? "ffverify" : "shelfverify"}="${reg}:${side}">お会計</button>`
+          ? `<button type="button" class="primary" data-ffverify="${reg}:${side}">お会計</button>`
           : btn("お会計", { type: "checkout", register: reg, side }, a("checkout"), "primary")),
     r.points,
     ro || cancelAsk.has(reg) ? "" : cancelBtn(r, side, a("void_transaction")),
@@ -1325,7 +1222,7 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
   if (paying && slips && v.stamp_pending)
     return screen(side === "counter" ? stampVerifyScreen(reg, side, v.bills, a("affix_stamp"), false) : billNote(slips, "スタッフが領収証に収入印紙を貼り付けています"));
   if (paying && slips) return screen(side === "floor" ? billPayCard(slips) : billNote(slips, "お客様に受付点数、合計金額をお伝えください"));
-  if (agePending) return screen(side === "counter" ? pay : ageNote(reg, v));
+  if (agePending) return screen(side === "counter" ? pay : ageNote(v));
   // 回収イベント・照合の済んだ案内は、それぞれのボタン（回収しました・次へ）だけで閉じる（バックで登録画面に戻っても同じ案内が残るだけなので出さない）
   const held = firstOf([confiscatedCard(reg, side, v), passedCard(reg, side, v), side === "counter" ? ffCollectCard(reg, v) : ffReturnCard(v)]);
   if (held) return `${top}${confirm(held)}`;
@@ -1343,10 +1240,8 @@ export function staffOperatedScreen(r: RegisterView, side: Side = r.active_side 
     return screen(expiredScreen(reg, side, v.lines, a("remove_line"), true));
   if (ro && !paying && v.lines.some((l) => l.expired)) return screen(expiredScreen(reg, side, v.lines, null, false));
   if (!ro && !paying && ffVerifyOpen(reg, side, v.lines))
-    return screen(ffVerifyScreen(reg, side, v.lines, false));
+    return screen(ffVerifyScreen(reg, side, v.lines));
   closeFfVerify(reg, side);
-  if (!ro && !paying && shelfVerifyOpen(reg, side, v.lines)) return screen(shelfVerifyScreen(reg, side, v.lines));
-  shelfVerifying.delete(`${reg}:${side}`);
   if (!ro && !paying && stampVerifying.has(`${reg}:${side}`) && stampPending(v.bills))
     return screen(stampVerifyScreen(reg, side, v.bills, a("affix_stamp"), true));
   stampVerifying.delete(`${reg}:${side}`);
@@ -1425,7 +1320,7 @@ const POINT_SERVICES: [string, string][] = [
   ["📱", "ポイントアプリ"],
 ];
 
-/** スタッフ操作モードのポイントの確認中の売り場側。スタッフが「付与する」を選ぶまではカードの有無を尋ね、
+/** 有人レジのポイントの確認中の売り場側。スタッフが「付与する」を選ぶまではカードの有無を尋ね、
  *  選んだ後に「ポイントをお付けします」とカードの絵を出す（スキップした取引では一度も出さない、B-6） */
 function floorPointAsk(reading: boolean): string {
   if (!reading) return `<div class="point-screen">${msg("ポイントカード・アプリはお持ちですか")}</div>`;
@@ -1469,16 +1364,13 @@ const ON_SCREEN: RegExp[] = [
   /^販売期限切れの商品があります\n/,
   /^スタッフが公共料金の内容を確認していません$/,
   /^収入印紙の貼り付けが確認できていません$/,
-  /^(現金はスタッフがお預かりいたします\n)?スタッフをお呼びしました$/,
   /^スタッフが年齢確認をするか選んでいません$/,
-  /^スタッフが身分証の生年月日を入力していません$/,
+  /^マイナンバーカードでの年齢確認が済んでいません$/,
   /^ポイントカードの確認が済んでいません$/,
   /^適用先のないクーポンがあります\n/,
-  /^お渡し照合（FF のお渡し数・仮登録のたばこ）が済んでいません$/,
+  /^FF のお渡し照合が済んでいません$/,
   /^サービス商品の受付が済んでいません$/,
-  /^スタッフがサービス商品の受付をするまでお待ちください$/,
   /^同じお届け先の荷物があるか選んでください$/,
-  /^スタッフが向かっています\nそのままお待ちください$/,
   /^チャージか残高確認を選んでください$/,
   /^先にチャージする紙幣を入金ボックスに入れてください$/,
   /^(案内を確認してから、)?電子マネーをかざしてください$/,
@@ -1564,17 +1456,18 @@ export function sharedScreen(r: RegisterView, snap: Snapshot, side: Side): strin
   if (r.paused) return pausedScreen(side === "counter" ? "スタッフバーコードを読むと再開します" : undefined);
   if (r.emergency) return emergencyScreen(r, side);
   if (r.emergency_log && side === "counter") return emergencyEnded(snap, r.emergency_log);
+  if (r.swap_ask && side === "counter") return swapScreen(r, snap);
   if (!r.menu && r.outlet_detail.some(([d]) => d === 2000)) return returned2000(side);
-  if (r.mode === "self_operated" && side === "counter" && !r.menu && r.counter.calls.length) return callScreen(r);
-  if (r.mode === "self_operated" && side === "floor" && r.bell_dead && r.counter.calls.length) return bellDeadScreen();
+  if (r.waiting_calls.length && side === "counter") return callScreen(r);
+  if (r.waiting_calls.length && side === "floor" && r.bell_dead) return bellDeadScreen();
   if (!r.menu && (r.emoney || r.emoney_short !== null || r.emoney_partial !== null)) return confirm(emoneyScreen(r, side));
-  return r.mode === "staff_operated" ? staffOperatedScreen(r, side, snap) : selfOperatedScreen(r, side);
+  return r.kind === "attended" ? attendedScreen(r, side, snap) : selfServiceScreen(r, side, snap.self_tobacco);
 }
 
 function emoneyScreen(r: RegisterView, side: Side): string {
   const reg = r.id;
-  const ro = r.mode === "staff_operated" && side === "floor";
-  const actions = r.mode === "self_operated" ? r.floor.actions : r.counter.actions;
+  const ro = r.kind === "attended" && side === "floor";
+  const actions = r.kind === "self_service" ? r.floor.actions : r.counter.actions;
   const close = (label: string) =>
     ro ? "" : `<div class="back-foot">${btn(label, { type: "close_emoney", register: reg, side }, find(actions, "emoney"), "md ghost back-btn")}</div>`;
   if (r.emoney_partial !== null) {
@@ -1596,17 +1489,10 @@ function emoneyScreen(r: RegisterView, side: Side): string {
     const st = find(actions, "resolve_emoney_short");
     const choice = (label: string, c: ShortChoice, cls = "") => btn(label, { type: "resolve_emoney_short", register: reg, side, choice: c }, st, cls);
     const short = Math.max(0, r.counter.due - r.emoney_short);
-    const staffOp = r.mode === "staff_operated";
-    if (!staffOp) {
-      // セルフ操作モード：残高不足の時点ではスタッフを呼ばない（他の決済を使うならスタッフの無駄足になる）。
-      // 「チャージまたは現金併用」（左・消極）でスタッフを呼び、「他の決済を使う」（右・積極）で支払方法の選択へ。
-      const called = r.counter.calls.some((c) => c.kind === "emoney");
-      // スタッフを呼んだあとは「他の決済を使う」も出さない（押されるとスタッフの無駄足になる）
-      const buttons = called
-        ? ""
-        : `<div class="point-choices pair">${choice("チャージまたは現金併用", "staff", "ghost")}${choice("他の決済を使う", "cancel", "primary")}</div>`;
+    if (selfService(r)) {
+      const buttons = `<div class="point-choices">${choice("他の決済を使う", "cancel", "primary")}</div>`;
       return `<div class="point-screen emoney-screen emoney-short">
-        ${msg("電子マネーの残高が足りません", `不足額 <b>${yen(short)}</b>${called ? "<br>スタッフが向かっています" : ""}`)}
+        ${msg("電子マネーの残高が足りません", `不足額 <b>${yen(short)}</b>`)}
         ${ro ? "" : buttons}
       </div>`;
     }
@@ -1647,7 +1533,7 @@ function cashBackNote(side: Side, amount: number): string {
 }
 
 /** ポイントの使い方：使える分を全部・お支払いの端数（100円未満）・ポイント数を指定。
- *  head が null の側（スタッフ操作モードの売り場側）は操作せず、案内だけを出す */
+ *  head が null の側（有人レジの売り場側）は操作せず、案内だけを出す */
 function pointsUse(r: RegisterView, side: Side, st: Gate, head: string | null): string {
   const p = r.points;
   const reg = r.id;
@@ -1691,30 +1577,30 @@ export function timeText(d: Date): string {
 /** 呼び鈴の絵（色は CSS の currentColor：押せるときは青、押せないときはグレー） */
 const BELL_SVG = `<svg class="bell-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2.5a1.5 1.5 0 0 0-1.5 1.5v.6A6.5 6.5 0 0 0 5.5 11v4.2L3.8 17.4a.9.9 0 0 0 .7 1.5h15a.9.9 0 0 0 .7-1.5l-1.7-2.2V11a6.5 6.5 0 0 0-5-6.4V4A1.5 1.5 0 0 0 12 2.5Zm-2.6 17.6a2.6 2.6 0 0 0 5.2 0Z"/></svg>`;
 
-/** 呼び鈴。レジカウンター側は応援を呼ぶ（SOS）、売り場側はスタッフを呼ぶ。スタッフ操作モードの売り場側には出さない */
+/** 呼び鈴。レジカウンター側は応援を呼ぶ（SOS）、売り場側はスタッフを呼ぶ。スタッフがいる有人レジの売り場側には出さない */
 function bellBtn(r: RegisterView, side: Side): string {
   const call = find(r.floor.actions, "call_staff");
   const sos = side === "counter";
   const tip = sos ? "仲間のスタッフを呼ぶ（押している間鳴ります）" : "スタッフを呼ぶ（押している間鳴ります）";
   const cmd = sos ? { type: "call_staff", register: r.id, topic: "sos" } : { type: "call_staff", register: r.id };
-  // 呼び鈴が不通ならグレーアウト。セルフ操作モードの売り場側だけは押せるままにし、押すと店員へ直接声をかける案内を出す
-  const dead = r.bell_dead && (sos || r.mode === "staff_operated");
+  // 呼び鈴が不通ならグレーアウト。スタッフのいない売り場側だけは押せるままにし、押すと店員へ直接声をかける案内を出す
+  const dead = r.bell_dead && (sos || staffed(r));
   const ok = call.allowed && !dead;
   const title = dead ? "呼び出し端末が動作していません" : call.allowed ? tip : (call.reason ?? "");
   // 呼び出し中も青のまま：鳴らし続け・繰り返しでエマージェンシーモードに入るので、押す意味がある
   const bell =
-    !sos && r.mode === "staff_operated"
+    !sos && staffed(r)
       ? ""
       : `<button type="button" class="bell-btn" data-hold="${esc(JSON.stringify(cmd))}" aria-label="${tip}" title="${esc(title)}"${ok ? "" : " disabled"}>${BELL_SVG}</button>`;
   return bell;
 }
 
-/** スタッフ操作モードのレジカウンター側の操作（user 2026-11-20：スワイプをやめ、とりあえずボタンを置く）。
+/** 有人レジのレジカウンター側の操作（user 2026-11-20：スワイプをやめ、とりあえずボタンを置く）。
  *  ヘッダー中央＝店舗メニュー（開けるとき＝取引がないときだけ。取引中はヘッダー中央に呼び鈴が来る。閉じるのはメニューのバック）。
  *  待ち受けの左下＝保留した取引に戻る（割り込む前だけ）、右下＝無操作の残り時間。
  *  登録画面の明細の左下＝保留（保留できない取引で押すと理由を出す） */
 const staffBtn = (label: string, cmd: Command) => `<button type="button" class="staff-btn neg" data-cmd="${esc(JSON.stringify(cmd))}">${label}</button>`;
-const staffCounter = (r: RegisterView, side: Side): boolean => side === "counter" && r.mode === "staff_operated" && !r.paused && !r.emergency && !r.menu;
+const staffCounter = (r: RegisterView, side: Side): boolean => side === "counter" && staffed(r) && !r.paused && !r.emergency && !r.menu;
 function welcomeFoot(r: RegisterView, side: Side): string {
   const back = staffCounter(r, side) && r.held && !inTransaction(r) ? staffBtn("保留に戻る", { type: "resume_held", register: r.id }) : "";
   // 無操作の残り時間は明細と同じく三段目の最上部の中央（user 2026-11-24）
@@ -1744,7 +1630,7 @@ function idleTop(r: RegisterView, side: Side): string {
 export function screenHead(r: RegisterView, now: Date, side: Side, idle = false): string {
   const menu = idle && staffCounter(r, side) && storeMenuUsable(r) ? staffBtn("店舗メニュー", { type: "open_menu", register: r.id, screen: "top" }) : "";
   const bell = menu || bellBtn(r, side);
-  const mode = r.emergency ? `<span class="mode-title emergency">非常事態モード</span>` : r.paused ? "" : r.menu ? `<span class="mode-title store-menu">店舗処理モード</span>` : modeTitle(r.mode === "staff_operated");
+  const mode = r.emergency ? `<span class="mode-title emergency">非常事態モード</span>` : r.paused ? "" : r.menu ? `<span class="mode-title store-menu">店舗処理モード</span>` : `<span class="mode-title">${KIND_JA[r.kind]}</span>`;
   // 日時は時刻だけ（user 2026-11-21：シミュレーターはデスクトップ・モバイルとも省略する。実機では年月日・曜日も出すのが望ましい）
   return `<span class="head-l">${mode}</span><span class="head-c">${bell}</span><span class="head-r"><time class="clock" title="${esc(dateText(now))}">${timeText(now)}</time></span>`;
 }
@@ -1762,10 +1648,10 @@ export function idleText(r: RegisterView): string {
 function idleSlot(r: RegisterView): string {
   if (r.idle_revert_in === null) return "";
   const title = r.idle_voids
-    ? r.mode === "self_operated"
+    ? selfService(r)
       ? "5分間操作がないと、取引を中止します"
-      : "5分間操作がないと、取引を中止してセルフ操作モードに戻ります"
-    : "5分間操作がないと、スタッフをログアウトしてセルフ操作モードに戻ります";
+      : "5分間操作がないと、取引を中止してスタッフをログアウトします"
+    : "5分間操作がないと、スタッフをログアウトします";
   return `<span class="idle-left" data-idle="${r.id}" title="${title}"></span>`;
 }
 
@@ -1781,9 +1667,9 @@ export const FF_PER_PAGE = 4;
 export const FRESH_TABS: readonly string[] = ["fried", "bun", "oden"];
 export type FfUi = { tab: string; page: number };
 
-/** スタッフ操作モードの売り場側の最下段（セルフ操作モードの FF・金券・たばこ・その他の段と同じ位置・高さ）に流すサイネージ。
- *  販促の告知と公共性の情報（犯罪防止の啓蒙・週間天気予報）を順番に表示する（シミュレーターの見本）。最下段を両モードで揃え、モード切り替え時の画面の変化を抑える。
- *  現物では広告を画像で流す想定なので、どのモードでも言語切り替えの対象外（data-i18n-skip） */
+/** 有人レジの売り場側の最下段（セルフレジの商品の段と同じ位置・高さ）に流すサイネージ。
+ *  販促の告知と公共性の情報（犯罪防止の啓蒙・週間天気予報）を順番に表示する（シミュレーターの見本）。
+ *  現物では広告を画像で流す想定なので、どのレジでも言語切り替えの対象外（data-i18n-skip） */
 export const SIGNAGE: readonly (readonly [string, string])[] = [
   // 値引きを約束する広告は出さない（シミュレーターに値引きの仕組みがなく、会計と食い違うため）。販促は告知の枠だけを見本にする
   ["販促キャンペーン告知", "揚げ物・中華まんなど、店舗のキャンペーンをお知らせする枠です"],
@@ -1793,31 +1679,20 @@ export const SIGNAGE: readonly (readonly [string, string])[] = [
 ];
 export const SIGNAGE_MS = 8000;
 
-/** セルフ操作モードの最下段の添え書き（user 2026-11-20）。売り場側に開示した FF タブがあるときは、
- *  「〇〇がセルフレジで買えるようになりました」とサイネージと同じ間隔（SIGNAGE_MS）で切り替える。
- *  入りきらない文は main.ts の fitNotes が電光掲示板のように流す（文字は縮めない） */
-export function callNote(openLabels: readonly string[], now = Date.now()): string {
-  const notes = ["カウンター内の商品はスタッフが対応いたします（一部商品除く）"];
-  if (openLabels.length) notes.push(`${openLabels.join("・")}がセルフレジで買えるようになりました`);
-  const note = notes[Math.floor(now / SIGNAGE_MS) % notes.length];
-  return `<p class="call-note${notes.length > 1 ? " rotating" : ""}"><span>${esc(note)}</span></p>`;
-}
+/** セルフレジの最下段の案内。入りきらない文は main.ts の fitNotes が電光掲示板のように流す（文字は縮めない） */
+const SELF_NOTE = `<p class="call-note"><span>カウンター内の商品は有人レジでお取り扱いいたします</span></p>`;
 
 export function signage(now = Date.now()): string {
   const [big, small] = SIGNAGE[Math.floor(now / SIGNAGE_MS) % SIGNAGE.length];
   return `<div class="signage" aria-label="お知らせ" data-i18n-skip>${msg(esc(big), esc(small))}</div>`;
 }
 
-/** 第一待ち受け画面：レジ前に人がいない間の待ち受け。ヘッダーと待ち受けの帯はそのまま、三段目に稼働モードを特大の文字で示し、最下段はサイネージ。
+/** 第一待ち受け画面：レジ前に人がいない間の待ち受け。ヘッダーと待ち受けの帯はそのまま、三段目にレジの種類を特大の文字で示し、最下段はサイネージ。
  *  現物ではレジ画面のカメラがレジ前の人を認識すると解除され（第二待ち受け＝従来の待ち受けへ）、シミュレーターではレジ画面にカーソルが重なると解除される */
 export function firstWelcome(r: RegisterView, side: Side): string {
-  const staffOp = r.mode === "staff_operated";
-  const band = staffOp
-    ? welcomeBand(r, side, find(r.counter.actions, "emoney"), side === "floor")
-    : welcomeBand(r, side, find(r.floor.actions, "emoney"), false);
+  const band = welcomeBand(r, side, find((selfService(r) ? r.floor : r.counter).actions, "emoney"), !selfService(r) && side === "floor");
   // 英語の添え字を小テキストで添える（user 2026-11-19）。日本語と英語を並べて出すので、休止中と同じく言語切り替えでは訳さない
-  const [ja, en] = staffOp ? ["有人レジ", "Staffed Checkout"] : ["セルフレジ", "Self Checkout"];
-  return `${band}<div class="first-welcome" data-i18n-skip><b class="mode-big">${ja}</b><small class="mode-sub">${en}</small></div>`;
+  return `${band}<div class="first-welcome" data-i18n-skip><b class="mode-big">${KIND_JA[r.kind]}</b><small class="mode-sub">${KIND_EN[r.kind]}</small></div>`;
 }
 
 /** 休止中の画面（店舗メニューを開いている間の売り場側と、レジ休止の両画面、user 2026-11-26 で一つに）：第一待ち受けと同じ形で「休止中」を特大の文字で示す。
@@ -1830,14 +1705,14 @@ export function pausedScreen(sub = "空いているレジをお使いくださ�
 export const isWelcome = (main: string): boolean => main.includes("welcome-band") && !main.includes("paused-band");
 
 
-/** セルフ操作モードの最下段：お客様の呼び出しに応答があるまで。売り場側は「スタッフを呼び出しています」（お買い物の途中の呼び出しには
- *  ほかの商品のスキャンを続けるよう添える）、
+/** スタッフのいないレジで呼び出しに応答があるまでの最下段。売り場側は「スタッフを呼び出しています」（セルフレジではスキャンを続けるよう添える）、
  *  レジカウンター側は呼び出しからの経過秒数（取り消しボタンは置かない、user 2026-11-14） */
 function callingRow(r: RegisterView, side: Side, now: number): string {
-  if (side === "floor") return `<div class="call-row calling call-wait">${msg("スタッフを呼び出しています", r.waiting_calls.every((k) => KEEP_SCANNING.includes(k)) ? KEEP_SCANNING_NOTE : "")}</div>`;
+  if (side === "floor") return `<div class="call-row calling call-wait">${msg("スタッフを呼び出しています", selfService(r) ? KEEP_SCANNING_NOTE : "")}</div>`;
   const at = r.counter.calls.filter((c) => r.waiting_calls.includes(c.kind)).map((c) => c.created_at);
   return `<div class="call-row calling call-wait">${msg(at.length ? `${secs(now, Math.min(...at))}経過` : "")}</div>`;
 }
+export const KEEP_SCANNING_NOTE = "ほかにお求めの商品があれば、続けてスキャンしてください";
 
 export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side, now = Date.now(), first = false): string {
   const reg = r.id;
@@ -1845,74 +1720,53 @@ export function itemsPanel(r: RegisterView, snap: Snapshot, ui: FfUi, side: Side
   // 非常事態モード中の売り場側の最下段：英語で「警戒してください」「通報をお願いします」（ヘッダーと同じ赤で点滅）
   if (r.emergency && side === "floor") return `<div class="call-row calling" data-i18n-skip>${msg("Stay alert", "Please call emergency services")}</div>`;
   if (r.emergency) return emergencyContactsRow();
-  // セルフ操作モードで応答のない呼び出しがあるあいだは、種類を問わず（年確・公共料金・宅配便・電子マネー・釣銭忘れなど）
-  // 最下段を呼び出し中の案内にする（user 2026-11-14：あらゆる呼び出しで挙動を揃える）。電子マネーの手続き中なども同じ
-  // FF・金券・たばこの呼び出し（四段目・五段目のボタン・タブ、作り置きの FF のお渡し前）も、まずこの案内でほかの商品のスキャンを続けるよう促し、
-  // しばらく（CALL_NOTE_MS）したらふだんの四段目・五段目に戻す（背景は黄の点滅のまま、navCalling、user 2026-12-07）
-  if (r.mode === "self_operated" && !r.paused && !r.menu && r.waiting_calls.length && !navCalling(r, snap.now)) return callingRow(r, side, snap.now);
-  // スタッフ操作モードの「取り消す商品をスキャンしてください」の場面では、最下段に FF タブを出す。
+  // 応答のない呼び出しがあるあいだは、最下段を呼び出し中の案内にする（user 2026-11-14：あらゆる呼び出しで挙動を揃える）
+  if (r.waiting_calls.length && !r.menu) return callingRow(r, side, snap.now);
+  // 「取り消す商品をスキャンしてください」の場面では、最下段に FF タブを出す。
   // FF はスキャンできないので、取り消したい FF のボタンを押すと取り消しが成立する（user 2026-11-21）
   const asked = cancelAsk.get(reg);
   const stock = stockEntry(r);
   // FF鮮度管理は作り置きのある FF のタブだけ（ドリンク・コールドは鮮度管理の対象外、四段目も置かない）
   const ffTabs = r.purpose === "ff_make" ? FF_TABS.filter(([k]) => FRESH_TABS.includes(k)) : FF_TABS;
-  if (r.mode === "staff_operated" && side === "counter" && asked?.stage === "item" && !r.paused && (!r.menu || stock)) {
+  if (r.kind === "attended" && side === "counter" && asked?.stage === "item" && !r.paused && (!r.menu || stock)) {
     const goods = r.purpose === "ff_make" ? undefined : goodsAt(snap, ui.tab);
-    if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.button, goods.tab, ui.page, "counter", find(r.counter.actions, "remove_line"), r.counter.lines, true)}`;
+    if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.tab, ui.page, "counter", find(r.counter.actions, "remove_line"), r.counter.lines, true)}`;
     const tab = ffTabs.some(([k]) => k === ui.tab) ? ui.tab : ffTabs[0][0];
     return `${ffTabRow(reg, ffTabs, tab)}${ffPage(reg, side, snap, tab, ui.page, find(r.counter.actions, "remove_line"), r.counter.lines, true)}`;
   }
   // 廃棄登録は販売時と同じ四段目・五段目（FF・金券・たばこ・その他）、FF鮮度管理は FF のタブだけ。FF は在庫の段階にかかわらず押せる
   if (stock && side === "counter" && !r.paused && !cancelAsk.has(reg)) {
     const goods = r.purpose === "ff_make" ? undefined : goodsAt(snap, ui.tab);
-    if (goods?.button.key === "tobacco") return `<p class="call-note nav-body">商品のバーコードをスキャンしてください</p>`;
-    if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.button, goods.tab, ui.page, "counter", find(r.counter.actions, "scan"), r.counter.lines)}`;
+    if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.tab, ui.page, "counter", find(r.counter.actions, "scan"), r.counter.lines)}`;
     const tab = ffTabs.some(([k]) => k === ui.tab) ? ui.tab : ffTabs[0][0];
     return `${ffTabRow(reg, ffTabs, tab)}${ffPage(reg, side, snap, tab, ui.page, find(r.counter.actions, "register_ff"), r.counter.lines, false, true)}`;
   }
   if (r.paused || r.menu || r.emoney || r.emoney_short !== null || r.emoney_partial !== null || cancelAsk.has(reg)) return "";
   if (first) return signage(now);
-  if (r.mode === "self_operated") {
-    // 売り場側にもレジカウンター側と同じ四段目・五段目のナビゲーション（user 2026-11-26）。どのボタン・タブもお客様が選べ、単品を登録できる。
-    // 設定の「呼出し」で「する」のボタン・タブは、選んだ時点でそのボタンの用件の呼び出しを立てる（たばこと同じ）。レジカウンター側は同じものを表示だけ
+  if (r.kind === "self_service") {
+    // お客様がご自分でお取りになる商品（設定で扱う FF と生花）のタブだけ。レジカウンター側は同じものを表示だけ
     const a = (n: Action) => find(r.floor.actions, n);
-    const at = selfNavAt(snap, ui.tab);
-    if (!at) return `<div class="self-nav nav-note">${callNote([], now)}</div>`;
-    const { button, tab } = at;
-    const call = navCall(reg, button.key);
-    const gate = a(call.type === "ff_button" ? "ff_button" : "call_staff");
-    const callAttr = (t: NavTabView) => (t.call && t !== tab && gate.allowed ? ` data-navcall="${esc(JSON.stringify(call))}"` : "");
-    const tabBtn = (t: NavTabView) =>
-      `<button type="button" role="tab" class="tab ff-tab ${t === tab ? "on" : ""}" data-fftab="${reg}:${t.key}"${callAttr(t)} aria-selected="${t === tab}">${esc(t.label)}</button>`;
-    // 「たばこ」には銘柄のタブを置かず、五段目はすぐ棚番号と個数の入力（user 2026-11-26）
-    if (button.key === "tobacco") return shelfRow(reg, "floor", a("hold_shelf"));
-    const row = `<div class="tabs ff-tabs self-nav" role="tablist" aria-label="${esc(button.label)}">${button.tabs.map(tabBtn).join("")}</div>`;
-    if (button.key === "ff") return `${row}${ffPage(reg, side, snap, tab.key, ui.page, a("register_ff"), r.floor.lines)}`;
-    // 商品を置いていないタブ（「拡張用」）は、単品の代わりに添え書きを出す
-    if (!tab.codes.length) return `${row}${callNote([], now)}`;
-    return `${row}${goodsPage(reg, snap, button, tab, ui.page, side, a("scan"), r.floor.lines)}`;
+    const tabs = snap.nav.flatMap((button) => button.tabs.filter((t) => t.self_service).map((tab) => ({ button, tab })));
+    const cur = tabs.find(({ tab }) => tab.key === ui.tab) ?? tabs[0];
+    const row = ffTabRow(reg, tabs.map(({ tab }) => [tab.key, tab.label] as const), cur.tab.key);
+    if (cur.button.key === "ff") return `${row}${ffPage(reg, side, snap, cur.tab.key, ui.page, a("register_ff"), r.floor.lines, false, false, false)}`;
+    return `${row}${goodsPage(reg, snap, cur.tab, ui.page, side, a("scan"), r.floor.lines)}`;
   }
-  if (r.mode === "staff_operated" && side === "floor") return signage(now);
-  if (r.mode === "staff_operated" && r.counter.phase === "paying") return "";
-  if (r.mode === "staff_operated" && (r.counter.returned.length || r.counter.confiscated.length || r.counter.ff_collect.length)) return "";
-  if (r.mode === "staff_operated" && r.counter.lines.some((l) => l.parcel || l.pickup)) return "";
-  if (r.mode === "staff_operated" && r.pickup_handover && !r.counter.lines.length) return "";
+  if (side === "floor" || !staffed(r)) return signage(now);
+  if (r.counter.phase === "paying") return "";
+  if (r.counter.returned.length || r.counter.confiscated.length || r.counter.ff_collect.length) return "";
+  if (r.counter.lines.some((l) => l.parcel || l.pickup)) return "";
+  if (r.pickup_handover && !r.counter.lines.length) return "";
   const goods = goodsAt(snap, ui.tab);
-  // スタッフはたばこの商品のバーコードを直接読み取って登録するので、レジカウンター側に棚番号と個数の仮登録は出さない（user 2026-11-26：冗長）。
-  // 案内はたばこに限らない一般の文（user 2026-11-26）：この案内のあいだもどのバーコードも受け付け、読んだバーコードのとおりに登録・呼び出しになる
-  if (goods?.button.key === "tobacco") return `<p class="call-note nav-body">商品のバーコードをスキャンしてください</p>`;
-  if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.button, goods.tab, ui.page, "counter", find(r.counter.actions, "scan"), r.counter.lines)}`;
+  if (goods) return `${goodsTabRow(reg, goods.button, ui.tab)}${goodsPage(reg, snap, goods.tab, ui.page, "counter", find(r.counter.actions, "scan"), r.counter.lines)}`;
   const tab = FF_TABS.some(([k]) => k === ui.tab) ? ui.tab : FF_TABS[0][0];
   return `${ffTabRow(reg, FF_TABS, tab)}${ffPage(reg, side, snap, tab, ui.page, find(r.counter.actions, "register_ff"), r.counter.lines)}`;
 }
 
-/** 四段目・五段目のナビゲーション（user 2026-11-25・26）。ボタン・タブの並びと設定の「呼出し」はコア（snap.floor_nav）が持つ。
- *  四段目＝「FF」「金券」「たばこ」「その他」（セルフの売り場側にあった四つをレジカウンター側にも、user 2026-11-26）、押すと五段目のタブがそのボタンのタブに変わる。
- *  スタッフ操作モードのレジカウンター側はすべて使え、セルフ操作モードの売り場側は「呼出し」を「しない」にしたボタン・タブだけ使え、
- *  ほかを押すとそのボタンの用件の呼び出し（ボタンの名前のとおり）。
- *  その他の最初のタブは売り場で管理するバーコードのない商品（「生花」＝榊・仏花、user 2026-11-28）、残りのタブは「拡張用」で商品を置かない。
- *  「たばこ」はタブを持たない（銘柄のタブは廃止、user 2026-11-26）。タブのないボタンはボタンのキーを一つのタブとして選ぶ */
-/// 仕様 8：四段目・五段目のナビゲーション
+/** 四段目・五段目のナビゲーション。ボタン・タブの並びと、セルフレジにも出すタブはコア（snap.nav）が持つ。
+ *  有人レジのレジカウンター側は四段目＝「FF」「金券」「その他」、押すと五段目のタブがそのボタンのタブに変わる。
+ *  セルフレジはお客様がご自分でお取りになる商品のタブ（設定で扱う FF と生花）だけを並べ、四段目は有人レジの案内 */
+/// 仕様 5.7：四段目・五段目のナビゲーション
 
 /** 金券の単品ボタンの表記 [一行目, 添え字]。タブの名前で何の商品かは自明なので「切手」「はがき」の添え字は付けない（user 2026-11-26）。
  *  はがきは通常・インクジェットとも 85 円なので、額面を一行目に、種類を添え字に（「インクジェット」を一行目にすると狭くて読めないほど縮む） */
@@ -1927,86 +1781,32 @@ const GOODS_LABEL: Record<string, readonly [string, string]> = {
   "4900000000233": ["仏花", "400円"],
 };
 
-/** ボタンのタブ。タブのないボタン（たばこ）は、ボタンそのものを一つのタブとして扱う（タブの段は出さない） */
-function navTabs(b: NavButtonView): NavTabView[] {
-  return b.tabs.length ? b.tabs : [{ key: b.key, label: b.label, call: b.call, codes: [] }];
-}
-
-/** レジカウンター側の五段目のタブの段。タブのないボタンは段を出さない */
+/** レジカウンター側の五段目のタブの段 */
 function goodsTabRow(reg: number, button: NavButtonView, cur: string): string {
-  return button.tabs.length ? ffTabRow(reg, button.tabs.map((t) => [t.key, t.label] as const), cur) : "";
+  return ffTabRow(reg, button.tabs.map((t) => [t.key, t.label] as const), cur);
 }
 
-/** FF 以外のボタンのタブ（金券・たばこ・その他）なら、そのボタンとタブ */
+/** FF 以外のボタンのタブ（金券・その他）なら、そのボタンとタブ */
 function goodsAt(snap: Snapshot, key: string): { button: NavButtonView; tab: NavTabView } | null {
-  for (const button of snap.floor_nav) {
+  for (const button of snap.nav) {
     if (button.key === "ff") continue;
-    const tab = navTabs(button).find((t) => t.key === key);
+    const tab = button.tabs.find((t) => t.key === key);
     if (tab) return { button, tab };
   }
   return null;
 }
 
-/** 売り場側（セルフ操作モード）で開いているボタンとタブ。選んだタブが呼び出しなら、そのボタンの最初の呼び出しでないタブ。
- *  ボタンが呼び出しなら、最初の呼び出しでないボタン。そのボタンがなければ null（タブは出さない） */
-/** セルフ操作モードで開いているボタン・タブ。選んだタブがあればそれ、なければ呼び出しでないボタンの呼び出しでないタブ（お客様が選ぶ前に
- *  呼び出しにならないものを先に見せる）、それもなければ最初のボタンの最初のタブ */
-function selfNavAt(snap: Snapshot, key: string): { button: NavButtonView; tab: NavTabView } | null {
-  const chosen = snap.floor_nav.find((b) => navTabs(b).some((t) => t.key === key));
-  const button = chosen ?? snap.floor_nav.find((b) => !b.call && navTabs(b).some((t) => !t.call)) ?? snap.floor_nav[0];
-  if (!button) return null;
-  const tabs = navTabs(button);
-  return { button, tab: tabs.find((t) => t.key === key) ?? tabs.find((t) => !t.call) ?? tabs[0] };
-}
-
-/** 四段目・五段目のボタン・タブで立てた呼び出し（FF・金券・たばこ）と、作り置きの FF のお渡し前の呼び出し */
-const NAV_CALLS: readonly string[] = ["fast_food", "voucher", "tobacco"];
-
-/** 四段目・五段目で立てた呼び出しで、最下段の呼び出し中の案内を見せてから、ふだんの四段目・五段目に戻すまでの時間（user 2026-12-07） */
-export const CALL_NOTE_MS = 3000;
-
-/** セルフ操作モードで FF・金券・たばこの呼び出しだけを待っていて、最後の呼び出しから CALL_NOTE_MS たったか。
- *  このあいだは四段目・五段目をふだんどおりに出し、背景だけ呼び出し中の黄で点滅させる（お客様は続けて登録・たばこの入力ができる） */
-export function navCalling(r: RegisterView, now: number): boolean {
-  if (r.mode !== "self_operated" || r.paused || r.menu || r.emergency || !r.waiting_calls.length) return false;
-  if (!r.waiting_calls.every((k) => NAV_CALLS.includes(k))) return false;
-  const at = r.counter.calls.filter((c) => r.waiting_calls.includes(c.kind)).map((c) => c.created_at);
-  return at.length > 0 && now - Math.max(...at) >= CALL_NOTE_MS;
-}
-
-/** お買い物の途中で立つ呼び出し（FF・金券・たばこ・その他・呼び鈴）。これだけを待っているあいだは、売り場側の呼び出し中の案内に
- *  ほかの商品のスキャンを続けるよう添える（user 2026-12-07：未スキャンの商品があるのに手を止めてしまうお客様がいそう） */
-const KEEP_SCANNING: readonly string[] = ["fast_food", "voucher", "tobacco", "customer_help"];
-export const KEEP_SCANNING_NOTE = "ほかにお求めの商品があれば、続けてスキャンしてください";
-
-/** 呼び出しのボタン・タブ（設定の「呼出し」で「する」）を売り場側で押したときの呼び出し */
-function navCall(reg: number, button: string): Command {
-  if (button === "ff") return { type: "ff_button", register: reg };
-  return { type: "call_staff", register: reg, topic: button === "voucher" ? "voucher" : button === "tobacco" ? "tobacco" : "other" };
-}
-
-/** 四段目。スタッフ操作モードのレジカウンター側は四つから一つを選ぶ切り替え（既定は「FF」、もう一度押しても戻らない）。
- *  セルフ操作モードは呼び出しでないボタンが切り替え、呼び出しのボタンは押している間の呼び出し（両画面同じ、レジカウンター側は表示だけ） */
+/** 四段目。有人レジのレジカウンター側は三つから一つを選ぶ切り替え（既定は「FF」、もう一度押しても戻らない）、セルフレジは有人レジの案内 */
 export function navFoot(r: RegisterView, snap: Snapshot, tab: string): string {
-  const reg = r.id;
-  const self = r.mode === "self_operated";
-  const cur = self ? selfNavAt(snap, tab)?.button : (goodsAt(snap, tab)?.button ?? snap.floor_nav.find((b) => b.key === "ff"));
-  const one = (b: NavButtonView) => {
-    const on = b === cur;
-    // セルフでは呼び出しのボタンも切り替えで、選んだ時点でそのボタンの用件の呼び出しを立てる（user 2026-11-26）。
-    // 呼び出しでない「たばこ」も、押した時点でたばこの呼び出しを立てる（棚のたばこはスタッフが取ってお渡しする）
-    const call = navCall(reg, b.key);
-    const gate = find(r.floor.actions, call.type === "ff_button" ? "ff_button" : "call_staff");
-    const also = self && (b.call || b.key === "tobacco") && !on && gate.allowed ? ` data-navcall="${esc(JSON.stringify(call))}"` : "";
-    const tabs = navTabs(b);
-    const first = self ? (tabs.find((t) => !t.call) ?? tabs[0]) : tabs[0];
-    return `<button type="button" class="${on ? "on" : "ghost"}" data-fftab="${reg}:${on ? tab : first.key}"${also} aria-pressed="${on}">${esc(b.label)}</button>`;
-  };
-  return `<div class="ff-open-foot goods-foot">${snap.floor_nav.map(one).join("")}</div>`;
+  if (selfService(r)) return `<div class="ff-open-foot goods-foot nav-note">${SELF_NOTE}</div>`;
+  const cur = goodsAt(snap, tab)?.button ?? snap.nav.find((b) => b.key === "ff");
+  const one = (b: NavButtonView) =>
+    `<button type="button" class="${b === cur ? "on" : "ghost"}" data-fftab="${r.id}:${b === cur ? tab : b.tabs[0].key}" aria-pressed="${b === cur}">${esc(b.label)}</button>`;
+  return `<div class="ff-open-foot goods-foot">${snap.nav.map(one).join("")}</div>`;
 }
 
 /** 金券の単品ボタン。FF の単品ボタンと同じ形・同じページ送りで、押すとその商品のバーコードを読んだのと同じ登録（取消しの場面では取り消し） */
-function goodsPage(reg: number, snap: Snapshot, _button: NavButtonView, tab: NavTabView, wantPage: number, side: Side, can: Gate, lines: readonly { name: string; qty: number }[], cancel = false): string {
+function goodsPage(reg: number, snap: Snapshot, tab: NavTabView, wantPage: number, side: Side, can: Gate, lines: readonly { name: string; qty: number }[], cancel = false): string {
   const items = tab.codes.flatMap((code) => {
     const p = snap.catalog.find((c) => c.code === code);
     const [main, sub] = GOODS_LABEL[code] ?? [p?.name ?? code, ""];
@@ -2041,7 +1841,7 @@ const ffBadge = (n: number) => (n > 0 ? `<span class="ff-badge" aria-label="${n}
 
 /** cancel＝商品取消しの場面：押すと登録せず、その FF を1点取り消す（欠品の品も取り消せる） */
 /** stock＝廃棄登録・FF鮮度管理：欠品の品も押して登録する（長押しの予約注文ではない）。押せるのでグレーにしない */
-function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: number, can: Gate, lines: readonly { name: string; kind: string; qty: number }[] = [], cancel = false, stock = false): string {
+function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: number, can: Gate, lines: readonly { name: string; kind: string; qty: number }[] = [], cancel = false, stock = false, reserve = true): string {
   const items = snap.ff_stock.filter((f) => f.tab === tab);
   // 売り場側の明細には商品コードがないので、FF の名前で数える（FF の名前は重ならない）
   const ordered = (name: string) => lines.reduce((n, l) => n + (l.kind === "ff" && l.name === name ? l.qty : 0), 0);
@@ -2055,6 +1855,8 @@ function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: 
       const cmd: Command = { type: "register_ff", register: reg, side, code: f.code, qty: 1 };
       if (stock) return withBadge(btn(ffLabel(f.code, f.name), cmd, can, `ff-item ${f.level === "out" ? "low" : f.level}`), badge);
       if (f.level !== "out" || !can.allowed) return withBadge(btn(ffLabel(f.code, f.name), cmd, can, `ff-item ${f.level}`), badge);
+      // 予約注文はスタッフがお渡しするものなので、セルフレジでは受け付けない
+      if (!reserve) return withBadge(btn(ffLabel(f.code, f.name), cmd, { allowed: false, reason: `${f.name}は売り切れです` }, "ff-item out"), badge);
       return `<button type="button" class="ff-item out" aria-disabled="true" data-ffforce="${esc(JSON.stringify({ ...cmd, force: true }))}" title="欠品：長押しで予約注文として登録します">${twoLine(ffLabel(f.code, f.name))}${badge}</button>`;
     })
     .join("");
@@ -2083,7 +1885,7 @@ const MENU_ITEMS: MenuScreen[] = ["refund", "emergency", "deposit", "expense", "
 
 export function storeMenuUsable(r: RegisterView): boolean {
   // 保留した取引があるあいだも取引中（user 2026-11-21：保留中にヘッダー中央で店舗メニューと呼び鈴が並んだ）
-  return r.mode === "staff_operated" && r.counter.state === "ready" && !r.paused && (r.menu !== null || (!inTransaction(r) && !r.held));
+  return staffed(r) && !r.paused && (r.menu !== null || (!inTransaction(r) && !r.held));
 }
 
 /** 取引中（明細・クーポンがある、または電子マネーの手続き中）は店舗メニューを開けない */
@@ -2106,14 +1908,14 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
           .map((k) => btn(MENU_LABEL[k], go(k), undefined, "menu-item"))
           .join("")}</div>
         <div class="menu-list" data-law>
-          ${btn("ログアウト", { type: "end_staff_mode", register: reg }, find(v.actions, "end_staff_mode"), "menu-item")}
+          ${btn("ログアウト", { type: "logout", register: reg }, find(v.actions, "logout"), "menu-item")}
           ${btn("レジ休止", { type: "pause", register: reg }, find(v.actions, "pause"), "menu-item")}
         </div>
         ${backFootRow(go(null))}</div>`;
     case "journal":
       return screen(`${head(MENU_LABEL[m.screen])}
         <p class="muted">準備中です（今後つくりこみます）</p>`);
-    // 廃棄登録・FF鮮度管理は買い物の明細画面を流用する（staffOperatedScreen、user 2026-12-01）
+    // 廃棄登録・FF鮮度管理は買い物の明細画面を流用する（attendedScreen、user 2026-12-01）
     case "waste":
     case "ff_fresh":
       return "";
@@ -2265,26 +2067,21 @@ export function emergencyEndReceiptText(snap: Snapshot, reg: number, log: { star
   return out.join("\n");
 }
 
-export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?? "floor"): string {
+export function selfServiceScreen(r: RegisterView, side: Side = r.active_side ?? "floor", tobacco = false): string {
   const c: FloorView = r.floor;
   const reg = r.id;
   const a = (n: Action) => find(c.actions, n);
-  if (r.bill_handover && !c.lines.length) return confirm(billHandover(reg, side, r.bill_handover, a("hand_over_bills"), r.last_receipt?.change_total ?? 0));
-  if (r.parcel_handover && !c.lines.length) return confirm(parcelHandover(reg, side, r.parcel_handover, a("hand_over_bills")));
-  if (r.ticket_handover.length && !c.lines.length) return confirm(ticketHandover(reg, side, r.ticket_handover, r.tickets_issued, r.tickets_received, r.tickets_handed, side === "counter" ? find(r.counter.actions, "hand_tickets") : find(r.floor.actions, "receive_tickets")));
-  if (r.receipt_stamp && !c.lines.length) return confirm(receiptStampScreen(reg, "floor", r.receipt_stamp, r.last_receipt?.no, a("affix_receipt_stamp"), false));
-  if (r.last_receipt && !c.lines.length) return (r.change_left ? changeLeft() : confirm(thanks(r.last_receipt)));
+  if (r.last_receipt && !c.lines.length) return confirm(thanks(r.last_receipt));
 
   const lineRows = c.lines.map((l): Row => {
-      const tags = [expiredFlag(reg, side, l, a("remove_line").allowed), ffFlag(reg, side, l, a("check_handover"), side === "floor" || !a("check_handover").allowed), stampFlag(reg, side, c.bills.find((b) => b.line_id === l.id), a("affix_stamp"), true), serviceFlag(l), ageFlag(l), limitFlag(l)].filter(Boolean);
-      const fixedHere = isBill(l) || l.pickup || l.parcel || (l.kind === "ff" && l.state === "received");
-      const n = l.tickets || l.qty;
+      const tags = [limitFlag(l)].filter(Boolean);
+      const n = l.qty;
       const qty =
-        c.phase === "registering" && !fixedHere && !(l.expired && side === "floor")
-          ? qtyCell(reg, side, { id: l.id, qty: n }, a("remove_line"), { type: "remove_line", register: reg, side, line_id: l.id }, l.kind === "service", l.fresh, lineMax(l, c.lines))
+        c.phase === "registering"
+          ? qtyCell(reg, side, { id: l.id, qty: n }, a("remove_line"), { type: "remove_line", register: reg, side, line_id: l.id }, false, l.fresh, lineMax(l, c.lines))
           : `${n}`;
       const coupon = couponFlags(reg, side, c.coupons, l.id, l.qty, a("remove_coupon"), false);
-      return [l.touched, `<tr class="${flash(reg, l.id)}${tags.length ? " flagged" : ""}"><td>${esc(lineName(l))} ${[...tags, ...coupon].join(" ")}</td><td class="num">${qty}</td><td class="num">${l.kind === "service" && !l.done && !l.amount ? "—" : amountCell(l.amount, c.coupons, l.id)}</td></tr>`];
+      return [l.touched, `<tr class="${flash(reg, l.id)}${tags.length ? " flagged" : ""}"><td>${esc(l.name)} ${[...tags, ...coupon].join(" ")}</td><td class="num">${qty}</td><td class="num">${amountCell(l.amount, c.coupons, l.id)}</td></tr>`];
     });
   const rows = newestFirst([...couponRows(reg, side, c.coupons, a("remove_coupon")), ...lineRows]);
 
@@ -2303,24 +2100,17 @@ export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?
   );
 
   if (!c.lines.length && !c.coupons.length && !c.point_card) cancelAsk.delete(reg);
-  if (!c.lines.length && !c.coupons.length && !c.point_card && !c.returned.length && !zeroDone.has(`${reg}:${side}`)) return `${welcomeBand(r, side, a("emoney"), false)}${welcome(r, side, a("emoney"))}`;
+  if (!c.lines.length && !c.coupons.length && !c.point_card && !c.returned.length && !r.counter.confiscated.length && !zeroDone.has(`${reg}:${side}`)) return `${welcomeBand(r, side, a("emoney"), false)}${welcome(r, side, a("emoney"), tobacco)}`;
   const back = c.phase === "paying" ? backFoot(reg, side, a("back_to_registering")) : "";
   const screen = (body: string) => `${top}${confirm(body + (cancelAsk.has(reg) ? "" : back))}`;
   if (cancelAsk.has(reg)) return screen(cancelScreen(r, side, c));
   const zero = zeroScreen(reg, side, c.lines, a("remove_line"));
   if (zero) return `${top}${confirm(zero)}`;
-  const slips = c.bills.length;
-  if (c.phase === "paying" && slips) return screen(c.bill_unchecked ? billNote(slips, "払込票の内容を確認いたします") : c.stamp_pending ? billNote(slips, "スタッフが領収証に収入印紙を貼り付けます") : billPayCard(slips, true));
-  if (c.phase === "paying" && c.age_wait) return screen(ageWait(c.age_wait));
-  if (c.phase === "paying" && r.cash_only) return screen(cashOnlyWait([...new Set(c.lines.filter((l) => l.cash_only).map((l) => l.name))]));
-  // セルフ操作モードで「現金」を選ぶと店員呼び出し、売り場側は支払方法の選択から案内画面に切り替わる
-  if (c.phase === "paying" && c.method === "cash" && side === "floor") return screen(cashCallWait());
-  if (c.lines.some((l) => l.parcel && l.kind === "service" && !l.done)) return screen(parcelWait());
   const cancelling = couponCancelTarget(reg, side, c.coupons);
   if (cancelling) return `${top}${confirm(couponCancelScreen(reg, side, c.lines.find((l) => l.id === cancelling[0].line_id)?.name ?? "", cancelling, a("remove_coupon")))}`;
-  if (c.phase === "registering" && a("remove_line").allowed && expiredOpen(reg, side, c.lines))
-    return screen(expiredScreen(reg, side, c.lines, side === "counter" ? a("remove_line") : null, side === "counter"));
   const card = firstOf([
+    selfConfiscatedCard(reg, r.counter),
+    r.counter.id_pending ? myNumberNote(r.counter, `<br>${esc("たばこを取り消すときは「バック」を押してください")}`) : "",
     c.coupon_unmatched ? unmatchedCard(reg, side, c.coupons, a("remove_coupon")) : "",
     returnedCard(reg, side, c.returned, true),
   ]);
@@ -2332,11 +2122,8 @@ export function selfOperatedScreen(r: RegisterView, side: Side = r.active_side ?
   if (c.phase === "paying")
     return screen(`<div class="paybox pay-stage">
         <div class="big">お支払い方法を選択してください</div>
-        ${methodRow(reg, side, c.method, c.inserted, a("select_payment"), "center", r.unavailable, true)}${r.prepaid && !c.inserted && !c.payment_blocker && (!c.method || c.method === "cash") ? prepaidNote(r, c.due, c.method) : !c.method && !c.inserted && !c.payment_blocker && r.cash_only ? cashOnlyNote(r) : payHint(c.method, c.payment_blocker, c.inserted, c.due, r.cashless_due, false, c.settle_in_ms, true, side === "counter")}
-      </div>${cashCorner(reg, side, c.method, a("select_payment"))}`);
-  if (ffVerifyOpen(reg, side, c.lines))
-    return screen(ffVerifyScreen(reg, side, c.lines, true));
-  closeFfVerify(reg, side);
+        ${methodRow(reg, side, c.method, c.inserted, a("select_payment"), "center", r.unavailable, true)}${r.prepaid && !c.payment_blocker && !c.method ? prepaidNote(r, c.due, c.method) : payHint(c.method, c.payment_blocker, 0, c.due, r.cashless_due, false, null, true, side === "counter")}
+      </div>`);
   return `${top}
     <div class="staff-head">${taxNote(c)}</div>
     <table class="lines cols3">${LINE_COLS}<thead><tr><th>品目</th><th>${qtyHead(c.lines)}</th><th class="num">小計</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -2370,7 +2157,7 @@ export function bellSettings(s: Snapshot): string {
   const off = s.bells.every((m) => m.offline);
   const test = `<label class="bell-setting"><span>呼び鈴を不通にする</span><input type="checkbox" data-bells-offline${off ? " checked" : ""} aria-label="呼び鈴を不通にする" /><span>${off ? "不通" : "通常"}</span></label>`;
   return `${rows}
-    <h3 class="bell-sub">非常事態モードの確認</h3><p class="muted">セルフ操作モードで、スタッフを呼び出したまま1分応答がないと（実機は5分）、両画面に通報をお願いする案内を出します<br>レジカウンター側の「解除」で通常運転に戻ります（ログインは不要）<br>呼び鈴を不通にして、スタッフに届かない状況で試せます</p>${test}`;
+    <h3 class="bell-sub">非常事態モードの確認</h3><p class="muted">スタッフのいないレジで呼び鈴を長く押し続けるか、何度も押すと、両画面に通報をお願いする案内を出します<br>レジカウンター側の「解除」で通常運転に戻ります（ログインは不要）<br>呼び鈴を不通にして、スタッフに届かない状況で試せます</p>${test}`;
 }
 
 const AGE_CHOICES = [15, 18, 20];
@@ -2448,7 +2235,7 @@ export function ownerAuthForm(): string {
     </div>`;
 }
 
-export type RulesTab = "age" | "limit" | "tax" | "floor" | "bell";
+export type RulesTab = "age" | "limit" | "tax" | "self" | "bell";
 
 const RULES_TABS: { id: RulesTab; label: string; note: string }[] = [
   {
@@ -2463,9 +2250,9 @@ const RULES_TABS: { id: RulesTab; label: string; note: string }[] = [
   },
   { id: "limit", label: "個数制限", note: "1回のお会計で売れる販売個数の上限です<br>超える分はスキャンしても登録されません" },
   {
-    id: "floor",
-    label: "呼出し",
-    note: "セルフ操作モードの売り場側で、選んだ時点でスタッフを呼び出すボタン・タブを決めます（既定はドリンクとたばこだけ「しない」、ほかは呼び出し）<br>呼び出しの設定にかかわらず、お客様はどのタブの商品も登録できます<br>コーヒーなど作り置きのない FF はお客様がご自分でお取りになり、揚げ物など作り置きの FF はスタッフがお渡しします",
+    id: "self",
+    label: "セルフレジ",
+    note: "セルフレジで売る商品を選びます<br>お客様がご自分でお取りになれる什器に並べたものだけ「扱う」にしてください<br>たばこは、お会計のときにお客様がマイナンバーカードをかざして年齢を確かめます",
   },
   // Bell の鳴動は独立した「Bell の設定」から設定のタブに移した（user 2026-11-24）
   {
@@ -2475,18 +2262,6 @@ const RULES_TABS: { id: RulesTab; label: string; note: string }[] = [
   },
 ];
 
-
-function floorCallRows(s: Snapshot): string {
-  const sel = (key: string, label: string, call: boolean) =>
-    `<select data-floor-call="${key}" aria-label="${esc(label)}を押すと呼び出すか"><option value="1" ${call ? "selected" : ""}>する</option><option value="0" ${call ? "" : "selected"}>しない</option></select>`;
-  return s.floor_nav
-    .map(
-      (b) =>
-        `<tr class="nav-button-row"><td><b>${esc(b.label)}</b></td><td></td><td>${sel(b.key, b.label, b.call)}</td></tr>` +
-        b.tabs.map((t) => `<tr><td></td><td>${esc(t.label)}</td><td>${sel(t.key, `${b.label}の${t.label}`, t.call)}</td></tr>`).join(""),
-    )
-    .join("");
-}
 
 function shelfRows(s: Snapshot, cols: number, row: (p: Snapshot["catalog"][number]) => string): string {
   return SHELVES.map((g) => {
@@ -2564,6 +2339,15 @@ function taxPanel(s: Snapshot): string {
     <table class="lines rules"><thead><tr><th>商品</th><th>税区分</th></tr></thead><tbody>${products}</tbody></table>`;
 }
 
+/** セルフレジで扱う FF のタブとたばこ（仕様 14.4） */
+function selfRows(s: Snapshot): string {
+  const tabs = s.nav.find((b) => b.key === "ff")?.tabs ?? [];
+  const opt = (on: boolean, cur: boolean, label: string) => `<option value="${on ? "on" : ""}" ${on === cur ? "selected" : ""}>${label}</option>`;
+  const row = (key: string, label: string, on: boolean) =>
+    `<tr><td>${esc(label)}</td><td><select data-self-goods="${esc(key)}" aria-label="セルフレジの${esc(label)}">${opt(false, on, "扱わない")}${opt(true, on, "扱う")}</select></td></tr>`;
+  return tabs.map((t) => row(t.key, t.label, t.self_service)).join("") + row("tobacco", "たばこ", s.self_tobacco);
+}
+
 export function ownerPanel(s: Snapshot, tab: RulesTab): string {
   const cur = RULES_TABS.find((x) => x.id === tab) ?? RULES_TABS[0];
   const body =
@@ -2571,11 +2355,11 @@ export function ownerPanel(s: Snapshot, tab: RulesTab): string {
       ? `<table class="lines rules"><thead><tr><th>商品</th><th>法令</th><th>店舗の年確</th><th class="num">会計時の年確</th></tr></thead><tbody>${ageRows(s)}</tbody></table>`
       : cur.id === "limit"
         ? `<table class="lines rules"><thead><tr><th>商品</th><th>販売個数</th></tr></thead><tbody>${shelfRows(s, 2, (p) => `<tr><td>${esc(p.name)}</td><td>${limitSelect(p)}</td></tr>`)}</tbody></table>`
-        : cur.id === "floor"
-          ? `<table class="lines rules"><thead><tr><th>四段目のボタン</th><th>五段目のタブ</th><th>呼出し</th></tr></thead><tbody>${floorCallRows(s)}</tbody></table>`
-          : cur.id === "bell"
-            ? `<div class="bell-settings">${bellSettings(s)}</div>`
-            : taxPanel(s);
+        : cur.id === "self"
+          ? `<table class="lines rules"><thead><tr><th>商品</th><th>セルフレジ</th></tr></thead><tbody>${selfRows(s)}</tbody></table>`
+        : cur.id === "bell"
+          ? `<div class="bell-settings">${bellSettings(s)}</div>`
+          : taxPanel(s);
   const hist = s.age_rules.history.length
     ? s.age_rules.history.map((h) => `<li>${esc(h.by)}：${esc(h.change)}</li>`).join("")
     : `<li class="muted">変更はまだありません</li>`;
@@ -2620,20 +2404,20 @@ const PURPOSE: Record<string, string> = {
   "4900000000073": "規則のない軽減税率8%の加工食品、数量の変更や設定の個数制限を試す",
   "4910000000014": "店頭で買う新聞は軽減税率の対象外（標準税率10%）、税区分の違いを確かめる",
   "4910000000038": "標準税率10%の非食品、設定で店舗独自の年齢確認を付けるなどの設定を試す",
-  "4900000000127": "法令による年齢確認（20歳）、スタッフがログインしているレジでのみ扱える",
+  "4900000000127": "法令による年齢確認（20歳）、有人レジでのみ扱える",
   "4900000000158": "コンビニでは高額な品、まとめ買いで税抜5万円を超え、レシートの収入印紙の確認を再現する",
   "4910000000076": "年齢確認（18歳）、20歳の年齢確認を済ませたあとに登録すると、18歳の確認をやり直すことを確かめる",
-  "4910000000069": "コンビニでは高額な品、たばこカートンと合わせて、またはセルフ操作モードでも25個で税抜5万円になり、収入印紙の確認を再現する",
-  "4910000000090": "トレーディングカード、コンビニの販売制限商品の代表格（金券の扱い）、スタッフがログインしているレジでのみ扱え、1回のお会計3パックまで、4パック目はスキャンしても登録されず、＋も消えることを確かめる",
+  "4910000000069": "コンビニでは高額な品、たばこカートンと合わせて税抜5万円になり、収入印紙の確認を再現する",
+  "4910000000090": "トレーディングカード、コンビニの販売制限商品の代表格（金券の扱い）、有人レジでのみ扱え、1回のお会計3パックまで、4パック目はスキャンしても登録されず、＋も消えることを確かめる",
   "4900000000134": "法令ではなく店舗の判断で年齢確認（20歳）を行う例",
-  "4900000000141": "現金でしか買えない商品、スタッフがログインしているレジでのみ扱える",
+  "4900000000141": "現金でしか買えない商品、有人レジでのみ扱える",
   "4900000000189": "レジカウンター内で管理するバーコードのない金券、四段目の金券のタブと同じ登録、現金のみ",
   "4900000000172": "レジカウンター内で管理するバーコードのない金券、需要の少ない額面は扱わないので200円だけ、現金のみ",
   "4900000000165": "レジカウンター内で管理するバーコードのない金券、四段目の金券のタブと同じ登録、現金のみ",
   "4900000000219": "通常はがきと同じ85円の別の種類、四段目の金券のタブと同じ登録、現金のみ",
   "4900000000196": "自治体の金券（東京都）、四段目の金券のタブと同じ登録、現金のみ",
-  "4900000000226": "売り場で管理するバーコードのない商品、セルフ操作モードでもお客様が四段目の「その他」から呼び出しなしで登録できる",
-  "4900000000233": "売り場で管理するバーコードのない商品、セルフ操作モードでもお客様が四段目の「その他」から呼び出しなしで登録できる",
+  "4900000000226": "売り場で管理するバーコードのない商品、セルフレジでもお客様が「生花」のタブから登録できる",
+  "4900000000233": "売り場で管理するバーコードのない商品、セルフレジでもお客様が「生花」のタブから登録できる",
   "2000000000015": "有料のレジ袋、待ち受けの「レジ袋」案内と対になる登録",
   "2000000000039": "お弁当などに添える付属品、オプションの登録を試す",
   "2100000000014": "宅配便の受付（サイズ・お届け先の郵便番号・送料）、ほかの商品と一緒にお会計できない",
@@ -2671,14 +2455,19 @@ const itemRank = (code: string) => {
   return i < 0 ? -1 : i;
 };
 
-/** スタッフがログインしているレジ（スタッフ操作モード）でだけ扱えるカテゴリ（たばこ・切手・金券）。
+/** セルフレジ：年齢によりお売りできないたばこを、お会計から外した */
+const selfConfiscatedCard = (reg: number, v: CounterView): string =>
+  v.confiscated.length
+    ? collectScreen("年齢制限によりお売りできない商品があります", v.confiscated, "お会計から外しました、商品は元の場所にお戻しください", btn("次へ", { type: "dismiss_confiscated", register: reg }, { allowed: true, reason: null }, "primary"))
+    : "";
+
+/** スタッフがログインしている有人レジでだけ扱えるカテゴリ（たばこ・切手・金券）。
  *  どのレジにもスタッフがいないあいだは選ぶ画面の Item でグレーアウトする */
 const STAFF_ONLY_SHELF = ["tobacco", "stamp", "voucher"];
-const STAFF_ONLY_OFF = "スタッフがログインしているレジでのみ扱えます";
+const STAFF_ONLY_OFF = "スタッフがログインしている有人レジでのみ扱えます";
 
 export function shelfPanel(s: Snapshot, extra = ""): string {
-  const staffOperated = s.registers.some((r) => r.mode === "staff_operated");
-  const asked = s.registers.some((r) => r.tobacco_asked);
+  const anyStaffed = s.registers.some(staffed);
   return SHELVES.map((g) => {
     const items = s.catalog.filter(g.match).sort((a, b) => itemRank(a.code) - itemRank(b.code));
     if (!items.length) return "";
@@ -2693,13 +2482,12 @@ export function shelfPanel(s: Snapshot, extra = ""): string {
           :
             PARCEL_CODES.includes(p.code)
             ? item(p.code, p.name.split(" ")[0], esc(p.name.split(" ")[1] ?? ""))
-            : STAFF_ONLY_SHELF.includes(p.category) && !staffOperated
+            : STAFF_ONLY_SHELF.includes(p.category) && !anyStaffed && !(p.category === "tobacco" && s.self_tobacco)
               ? item(p.code, ITEM_LABEL[p.code]?.[0] ?? p.name, ITEM_LABEL[p.code] ? ITEM_LABEL[p.code][1] : `${yen(p.price)}${p.age ? ` ・<b>年確${p.age}</b>` : ""}${p.limit ? ` ・<b>限定${p.limit}</b>` : ""}`, "off", p.code === "4910000000090" ? `トレーディングカード、${STAFF_ONLY_OFF}` : STAFF_ONLY_OFF)
               : item(
                 p.code,
                 ITEM_LABEL[p.code]?.[0] ?? p.name,
                 ITEM_LABEL[p.code] ? ITEM_LABEL[p.code][1] : `${p.code === PICKUP_CODE ? "受取用バーコード" : p.price ? yen(p.price) : "金額は受付時"}${p.age ? ` ・<b>年確${p.age}</b>` : ""}${p.limit ? ` ・<b>限定${p.limit}</b>` : ""}${datesSub(p)}`,
-                p.category === "tobacco" && asked ? "call-blink" : "",
               ),
       )
       .join("")}</div></div>`;
@@ -2742,6 +2530,8 @@ const WALLET_PURPOSE: Record<string, string> = {
   CP0002: "サンドイッチ50円引きの割引券、明細に値引きが付くことを確かめる",
   "pay:qr": "バーコード決済、選んだ支払方法と違うものは受け付けないことを確かめる",
   "pay:credit": "クレジットカード、選んだ支払方法と違うものは受け付けないことを確かめる",
+  "id:35": "35歳のお客様のマイナンバーカード、年齢確認が済むことを確かめる",
+  "id:19": "19歳のお客様のマイナンバーカード、酒・たばこがお会計から外れることを確かめる",
   "pay:emoney": "電子マネー、残高不足のときの案内や現金との併用、チャージ・残高照会を確かめる",
 };
 
@@ -2768,13 +2558,14 @@ export function walletPanel(emoneyBalance: number): string {
     item("PC12345678", "ポイントカード", "", "card", WALLET_PURPOSE.PC12345678),
     item("PC87654321", "ポイントアプリ", "", "card", WALLET_PURPOSE.PC87654321),
   ];
+  const ids = [walletItem("id:35", "マイナンバーカード", "35歳", "card"), walletItem("id:19", "マイナンバーカード", "19歳", "card")];
   const row = (xs: string[], cls = "") => `<div class="items${cls}">${xs.join("")}</div>`;
-  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points].map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
+  return `<div class="shelf">${row(bills)}${row(coins)}${[pays, coupons, points, ids].map((xs) => row(xs, " wallet-cards")).join("")}</div>`;
 }
 
 export function sideOf(cmd: Command): "counter" | "floor" | "store" {
   if ("side" in cmd && cmd.side) return cmd.side;
-  if (["ff_button", "insert_cash", "tap_emoney", "call_staff"].includes(cmd.type)) return "floor";
+  if (["insert_cash", "tap_emoney", "read_my_number", "call_staff"].includes(cmd.type)) return "floor";
   if ("register" in cmd) return "counter";
   return "store";
 }

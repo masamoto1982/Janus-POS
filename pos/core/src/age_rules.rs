@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -30,20 +30,12 @@ pub struct RuleChange {
     pub change: String,
 }
 
-/// 既定で呼び出しにしない（お客様が操作できる）ボタン・タブ（user 2026-11-26）：FF のドリンク（作り置きのないコーヒーなどは
-/// お客様がご自分でお取りになる）と、たばこ（棚番号と個数を入力して仮登録する）と、その他の生花（売り場に並んでいる榊・仏花、
-/// user 2026-11-28）。ほかは押すと呼び出し
-pub const FLOOR_OPEN_DEFAULT: &[&str] = &["ff", "drink", "tobacco", "other", "other_flower"];
-
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AgeRules {
     pub rules: Vec<AgeRule>,
     pub history: Vec<RuleChange>,
     pub limits: BTreeMap<String, u32>,
-    /// セルフ操作モードの売り場側で、押しても呼び出しにしない（お客様が操作できる）四段目のボタン・五段目のタブのキー（catalog::NAV）。
-    /// 設定の「呼出し」で「しない」にしたもの。既定は FLOOR_OPEN_DEFAULT（ドリンク・たばこ・生花）
-    pub floor_open: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) next_id: u32,
 }
@@ -67,7 +59,6 @@ impl Default for AgeRules {
                 catalog::TRADING_CARD.to_string(),
                 catalog::TRADING_CARD_LIMIT,
             )]),
-            floor_open: FLOOR_OPEN_DEFAULT.iter().map(|k| k.to_string()).collect(),
             next_id: 1,
         };
         r.push(
@@ -181,37 +172,6 @@ impl AgeRules {
             change: format!("{}：{} → {}", p.name, fmt(before), fmt(min_age)),
         });
         Ok(())
-    }
-
-    /// セルフ操作モードの売り場側で押すと呼び出しになるか（ボタンまたはタブのキー）
-    pub fn floor_calls(&self, key: &str) -> bool {
-        !self.floor_open.contains(key)
-    }
-
-    /// 設定の「呼出し」：売り場側で押すと呼び出しにするか
-    pub fn set_floor_call(
-        &mut self,
-        key: &str,
-        call: bool,
-        by: &str,
-        now: u64,
-    ) -> Result<String, String> {
-        let label = catalog::nav_label(key).ok_or("ボタン・タブがありません")?;
-        if self.floor_calls(key) == call {
-            return Ok(label);
-        }
-        if call {
-            self.floor_open.remove(key);
-        } else {
-            self.floor_open.insert(key.to_string());
-        }
-        let word = |c: bool| if c { "する" } else { "しない" };
-        self.history.push(RuleChange {
-            at: now,
-            by: by.into(),
-            change: format!("呼出し「{label}」：{} → {}", word(!call), word(call)),
-        });
-        Ok(label)
     }
 
     pub fn limit_for(&self, code: &str) -> Option<u32> {

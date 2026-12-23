@@ -243,14 +243,14 @@ pub const CATALOG: &[Product] = &[
     // 年確18。20歳の確認を済ませたあとに加わると、確認をやり直すデモ
     p("4910000000076", "花火", 980, Standard10, Fireworks),
     p("4910000000069", "化粧品", 2200, Standard10, Daily),
-    // トレーディングカード（1パック）。金券の扱いで、スタッフ操作モードでだけ売る。
+    // トレーディングカード（1パック）。金券の扱いで、有人レジでだけ売る。
     // 品薄になりやすく、販売規則の個数制限で1回のお会計3パックまで。「トレカ」は登録商標の可能性が高いので「TCG」と呼ぶ（user 2026-11-28）
     p(TRADING_CARD, "TCG", 180, Standard10, Voucher),
     p("4900000000134", "ライター", 110, Standard10, SmokingGoods),
     p("4900000000141", "切手 110円", 110, Standard10, Stamp),
     // バーコードのない金券（四段目の「金券」のタブ、または Item から打つ、user 2026-11-26・28）。
     // 金券類は管理が難しいので需要の少ないものは扱わない（印紙は 200 円だけ、コンビニの一般的な運用）。
-    // 切手と同じく現金のみ・スタッフがログインしているレジでのみ扱う
+    // 切手と同じく現金のみ・有人レジでのみ扱う
     p("4900000000189", "切手 85円", 85, Standard10, Stamp),
     p("4900000000165", "はがき 通常", 85, Standard10, Stamp),
     p(
@@ -269,7 +269,7 @@ pub const CATALOG: &[Product] = &[
         Stamp,
     ),
     // 売り場で管理するバーコードのない商品（四段目の「その他」のタブ、または Item から打つ、user 2026-11-28）。
-    // 売り場に並んでいるので、セルフ操作モードでお客様が選んでも呼び出しにしない
+    // 売り場に並んでいるので、セルフレジでも買える
     p("4900000000226", "榊", 200, Standard10, Daily),
     p("4900000000233", "仏花", 400, Standard10, Daily),
     p("2000000000015", "レジ袋 S", 3, Standard10, Bag),
@@ -406,26 +406,9 @@ pub const FF_MENU: &[(&str, FfTab)] = &[
     ("FF79", FfTab::Oden),
 ];
 
-/// カートンのたばこ（10 個入り）。仮登録の単位（個・カートン）と読み取ったたばこの単位を合わせるのに使う（user 2026-11-26）
-pub const TOBACCO_CARTONS: &[&str] = &["4900000000158"];
-
-pub fn is_carton(code: &str) -> bool {
-    TOBACCO_CARTONS.contains(&code)
-}
-
 pub fn find(code: &str) -> Option<&'static Product> {
     CATALOG.iter().find(|p| p.code == code)
 }
-
-/// 仮登録のたばこの明細が指す商品（棚番号だけで、まだどの商品か決まっていない）。値段は 0 円、
-/// スタッフが商品のたばこを個数分読み取ると本登録になり、読んだたばこに置き換わる。カタログ（Item）には並べない
-pub static TOBACCO_SHELF: Product = p(
-    "tobacco-shelf",
-    "たばこ",
-    0,
-    TaxRate::Standard10,
-    Category::Tobacco,
-);
 
 /// 作り置きの概念が無い FF（注文を受けてから作る・注ぐ）。在庫を持たず、ボタンはいつも積極
 pub const FF_MADE_TO_ORDER: &[&str] = &[
@@ -463,9 +446,8 @@ pub const INITIAL_FF_STOCK: &[(&str, u32)] = &[
     ("FF79", 0),
 ];
 
-/// 四段目・五段目のナビゲーション（user 2026-11-25・26）：四段目のボタン（FF・金券・たばこ・その他）と、その下の五段目のタブ。
-/// レジカウンター側（スタッフ操作モード）はすべて使え、売り場側（セルフ操作モード）はボタン・タブごとに公開を設定する
-/// （設定「売り場側の公開」）。公開していないボタン・タブを売り場側で押すと、そのボタンの用件の呼び出しになる
+/// 仕様 5.7：バーコードのない商品のボタン。有人レジのレジカウンター側は四段目のボタン（FF・金券・その他）と
+/// 五段目のタブからすべて登録できる。セルフレジの売り場側には、お客様がご自分でお取りになる商品のタブ（self_service）だけを出す
 pub struct NavButton {
     pub key: &'static str,
     pub label: &'static str,
@@ -477,10 +459,28 @@ pub struct NavTab {
     pub label: &'static str,
     /// タブの商品（FF のタブは FF_MENU から引くので空）
     pub codes: &'static [&'static str],
+    /// お客様がご自分でお取りになる商品で、セルフレジでも買える
+    pub self_service: bool,
 }
 
 const fn tab(key: &'static str, label: &'static str, codes: &'static [&'static str]) -> NavTab {
-    NavTab { key, label, codes }
+    NavTab {
+        key,
+        label,
+        codes,
+        self_service: false,
+    }
+}
+
+const fn self_tab(
+    key: &'static str,
+    label: &'static str,
+    codes: &'static [&'static str],
+) -> NavTab {
+    NavTab {
+        self_service: true,
+        ..tab(key, label, codes)
+    }
 }
 
 pub const NAV: &[NavButton] = &[
@@ -489,7 +489,7 @@ pub const NAV: &[NavButton] = &[
         label: "FF",
         tabs: &[
             tab("fried", "フライヤー", &[]),
-            tab("drink", "ドリンク", &[]),
+            self_tab("drink", "ドリンク", &[]),
             tab("cold", "コールド", &[]),
             tab("bun", "中華まん", &[]),
             tab("oden", "おでん", &[]),
@@ -506,38 +506,17 @@ pub const NAV: &[NavButton] = &[
             tab("g_garbage", "ゴミ処理券", &["4900000000196"]),
         ],
     },
-    // たばこはスタッフがバーコードで登録するので、レジカウンター側の「たばこ」は今のところ使い道がない（user 2026-11-26、そのまま置く）。
     // その他の最初のタブは売り場で管理するバーコードのない商品（榊・仏花）、残りのタブは拡張用で商品を置かない
-    NavButton {
-        key: "tobacco",
-        label: "たばこ",
-        // 銘柄のタブは置かない（user 2026-11-26）。お客様が五段目で棚番号とお求めの数量を入力し、
-        // 「パック」「カートン」を押すとその単位で仮登録する。ほかにもお求めの銘柄があれば続けて入力する（user 2026-11-27）
-        tabs: &[],
-    },
     NavButton {
         key: "other",
         label: "その他",
         tabs: &[
-            tab("other_flower", "生花", &["4900000000226", "4900000000233"]),
+            self_tab("other_flower", "生花", &["4900000000226", "4900000000233"]),
             tab("other_b", "拡張用", &[]),
             tab("other_c", "拡張用", &[]),
         ],
     },
 ];
-
-/// ナビゲーションのキー（ボタンまたはタブ）の表示名。「FF」「FF／ドリンク」の形
-pub fn nav_label(key: &str) -> Option<String> {
-    NAV.iter().find_map(|b| {
-        if b.key == key {
-            return Some(b.label.to_string());
-        }
-        b.tabs
-            .iter()
-            .find(|t| t.key == key)
-            .map(|t| format!("{}／{}", b.label, t.label))
-    })
-}
 
 /// FF のタブのナビゲーションのキー（FfTab の名前と同じ）
 pub fn ff_tab_key(t: FfTab) -> &'static str {
@@ -552,6 +531,15 @@ pub fn ff_tab_key(t: FfTab) -> &'static str {
 
 pub fn ff_tab(code: &str) -> Option<FfTab> {
     FF_MENU.iter().find(|(c, _)| *c == code).map(|&(_, t)| t)
+}
+
+/// セルフレジでも買える FF（お客様がご自分でお取りになるタブの品）
+pub fn is_self_service_ff(code: &str) -> bool {
+    ff_tab(code).is_some_and(|t| {
+        NAV.iter()
+            .flat_map(|b| b.tabs)
+            .any(|n| n.key == ff_tab_key(t) && n.self_service)
+    })
 }
 
 pub fn is_made_to_order(code: &str) -> bool {
@@ -605,6 +593,8 @@ pub enum Scanned {
     Staff(String),
     Pickup(String),
     ParcelSlip(String),
+    /// セルフレジで発行したお支払い用レシート
+    PaySlip(String),
     Unknown,
 }
 
@@ -612,6 +602,7 @@ pub const POINT_CARD_PREFIX: &str = "PC";
 pub const COUPON_PREFIX: &str = "CP";
 pub const PICKUP_PREFIX: &str = "PK";
 pub const SLIP_PREFIX: &str = "PS";
+pub const PAY_SLIP_PREFIX: &str = "SL";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -667,6 +658,9 @@ pub fn classify(code: &str) -> Scanned {
     }
     if let Some(no) = code.strip_prefix(SLIP_PREFIX) {
         return Scanned::ParcelSlip(no.to_string());
+    }
+    if code.starts_with(PAY_SLIP_PREFIX) {
+        return Scanned::PaySlip(code.to_string());
     }
     if code.starts_with(COUPON_PREFIX) {
         return COUPONS
@@ -747,6 +741,7 @@ mod tests {
                 p.code
             );
         }
+        assert_eq!(classify("SL000001"), Scanned::PaySlip("SL000001".into()));
         assert_eq!(classify("9999"), Scanned::Unknown);
     }
 }

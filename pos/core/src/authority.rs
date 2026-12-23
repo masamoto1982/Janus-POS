@@ -3,16 +3,18 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
-pub enum Mode {
-    StaffOperated,
-    SelfOperated,
+pub enum RegisterKind {
+    /// 有人レジ：スタッフがログインして操作する
+    Attended,
+    /// セルフレジ：お客様が操作するキャッシュレス専用機。スタッフは操作しない
+    SelfService,
 }
 
-impl Mode {
+impl RegisterKind {
     pub fn label(self) -> &'static str {
         match self {
-            Mode::StaffOperated => "スタッフ操作モード",
-            Mode::SelfOperated => "セルフ操作モード",
+            RegisterKind::Attended => "有人レジ",
+            RegisterKind::SelfService => "セルフレジ",
         }
     }
 }
@@ -70,9 +72,7 @@ pub enum StaffState {
 pub enum Action {
     Scan,
     RegisterFf,
-    FfButton,
     CheckHandover,
-    HoldShelf,
     CompleteService,
     ParcelNext,
     RemoveLine,
@@ -94,20 +94,19 @@ pub enum Action {
     TapEmoney,
     CallStaff,
     VoidTransaction,
-    EndStaffMode,
+    Logout,
     Pause,
     CashOut,
     CashIn,
     Emoney,
     ResolveEmoneyShort,
+    IssueSlip,
 }
 
 pub const ACTIONS: &[Action] = &[
     Action::Scan,
     Action::RegisterFf,
-    Action::FfButton,
     Action::CheckHandover,
-    Action::HoldShelf,
     Action::CompleteService,
     Action::ParcelNext,
     Action::RemoveLine,
@@ -129,17 +128,18 @@ pub const ACTIONS: &[Action] = &[
     Action::TapEmoney,
     Action::CallStaff,
     Action::VoidTransaction,
-    Action::EndStaffMode,
+    Action::Logout,
     Action::Pause,
     Action::CashOut,
     Action::CashIn,
     Action::Emoney,
     Action::ResolveEmoneyShort,
+    Action::IssueSlip,
 ];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Context {
-    pub mode: Mode,
+    pub kind: RegisterKind,
     pub phase: Phase,
     pub staff: StaffState,
     pub has_lines: bool,
@@ -168,12 +168,10 @@ pub struct Context {
     pub has_point_card: bool,
     pub coupon_unmatched: bool,
     pub method: Option<PaymentMethod>,
-    pub floor_turn: bool,
     pub menu_open: bool,
     pub touching: Option<Side>,
     pub items_full: bool,
     pub emoney_short: bool,
-    pub cash_only_goods: bool,
     /// 販売期限切れの明細がある
     pub expired: bool,
 }
@@ -182,7 +180,7 @@ pub struct Context {
 pub const MAX_ITEMS: u32 = 99;
 pub const ITEMS_FULL: Denial = "買い物点数の上限（99点）に達しています";
 
-/// スタッフ操作モードで、操作した側だけが操作できる時間
+/// 有人レジで、操作した側だけが操作できる時間
 pub const TOUCH_LOCK_MS: u64 = 1000;
 
 impl Context {
@@ -195,10 +193,6 @@ impl Context {
             Some(BILL_UNCHECKED)
         } else if self.stamp_pending {
             Some(STAMP_UNCHECKED)
-        } else if self.mode == Mode::SelfOperated && self.cash_only_goods {
-            Some(SELF_OP_CASH_ONLY_GOODS)
-        } else if self.mode == Mode::SelfOperated && self.method == Some(PaymentMethod::Cash) {
-            Some(SELF_OP_CASH_CHOSEN)
         } else if self.age_choice_pending {
             Some("スタッフが年齢確認をするか選んでいません")
         } else if self.id_pending {
@@ -221,7 +215,7 @@ impl Context {
 
 pub type Denial = &'static str;
 
-const HANDOVER_UNCHECKED: Denial = "お渡し照合（FF のお渡し数・仮登録のたばこ）が済んでいません";
+const HANDOVER_UNCHECKED: Denial = "FF のお渡し照合が済んでいません";
 const PARCEL_ASK: Denial = "同じお届け先の荷物があるか選んでください";
 pub const EXPIRED: Denial = "販売期限切れの商品があります\n取り消してから、お会計に進んでください";
 const POINT_UNCONFIRMED: Denial = "ポイントカードの確認が済んでいません";
@@ -229,10 +223,13 @@ const COUPON_UNMATCHED: Denial =
     "適用先のないクーポンがあります\n対象商品を確かめるか、クーポンを取り消してください";
 const BILL_UNCHECKED: Denial = "スタッフが公共料金の内容を確認していません";
 const STAMP_UNCHECKED: Denial = "収入印紙の貼り付けが確認できていません";
-const SELF_OP_CASH_ONLY_GOODS: Denial = "スタッフをお呼びしました";
-const SELF_OP_NO_CASH: Denial =
-    "セルフレジでは現金を使えません\n現金はスタッフがお預かりいたします";
-const SELF_OP_CASH_CHOSEN: Denial = "現金はスタッフがお預かりいたします\nスタッフをお呼びしました";
+/// 仕様 4.4：セルフレジは現金を扱わない
+pub const SELF_NO_CASH: Denial =
+    "セルフレジでは現金を使えません\n現金でのお支払いは有人レジで承ります";
+/// 仕様 4.2：ログアウトしている有人レジでできるのは、スタッフバーコードの読み取りと呼び出しだけ
+pub const LOGIN_FIRST: Denial = "スタッフバーコードを読み取ってください";
+const ATTENDED_ONLY: Denial = "有人レジで承ります";
+const SELF_ONLY: Denial = "お支払い用レシートはセルフレジだけで発行します";
 const EMONEY_SHORT: Denial = "電子マネーの残高が足りません\nどうするか選んでください";
 
 fn emoney(c: &Context) -> Result<(), Denial> {
@@ -336,19 +333,17 @@ pub fn active_side(c: &Context) -> Option<Side> {
     if c.menu_open {
         return Some(Side::Counter);
     }
-    if c.staff != StaffState::Ready {
-        return Some(Side::Floor);
+    match c.kind {
+        RegisterKind::SelfService => Some(Side::Floor),
+        // スタッフがいないあいだは待ち受けだけなので、どちらの側もロックしない
+        RegisterKind::Attended => c.touching,
     }
-    if c.floor_turn {
-        return Some(Side::Floor);
-    }
-    c.touching
 }
 
 pub fn is_device_action(action: Action) -> bool {
     matches!(
         action,
-        Action::Scan | Action::InsertCash | Action::TapEmoney | Action::EndStaffMode
+        Action::Scan | Action::InsertCash | Action::TapEmoney | Action::Logout
     )
 }
 
@@ -380,10 +375,15 @@ pub fn permitted(side: Side, action: Action, c: &Context) -> Result<(), Denial> 
 }
 
 pub fn rules(action: Action, c: &Context) -> Result<(), Denial> {
-    if c.mode == Mode::StaffOperated {
-        staff_operated(action, c)
-    } else {
-        self_operated(action, c)
+    match c.kind {
+        RegisterKind::Attended => {
+            require(
+                c.staff == StaffState::Ready || action == Action::CallStaff,
+                LOGIN_FIRST,
+            )?;
+            attended(action, c)
+        }
+        RegisterKind::SelfService => self_service(action, c),
     }
 }
 
@@ -393,12 +393,6 @@ fn check_ff(c: &Context) -> Result<(), Denial> {
         "お会計中はお渡し確認を変えられません",
     )?;
     require(c.has_handover, "お渡し照合を待つ明細はありません")
-}
-
-/// たばこの仮登録：登録中なら、どちらのモード・どちらの画面でも（売り場側のお客様、レジカウンター側のスタッフ）
-fn hold_shelf(c: &Context) -> Result<(), Denial> {
-    require(c.phase == Phase::Registering, "お会計中です")?;
-    require(!c.items_full, ITEMS_FULL)
 }
 
 fn require(cond: bool, reason: Denial) -> Result<(), Denial> {
@@ -435,10 +429,10 @@ fn pay_action(action: Action, c: &Context) -> Result<(), Denial> {
     }
 }
 
-fn staff_operated(action: Action, c: &Context) -> Result<(), Denial> {
+fn attended(action: Action, c: &Context) -> Result<(), Denial> {
     let paying = c.phase == Phase::Paying;
     match action {
-        Action::Scan | Action::EndStaffMode => Ok(()),
+        Action::Scan | Action::Logout => Ok(()),
         Action::RegisterFf => {
             require(!paying, "お会計中です")?;
             require(!c.items_full, ITEMS_FULL)
@@ -450,7 +444,6 @@ fn staff_operated(action: Action, c: &Context) -> Result<(), Denial> {
         Action::CashOut => require(!c.has_lines, "取引中は出金操作ができません"),
         Action::CashIn => require(!c.has_lines, "取引中は入金操作ができません"),
         Action::CheckHandover => check_ff(c),
-        Action::HoldShelf => hold_shelf(c),
         Action::CompleteService => require(c.service_pending, "受付待ちのサービス商品はありません"),
         Action::ParcelNext => require(
             c.parcel_ask,
@@ -485,27 +478,21 @@ fn staff_operated(action: Action, c: &Context) -> Result<(), Denial> {
         Action::HandOverBills => hand_over_bills(c),
         Action::ReceiveTickets | Action::HandTickets => check_tickets(c),
         Action::InsertCash | Action::TapEmoney => pay_action(action, c),
-        Action::FfButton => Err("FF はタブから登録します"),
         Action::CallStaff => Ok(()),
         Action::Emoney => emoney(c),
         Action::ResolveEmoneyShort => resolve_emoney_short(c),
+        Action::IssueSlip => Err(SELF_ONLY),
     }
 }
 
-fn self_operated(action: Action, c: &Context) -> Result<(), Denial> {
+fn self_service(action: Action, c: &Context) -> Result<(), Denial> {
     let paying = c.phase == Phase::Paying;
     match action {
-        Action::Scan => Ok(()),
-        Action::FfButton => Ok(()),
+        Action::Scan | Action::CallStaff => Ok(()),
         Action::RegisterFf => {
             require(!paying, "お会計中です")?;
             require(!c.items_full, ITEMS_FULL)
         }
-        Action::CheckHandover => {
-            check_ff(c)?;
-            Err("お渡し照合はスタッフがログインしてから行います")
-        }
-        Action::HoldShelf => hold_shelf(c),
         Action::RemoveLine => {
             require(!paying, "お会計中です")?;
             require(c.has_lines, "明細がありません")
@@ -513,13 +500,7 @@ fn self_operated(action: Action, c: &Context) -> Result<(), Denial> {
         Action::RemoveCoupon => require(c.has_coupons, "クーポンはありません"),
         Action::Checkout => {
             require(!paying, "すでにお会計中です")?;
-            require(c.has_lines, "商品を登録してください")?;
-            require(!c.expired, EXPIRED)?;
-            require(!c.handover_waiting, HANDOVER_UNCHECKED)?;
-            require(
-                !c.service_pending,
-                "スタッフがサービス商品の受付をするまでお待ちください",
-            )
+            require(c.has_lines, "商品を登録してください")
         }
         Action::BackToRegistering => require(paying, "お会計中ではありません"),
         Action::SelectPayment => {
@@ -527,44 +508,28 @@ fn self_operated(action: Action, c: &Context) -> Result<(), Denial> {
             require(!c.point_pending, POINT_UNCONFIRMED)
         }
         Action::ConfirmPointCard => confirm_point(c),
-        Action::ChooseAgeCheck | Action::CheckId | Action::EarlyAgeCheck => {
-            if action == Action::EarlyAgeCheck {
-                early_age_check(c)?;
-            } else {
-                choose_age_check(c)?;
-            }
-            Err("年齢確認はスタッフがログインしてから行います")
-        }
-        Action::CheckBill => {
-            check_bill(c)?;
-            Err("払込票の確認はスタッフがログインしてから行います")
-        }
-        Action::AffixReceiptStamp => {
-            affix_receipt_stamp(c)?;
-            Err("収入印紙の貼り付け確認はスタッフがログインしてから行います")
-        }
-        Action::AffixStamp => {
-            affix_stamp(c)?;
-            Err("収入印紙の貼り付け確認はスタッフがログインしてから行います")
-        }
-        Action::HandOverBills => hand_over_bills(c),
-        Action::ReceiveTickets => check_tickets(c),
-        Action::HandTickets => {
-            check_tickets(c)?;
-            Err("チケットのお渡し枚数はスタッフがログインしてから入力します")
-        }
-        Action::InsertCash => Err(SELF_OP_NO_CASH),
+        Action::InsertCash => Err(SELF_NO_CASH),
         Action::TapEmoney => pay_action(action, c),
-        Action::CallStaff => Ok(()),
         Action::Emoney => emoney(c),
         Action::ResolveEmoneyShort => resolve_emoney_short(c),
         Action::VoidTransaction => void_transaction(c),
-        Action::CompleteService
+        Action::IssueSlip => require(paying, "お会計前です"),
+        Action::CheckHandover
+        | Action::CompleteService
         | Action::ParcelNext
-        | Action::EndStaffMode
+        | Action::ChooseAgeCheck
+        | Action::EarlyAgeCheck
+        | Action::CheckId
+        | Action::CheckBill
+        | Action::AffixStamp
+        | Action::AffixReceiptStamp
+        | Action::HandOverBills
+        | Action::ReceiveTickets
+        | Action::HandTickets
+        | Action::Logout
         | Action::Pause
         | Action::CashOut
-        | Action::CashIn => Err("スタッフの操作です（スタッフバーコードでログインしてください）"),
+        | Action::CashIn => Err(ATTENDED_ONLY),
     }
 }
 
@@ -575,7 +540,7 @@ mod tests {
     fn contexts() -> Vec<Context> {
         let mut v = vec![];
         let b = [false, true];
-        for mode in [Mode::StaffOperated, Mode::SelfOperated] {
+        for kind in [RegisterKind::Attended, RegisterKind::SelfService] {
             for phase in [Phase::Registering, Phase::Paying] {
                 for has_lines in b {
                     for age_choice_pending in b {
@@ -588,7 +553,7 @@ mod tests {
                                 for method in
                                     [None, Some(PaymentMethod::Cash), Some(PaymentMethod::Emoney)]
                                 {
-                                    for floor_turn in b {
+                                    {
                                         v.push(Context {
                                             menu_open: false,
                                             point_pending: false,
@@ -598,12 +563,14 @@ mod tests {
                                             touching: None,
                                             items_full: false,
                                             emoney_short: false,
-                                            cash_only_goods: false,
                                             expired: false,
-                                            floor_turn,
-                                            mode,
+                                            kind,
                                             phase,
-                                            staff: StaffState::Ready,
+                                            staff: if kind == RegisterKind::Attended {
+                                                StaffState::Ready
+                                            } else {
+                                                StaffState::Absent
+                                            },
                                             has_lines,
                                             id_pending: false,
                                             age_unchecked: false,
@@ -681,10 +648,11 @@ mod tests {
     }
 
     #[test]
-    fn staff_operated_ff_from_either_screen_when_nobody_touches() {
-        for c in contexts().into_iter().filter(|c| {
-            c.mode == Mode::StaffOperated && !c.floor_turn && c.phase == Phase::Registering
-        }) {
+    fn attended_ff_from_either_screen_when_nobody_touches() {
+        for c in contexts()
+            .into_iter()
+            .filter(|c| c.kind == RegisterKind::Attended && c.phase == Phase::Registering)
+        {
             assert_eq!(active_side(&c), None);
             for side in [Side::Counter, Side::Floor] {
                 assert!(permitted(side, Action::RegisterFf, &c).is_ok());
@@ -716,7 +684,7 @@ mod tests {
             assert!(permitted(Side::Floor, Action::CheckBill, &c).is_err());
             assert_eq!(
                 permitted(Side::Counter, Action::CheckBill, &c).is_ok(),
-                c.mode == Mode::StaffOperated,
+                c.kind == RegisterKind::Attended,
                 "{c:?}"
             );
             assert!(c.payment_blocker().is_some());

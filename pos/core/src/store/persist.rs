@@ -1,14 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::{
     AgeMethod, AuditEntry, EmoneyTask, FfBatch, Line, LineKind, Menu, OnHold, Passed, Receipt,
-    ReceiptStamp, Register, StaffSession, Store, TicketRow, Txn, TxnPurpose,
+    ReceiptStamp, Register, Slip, StaffSession, Store, TicketRow, Txn, TxnPurpose,
 };
 use crate::age_rules::{AgeRule, AgeRules, RuleChange};
 use crate::auth::{self, Authenticator, Guard};
-use crate::authority::{Mode, PaymentMethod, Side};
+use crate::authority::{PaymentMethod, RegisterKind, Side};
 use crate::bell::{Bell, BellKind, BellSignal, Packet};
 use crate::calls::{Call, CallKind, Calls, ResolvedCall};
 use crate::cash::{Cash, Drawer};
@@ -18,16 +18,13 @@ use crate::rng::Rng;
 use crate::tax::{Rounding, TaxClass, TaxSettings};
 
 /// 保存の形式。既定の販売規則（年齢制限・個数制限）や商品を変えたら上げ、古い保存を捨てて新しい既定値で始める
-pub const SCHEMA: u32 = 8;
+pub const SCHEMA: u32 = 9;
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
 fn product(code: &str) -> Result<&'static catalog::Product, String> {
-    if code == catalog::TOBACCO_SHELF.code {
-        return Ok(&catalog::TOBACCO_SHELF);
-    }
     catalog::find(code).ok_or_else(|| format!("商品 {code} がありません"))
 }
 
@@ -56,6 +53,17 @@ struct Saved {
     /// チケットの発券の列（先頭のレジだけが発券済み）
     #[serde(default)]
     ticket_queue: Vec<u8>,
+    /// 有人レジへの持ち込みを待つお支払い用レシート
+    slips: Vec<SavedSlip>,
+    slip_count: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedSlip {
+    no: String,
+    register: u8,
+    at: u64,
+    txn: SavedTxn,
 }
 
 /// 作り置きの FF の一回分
@@ -118,8 +126,6 @@ struct SavedAgeRules {
     rules: Vec<AgeRule>,
     history: Vec<RuleChange>,
     limits: BTreeMap<String, u32>,
-    #[serde(default)]
-    floor_open: BTreeSet<String>,
     next_id: u32,
 }
 
@@ -145,6 +151,7 @@ struct SavedAudit {
 #[derive(Serialize, Deserialize)]
 struct SavedRegister {
     id: u8,
+    kind: RegisterKind,
     staff: Option<String>,
     #[serde(default)]
     owner: Option<String>,
@@ -184,6 +191,7 @@ struct SavedRegister {
     emoney: Option<EmoneyTask>,
     #[serde(default)]
     emergency_since: Option<u64>,
+    slip_issued: Option<(String, u64)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -214,7 +222,6 @@ struct SavedOnHold {
 #[derive(Serialize, Deserialize)]
 struct SavedTxn {
     parcel_ask: bool,
-    tobacco_asked: bool,
     #[serde(default)]
     lines: Vec<SavedLine>,
     next_line: u32,
@@ -239,7 +246,6 @@ struct SavedTxn {
     point_declined: bool,
     inserted: Cash,
     inserted_at: u64,
-    floor_turn: bool,
     prepaid: u32,
     prepaid_method: Option<PaymentMethod>,
     emoney_short: bool,
@@ -266,8 +272,6 @@ struct SavedLine {
     stamped: bool,
     parcel: Option<SavedParcel>,
     pickup: Option<Pickup>,
-    #[serde(default)]
-    shelf_read: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -319,7 +323,6 @@ impl SavedLine {
                 fee: p.fee,
             }),
             pickup: l.pickup.clone(),
-            shelf_read: l.shelf_read.iter().map(|c| c.to_string()).collect(),
         }
     }
 
@@ -354,11 +357,6 @@ impl SavedLine {
                 fee: p.fee,
             }),
             pickup: self.pickup,
-            shelf_read: self
-                .shelf_read
-                .iter()
-                .map(|c| product(c).map(|p| p.code))
-                .collect::<Result<_, _>>()?,
         })
     }
 }
@@ -367,7 +365,6 @@ impl SavedTxn {
     fn from(t: &Txn) -> Self {
         SavedTxn {
             parcel_ask: t.parcel_ask,
-            tobacco_asked: t.tobacco_asked,
             lines: t.lines.iter().map(SavedLine::from).collect(),
             next_line: t.next_line,
             paying: t.paying,
@@ -395,7 +392,6 @@ impl SavedTxn {
             point_declined: t.point_declined,
             inserted: t.inserted.clone(),
             inserted_at: t.inserted_at,
-            floor_turn: t.floor_turn,
             prepaid: t.prepaid,
             prepaid_method: t.prepaid_method,
             emoney_short: t.emoney_short,
@@ -419,7 +415,6 @@ impl SavedTxn {
             .collect::<Result<_, _>>()?;
         Ok(Txn {
             parcel_ask: self.parcel_ask,
-            tobacco_asked: self.tobacco_asked,
             lines: self
                 .lines
                 .into_iter()
@@ -447,7 +442,6 @@ impl SavedTxn {
             point_declined: self.point_declined,
             inserted: self.inserted,
             inserted_at: self.inserted_at,
-            floor_turn: self.floor_turn,
             prepaid: self.prepaid,
             prepaid_method: self.prepaid_method,
             emoney_short: self.emoney_short,
@@ -463,6 +457,7 @@ impl SavedRegister {
     fn from(r: &Register) -> Self {
         SavedRegister {
             id: r.id,
+            kind: r.kind,
             staff: r.staff.map(|s| s.account.id.to_string()),
             owner: r.owner.map(|a| a.id.to_string()),
             closing: r.closing,
@@ -509,6 +504,7 @@ impl SavedRegister {
             touch: r.touch,
             emoney: r.emoney.clone(),
             emergency_since: r.emergency,
+            slip_issued: r.slip_issued.clone(),
         }
     }
 
@@ -527,7 +523,7 @@ impl SavedRegister {
         };
         let mut r = Register {
             id: self.id,
-            mode: Mode::SelfOperated,
+            kind: self.kind,
             staff,
             owner,
             closing: self.closing,
@@ -596,8 +592,9 @@ impl SavedRegister {
             press_since: None,
             emergency: self.emergency_since,
             emergency_log: None,
+            slip_issued: self.slip_issued,
         };
-        r.sync_mode();
+        r.sync_menu();
         Ok(r)
     }
 }
@@ -666,7 +663,6 @@ impl Store {
                 rules: self.age_rules.rules.clone(),
                 history: self.age_rules.history.clone(),
                 limits: self.age_rules.limits.clone(),
-                floor_open: self.age_rules.floor_open.clone(),
                 next_id: self.age_rules.next_id,
             },
             tax: SavedTax {
@@ -704,6 +700,17 @@ impl Store {
             emoney_balance: self.emoney_balance,
             point_balances: Some(self.point_balances.clone()),
             ticket_queue: self.ticket_queue.iter().copied().collect(),
+            slips: self
+                .slips
+                .iter()
+                .map(|s| SavedSlip {
+                    no: s.no.clone(),
+                    register: s.register,
+                    at: s.at,
+                    txn: SavedTxn::from(&s.txn),
+                })
+                .collect(),
+            slip_count: self.slip_count,
         };
         serde_json::to_string(&saved).expect("saved state is always serializable")
     }
@@ -756,6 +763,18 @@ impl Store {
                 bell
             })
             .collect();
+        let slips = s
+            .slips
+            .into_iter()
+            .map(|p| {
+                Ok(Slip {
+                    no: p.no,
+                    register: p.register,
+                    at: p.at,
+                    txn: p.txn.restore()?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let mut signal = s.signal;
         signal.held = 0;
         let mut store = Store {
@@ -774,7 +793,7 @@ impl Store {
                         register: c.register,
                         kind: c.kind,
                         label: c.kind.label(),
-                        topic: c.kind.topic(&c.detail),
+                        topic: c.kind.topic(),
                         created_at: c.created_at,
                         detail: c.detail,
                     })
@@ -797,7 +816,6 @@ impl Store {
                 rules: s.age_rules.rules,
                 history: s.age_rules.history,
                 limits: s.age_rules.limits,
-                floor_open: s.age_rules.floor_open,
                 next_id: s.age_rules.next_id,
             },
             tax: TaxSettings {
@@ -837,6 +855,8 @@ impl Store {
                 .point_balances
                 .unwrap_or_else(super::initial_point_balances),
             ticket_queue: s.ticket_queue.into_iter().collect(),
+            slips,
+            slip_count: s.slip_count,
             exchange: None,
         };
         store.issue_next_tickets();

@@ -74,7 +74,7 @@ function build(): HTMLElement {
         <p class="splash-title">Janus POS</p>
         <span class="build-badge">${esc(String(import.meta.env.VITE_BUILD))}</span>
       </div>
-      <p class="splash-lead">コンビニ向けセミセルフ POS レジのシミュレーター</p>
+      <p class="splash-lead">コンビニ向け POS レジのシミュレーター</p>
       <section class="splash-howto" aria-label="使い方">
         <h2 class="splash-howto-head">使い方</h2>
         <ol class="splash-steps">

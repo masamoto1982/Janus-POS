@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::age_rules::{AgeRules, RuleTarget};
 use crate::auth::{self, Authenticator, Role, ACCOUNTS};
 use crate::authority::{
-    active_side, fixed_side, permitted, Action, Context, Mode, PaymentMethod, Phase, Side,
-    StaffState, ACTIONS, ITEMS_FULL, MAX_ITEMS, TOUCH_LOCK_MS,
+    self, active_side, fixed_side, permitted, Action, Context, PaymentMethod, Phase, RegisterKind,
+    Side, StaffState, ACTIONS, ITEMS_FULL, MAX_ITEMS, TOUCH_LOCK_MS,
 };
 use crate::bell::{Bell, BellSignal};
 use crate::calls::{Call, CallKind, Calls, ResolvedCall};
@@ -26,8 +26,6 @@ pub const MAX_REGISTERS: u8 = 10;
 /// 作れる Bell の台数の上限
 pub const MAX_BELLS: u8 = 10;
 
-const FF_RECEIVED_SELF: &str =
-    "お渡し済みの FF の数量はスタッフが変更します\nスタッフをお呼びください";
 /// 日配食品は数量を増やせない。同じ商品でも一点ずつ販売期限が違うので、
 /// 一つを読んで数量を増やすと、期限切れの品がお客様に渡ってしまう（ポカヨケ）
 pub const FRESH_ONE_BY_ONE: &str = "日配食品は数量を増やせません\n一点ずつスキャンしてください";
@@ -38,7 +36,7 @@ const TICKET_ALONE: &str = "会計を分けてください\nチケットは一�
 const BILL_ALONE: &str = "会計を分けてください\nお支払い同士なら幾つでも一緒に会計できます";
 const PARCEL_CODE: &str = "2100000000014";
 const PARCEL_ALONE: &str = "会計を分けてください\nお荷物同士なら、何個でも一緒に会計できます";
-const HOLD_STAFF_ONLY: &str = "保留はスタッフ操作モードだけで使えます";
+const HOLD_STAFF_ONLY: &str = "保留は有人レジだけで使えます";
 const HOLD_ONE: &str = "保留できる取引は一件だけです";
 const HOLD_NOTHING: &str = "保留する取引がありません";
 const HOLD_REGISTERING: &str = "商品登録の画面で保留してください";
@@ -46,18 +44,16 @@ const HOLD_BILL: &str = "お支払いのある取引は保留できません";
 const HOLD_PARCEL: &str = "宅配便のある取引は保留できません";
 const HOLD_TICKET: &str = "チケットのある取引は保留できません";
 const PICKUP_STAFF: &str = "荷物の照合と引き渡しは、スタッフがログインしてから行います";
-/// お渡し照合（FF のお渡し数・仮登録のたばこ）がすべて済んだときの知らせ（照合 OK の音を鳴らす合図にもなる）
+/// FF のお渡し照合がすべて済んだときの知らせ（照合 OK の音を鳴らす合図にもなる）
 pub const HANDOVER_DONE: &str = "すべてのお渡しを確認しました";
-/// 仮登録のたばこの税区分を借りる商品（たばこ）
-const TOBACCO_CODE: &str = "4900000000127";
 const PICKUP_ALONE: &str = "会計を分けてください\n荷物のお受け取りは一件ずつのお取り扱いです";
 const CANCEL_NOT_ITEM: &str = "商品のバーコードではありません\n取り消せるのは登録した商品だけです";
 const CANCEL_NOT_REGISTERED: &str =
     "は登録されていません\n登録するときは、もう一度スキャンしてください";
 const CANCEL_FF_NOT_REGISTERED: &str =
     "は登録されていません\n登録するときは、もう一度押してください";
-/// 商品取消しはスタッフ操作モードだけ（user 2026-11-21：取消しキー＋スキャンはお客様には学習の負担が大きい）
-const CANCEL_STAFF_ONLY: &str = "商品の取り消しはスタッフ操作モードだけです";
+/// 商品取消しは有人レジだけ（取消しキー＋スキャンはお客様には学習の負担が大きい）
+const CANCEL_ATTENDED_ONLY: &str = "商品の取り消しは有人レジだけです";
 const PICKUP_NO_REMOVE: &str = "荷物のお受け取りをやめるときは取引を取り消してください";
 const PARCEL_SLIP_TO_REMOVE: &str =
     "宅配便を取り消すときは、取り消す荷物の伝票のバーコードを読み取ってください";
@@ -65,7 +61,6 @@ const BILL_NO_REMOVE: &str =
     "公共料金の払込票は取り消せません\nお支払いをやめるときは取引を取り消してください";
 const NO_POINTS: &str =
     "ポイントを使える商品がありません（宅配便・代金引換・公共料金・チケット・切手・たばこにはポイントを使えません）";
-const EXPIRED_STAFF_ONLY: &str = "販売期限切れの商品は、スタッフが回収します";
 const NO_POINT_BALANCE: &str = "ポイントの残高がありません";
 const NO_FRACTION: &str = "お支払い額に端数がありません";
 const FRACTION_OVER: &str = "端数がご利用可能なポイントを超えています";
@@ -84,11 +79,20 @@ fn initial_point_balances() -> Vec<(String, u32)> {
         .map(|&(no, p)| (no.to_string(), p))
         .collect()
 }
-const EMONEY_NO_CASH: &str =
-    "セルフレジでは現金を使えません\nほかの支払方法を選ぶか、スタッフをお呼びください";
-const EMONEY_NO_CHARGE: &str =
-    "お買い物の途中は電子マネーのチャージ・残高確認はできません\nお会計のあとにどうぞ";
-
+/// 仕様 7：セルフレジの電子マネーは残高照会だけ
+const EMONEY_NO_CHARGE: &str = "電子マネーのチャージは有人レジで承ります";
+const EMONEY_SHOPPING: &str = "お買い物の途中は残高照会はできません\nお会計のあとにどうぞ";
+/// 仕様 3：セルフレジにスタッフのログインはない
+const SELF_NO_LOGIN: &str = "セルフレジはお客様専用です\n有人レジでログインしてください";
+const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
+const FLOOR_SCAN_STAFF: &str = "商品の登録はスタッフが承ります";
+/// 仕様 4.6：収入印紙の要る金額をセルフレジで受け取れるのは、レシートに印紙の要らないクレジットカードだけ
+const SELF_STAMP: &str =
+    "5万円以上のお買い上げは、クレジットカードをお使いいただくか、有人レジでお支払いください";
+const SLIP_AT_SELF: &str = "このレシートは有人レジにお持ちください";
+const SLIP_BUSY: &str =
+    "取引中はお支払い用レシートを読み取れません\n取引を終えるか、保留してから読み取ってください";
+const SLIP_UNKNOWN: &str = "このレシートは使えません\nお支払い済みか、発行の記録がありません";
 /// ポイントの使い方：使える分を全部・お支払いの端数（100円未満）・ポイント数を指定
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -229,8 +233,6 @@ pub enum ShortChoice {
     Cash,
     CashConfirmed,
     Charge,
-    /// セルフ操作モード：「チャージまたは現金併用」＝スタッフを呼ぶ
-    Staff,
 }
 
 /// 電子マネーの残高の上限
@@ -250,10 +252,6 @@ enum EmoneyTask {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallTopic {
-    Other,
-    Voucher,
-    Tobacco,
-    Emoney,
     Sos,
 }
 
@@ -267,7 +265,7 @@ pub enum Command {
         side: Side,
         code: String,
     },
-    /// FF をタブから登録する（スタッフ操作モードのレジカウンター側）。`force` は欠品の長押し＝予約注文
+    /// FF をタブから登録する。`force` は欠品の長押し＝予約注文
     RegisterFf {
         register: u8,
         #[serde(default = "counter_side")]
@@ -279,34 +277,12 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
         force: bool,
     },
-    /// 最下段の「FF」ボタンでスタッフを呼ぶ（セルフ操作モード）
-    FfButton { register: u8 },
     /// FF のお渡し数を入れて照合する
     CheckFf {
         register: u8,
         side: Side,
         line_id: u32,
         handed: u32,
-    },
-    /// たばこの仮登録：棚番号とお求めの個数を、何件でもまとめて明細に加える（品目「たばこ 棚番号」、数量＝個数）
-    HoldShelf {
-        register: u8,
-        side: Side,
-        entries: Vec<ShelfEntry>,
-    },
-    /// お渡し照合で、仮登録のたばこの明細に商品のたばこを読み取る（本登録）。読み取るたびに読み取り数が増え、個数に届くとその行が読み取ったたばこに置き換わり、年確のフラグが立つ
-    MatchShelf {
-        register: u8,
-        side: Side,
-        line_id: u32,
-        code: String,
-    },
-    /// たばこの本登録の画面で、読み取り数をテンキーで直す（先に 1 個読み取った銘柄で数える）。個数に届くと本登録になる
-    SetShelfRead {
-        register: u8,
-        side: Side,
-        line_id: u32,
-        read: u32,
     },
     /// サービス商品の受付を済ませる
     CompleteService {
@@ -499,7 +475,9 @@ pub enum Command {
         side: Side,
         choice: ShortChoice,
     },
-    /// 呼び出しボタンを押す（ベル・金券・その他・たばこ・電子マネー、レジカウンター側の応援）
+    /// セルフレジ：お支払い用レシートを発行して、お支払いを有人レジに引き継ぐ
+    IssueSlip { register: u8, side: Side },
+    /// 呼び鈴を押す（売り場側はお客様の呼び出し、レジカウンター側は応援）
     CallStaff {
         register: u8,
         #[serde(default)]
@@ -518,18 +496,20 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(optional))]
         points: Option<u32>,
     },
+    /// セルフレジ：呼び出しに対応した（レジカウンター側のボタン）
+    AnswerCall { register: u8 },
     /// 呼び出しボタンから指を離す
     ReleaseCall { register: u8 },
     /// 非常事態モードを解除する（レジカウンター側の解除ボタンで。ログインは要らない）
     EndEmergency { register: u8 },
     /// 取引を中止する
     VoidTransaction { register: u8 },
-    /// 商品登録中の取引を保留して、次の取引を受け付ける（スタッフ操作モードのレジカウンター側、登録画面の「保留」）
+    /// 商品登録中の取引を保留して、次の取引を受け付ける（有人レジの登録画面の「保留」）
     HoldTransaction { register: u8 },
     /// 割り込みの取引を始める前に、保留した取引に戻る（第二待ち受けの「保留に戻る」）
     ResumeHeld { register: u8 },
-    /// ログアウトしてセルフ操作モードに戻る
-    EndStaffMode { register: u8 },
+    /// ログアウトする
+    Logout { register: u8 },
     /// レジを休止する（店舗メニューの「レジ休止」）
     Pause { register: u8 },
     /// 店舗メニュー：お金を抜く（返品返金・緊急出金・経費支出など、店舗パスワードが要る）
@@ -601,13 +581,6 @@ pub enum Command {
         #[cfg_attr(feature = "ts", ts(optional = nullable))]
         limit: Option<u32>,
     },
-    /// 設定：呼出し（セルフ操作モードの売り場側で押すと呼び出しにする四段目のボタン・五段目のタブ、オーナー）
-    SetFloorCall {
-        owner_id: String,
-        password: String,
-        key: String,
-        call: bool,
-    },
     /// 設定を開くときのオーナー認証
     VerifyOwner { owner_id: String, password: String },
     /// 設定：税区分の税率を変える（オーナー）
@@ -653,11 +626,7 @@ impl Command {
         match self {
             C::Scan { register, .. }
             | C::RegisterFf { register, .. }
-            | C::FfButton { register, .. }
             | C::CheckFf { register, .. }
-            | C::HoldShelf { register, .. }
-            | C::MatchShelf { register, .. }
-            | C::SetShelfRead { register, .. }
             | C::CompleteService { register, .. }
             | C::ParcelLength { register, .. }
             | C::ParcelSize { register, .. }
@@ -693,7 +662,9 @@ impl Command {
             | C::StartEmoney { register, .. }
             | C::CloseEmoney { register, .. }
             | C::ResolveEmoneyShort { register, .. }
+            | C::IssueSlip { register, .. }
             | C::CallStaff { register, .. }
+            | C::AnswerCall { register }
             | C::ReleaseCall { register }
             | C::EndEmergency { register }
             | C::ConfirmPointCard { register, .. }
@@ -701,7 +672,7 @@ impl Command {
             | C::VoidTransaction { register, .. }
             | C::HoldTransaction { register }
             | C::ResumeHeld { register }
-            | C::EndStaffMode { register, .. }
+            | C::Logout { register, .. }
             | C::Pause { register }
             | C::CashOut { register, .. }
             | C::CashIn { register, .. }
@@ -720,9 +691,6 @@ impl Command {
         match self {
             C::RegisterFf { side, .. }
             | C::CheckFf { side, .. }
-            | C::HoldShelf { side, .. }
-            | C::MatchShelf { side, .. }
-            | C::SetShelfRead { side, .. }
             | C::RemoveLine { side, .. }
             | C::CancelItem { side, .. }
             | C::SetQty { side, .. }
@@ -741,12 +709,13 @@ impl Command {
             | C::StartEmoney { side, .. }
             | C::CloseEmoney { side, .. }
             | C::ResolveEmoneyShort { side, .. }
+            | C::IssueSlip { side, .. }
             | C::Claim { side, .. } => Some(*side),
             C::CallStaff {
                 topic: Some(CallTopic::Sos),
                 ..
             } => None,
-            C::FfButton { .. } | C::CallStaff { .. } => Some(Side::Floor),
+            C::CallStaff { .. } => Some(Side::Floor),
             C::CashOut { .. } | C::CashIn { .. } | C::PrintExchangePlan { .. } => {
                 Some(Side::Counter)
             }
@@ -830,7 +799,7 @@ fn done(msg: impl Into<String>) -> Result<Outcome, String> {
 pub enum FfState {
     Waiting,
     Received,
-    /// お客様が売り場でご自分でお取りになる（セルフ操作モードの売り場側で登録した、作り置きのない FF）。
+    /// お客様が売り場でご自分でお取りになる（セルフレジで登録した、作り置きのない FF）。
     /// スタッフのお渡しがないので「お渡し前」のフラグも照合もない
     SelfServe,
 }
@@ -840,31 +809,8 @@ pub enum FfState {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LineKind {
     Item,
-    Ff {
-        state: FfState,
-    },
-    Service {
-        done: bool,
-        confirm_pending: bool,
-    },
-    /// 仮登録のたばこ：お客様が売り場側で入力した棚番号（とカートンか）。品目は「たばこ 棚番号」、値段は 0 円。
-    /// FF の「お渡し前」と同じくスタッフのお渡し照合を待つ明細で、スタッフが商品のたばこを読み取ると本登録になる
-    Shelf {
-        shelf: u16,
-        carton: bool,
-        /// 本登録の画面で読み取った数。個数に届くと読んだたばこの行に置き換わる（FF のお渡し数と同じく増えていく数）
-        #[serde(default)]
-        read: u32,
-    },
-}
-
-/// たばこの仮登録の一件：棚番号とお求めの個数（カートンか）
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct ShelfEntry {
-    pub shelf: u16,
-    pub qty: u32,
-    pub carton: bool,
+    Ff { state: FfState },
+    Service { done: bool, confirm_pending: bool },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -894,9 +840,6 @@ pub struct Line {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pickup: Option<Pickup>,
-    /// 仮登録のたばこに読み取ったたばこ（読んだ順）。個数分そろうと銘柄ごとの行に置き換わる
-    #[serde(skip)]
-    pub shelf_read: Vec<&'static str>,
 }
 
 fn slip_no(seed: u64) -> String {
@@ -950,18 +893,8 @@ impl Line {
         self.pickup.is_some()
     }
 
-    /// 仮登録のたばこ（まだどの商品か決まっていない）
-    fn is_shelf(&self) -> bool {
-        matches!(self.kind, LineKind::Shelf { .. })
-    }
-
-    /// 年齢制限：仮登録のたばこは商品が決まる（本登録）まで年確のフラグを立てない
     fn age(&self, rules: &AgeRules) -> Option<u8> {
-        if self.is_shelf() {
-            None
-        } else {
-            rules.age_for(self.code, self.category)
-        }
+        rules.age_for(self.code, self.category)
     }
 
     /// 日配食品（数量を増やせない）
@@ -996,7 +929,6 @@ impl Line {
 #[derive(Clone, Debug, Default)]
 struct Txn {
     parcel_ask: bool,
-    tobacco_asked: bool,
     lines: Vec<Line>,
     next_line: u32,
     paying: bool,
@@ -1024,7 +956,6 @@ struct Txn {
     point_declined: bool,
     inserted: Cash,
     inserted_at: u64,
-    floor_turn: bool,
     prepaid: u32,
     prepaid_method: Option<PaymentMethod>,
     emoney_short: bool,
@@ -1200,31 +1131,15 @@ impl Txn {
             .any(|l| matches!(l.kind, LineKind::Ff { state } if state == s))
     }
 
-    /// スタッフのお渡し照合を待つ明細がある（FF の「お渡し前」と仮登録のたばこ）
+    /// スタッフのお渡し照合を待つ FF がある
     fn handover_waiting(&self) -> bool {
-        self.any_ff(FfState::Waiting) || self.lines.iter().any(Line::is_shelf)
+        self.any_ff(FfState::Waiting)
     }
 
     fn service_pending(&self) -> bool {
         self.lines
             .iter()
             .any(|l| matches!(l.kind, LineKind::Service { done: false, .. }))
-    }
-
-    /// セルフ操作モードで現金のみの商品のためにスタッフを呼ぶときの呼び出し内容
-    fn cash_only_label(&self) -> String {
-        let mut names: Vec<&str> = vec![];
-        for l in self.lines.iter().filter(|l| l.cash_only) {
-            let n = if l.tickets() > 0 {
-                "チケット"
-            } else {
-                l.name
-            };
-            if !names.contains(&n) {
-                names.push(n);
-            }
-        }
-        names.join("・")
     }
 
     /// 取引金額が0円（着払いの荷物だけ、クーポンで0円になったなど）。決済手段を選ぶ必要がない
@@ -1318,7 +1233,6 @@ impl Txn {
         let mut needs: Vec<(u8, bool)> = self
             .lines
             .iter()
-            .filter(|l| !l.is_shelf())
             .filter_map(|l| {
                 rules
                     .age_for(l.code, l.category)
@@ -1366,7 +1280,6 @@ impl Txn {
     fn max_age(&self, rules: &AgeRules) -> Option<u8> {
         self.lines
             .iter()
-            .filter(|l| !l.is_shelf())
             .filter_map(|l| rules.age_for(l.code, l.category))
             .max()
     }
@@ -1394,21 +1307,12 @@ impl Txn {
         self.lines.iter().map(|l| l.qty).sum()
     }
 
-    /// その商品の点数。仮登録のたばこに読み取ったまま本登録を待つ分も数える（個数制限）
     fn qty_of(&self, code: &str) -> u32 {
-        let lines: u32 = self
-            .lines
+        self.lines
             .iter()
             .filter(|l| l.code == code)
             .map(|l| l.qty)
-            .sum();
-        let read = self
-            .lines
-            .iter()
-            .flat_map(|l| &l.shelf_read)
-            .filter(|c| **c == code)
-            .count();
-        lines + read as u32
+            .sum()
     }
 
     fn push(&mut self, p: &'static Product, qty: u32, kind: LineKind, tax: (String, u32)) {
@@ -1447,7 +1351,6 @@ impl Txn {
                 ..Parcel::default()
             }),
             pickup: None,
-            shelf_read: Vec::new(),
         });
     }
 }
@@ -1499,6 +1402,15 @@ struct OnHold {
     interrupted: bool,
 }
 
+/// 仕様 4.6：お支払い用レシート。セルフレジの取引をそのまま写し取り、有人レジで一度だけ読み取れる
+struct Slip {
+    no: String,
+    /// 発行したセルフレジ
+    register: u8,
+    at: u64,
+    txn: Txn,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct StaffSession {
     account: &'static auth::StaffAccount,
@@ -1507,16 +1419,16 @@ struct StaffSession {
 #[derive(Clone, Debug)]
 struct Register {
     id: u8,
-    mode: Mode,
+    kind: RegisterKind,
     staff: Option<StaffSession>,
     /// 今の取引の担当スタッフ。取引中にスタッフがログインしていた時点で決まり、取引が終わるまで変わらない。
-    /// 担当が決まった取引には、ほかのスタッフはログインできない（ログアウトしたあとも）。取引が終わると担当はログアウトし、
-    /// レジはセルフ操作モードに戻る（取引ごとにログインし直す）
+    /// 担当が決まった取引には、ほかのスタッフはログインできない（ログアウトしたあとも）。取引が終わると担当はログアウトする
+    /// （取引ごとにログインし直す）
     owner: Option<&'static auth::StaffAccount>,
     /// 担当のいる取引を終えて、後始末を待っている
     closing: bool,
     txn: Txn,
-    /// 保留した取引（スタッフ操作モードだけ、一件まで）
+    /// 保留した取引（有人レジだけ、一件まで）
     on_hold: Option<OnHold>,
     drawer: Drawer,
     last_receipt: Option<Receipt>,
@@ -1541,7 +1453,7 @@ struct Register {
     /// 無操作のカウントダウンを止めた時刻。出金ボックスにお金があるあいだと、そのレジに呼び出しがあるあいだは数えない。
     /// 止めた理由がすべてなくなったら、止まっていた時間だけ last_op を進めて続きから数える（B-5）
     idle_hold: Option<u64>,
-    /// レジカウンター側の最後の操作（スタッフ操作モードで売り場側の操作を数えない規則の時計）
+    /// レジカウンター側の最後の操作（有人レジで売り場側の操作を数えない規則の時計）
     last_counter_op: u64,
     menu: Option<Menu>,
     paused: bool,
@@ -1558,10 +1470,12 @@ struct Register {
     /// 直前に解除した非常事態モードの（発動時刻, 解除時刻）。解除と同時にこの二つを印字したレシートを出し、
     /// レジカウンター側に EMERGENCY_LOG_MS のあいだ案内する
     emergency_log: Option<(u64, u64)>,
+    /// 直前に発行したお支払い用レシートの（番号, 時刻）。SLIP_NOTE_MS のあいだ、有人レジへの持ち込みを案内する
+    slip_issued: Option<(String, u64)>,
 }
 
 impl Register {
-    /// セルフ操作モードでスタッフがログインしないまま、呼び鈴が EMERGENCY_WINDOW_MS 以上鳴らしっぱなし（押しっ放し）、
+    /// スタッフがログインしていないレジで、呼び鈴が EMERGENCY_WINDOW_MS 以上鳴らしっぱなし（押しっ放し）、
     /// または EMERGENCY_WINDOW_MS 以内に EMERGENCY_PRESSES 回以上鳴らされた（連打）。
     /// 応答のなかった時間では決めない：お客様が自己解決してスタッフがログインしなかっただけの呼び出しで誤って発動するため。
     /// 呼び鈴が届いているかどうかは問わない（不通でも、スタッフが応答しない状況には違いない）
@@ -1575,60 +1489,11 @@ impl Register {
             .filter(|&&t| now.saturating_sub(t) < EMERGENCY_WINDOW_MS)
             .count()
             >= EMERGENCY_PRESSES;
-        self.mode == Mode::SelfOperated && self.staff.is_none() && (held || rung)
+        self.staff.is_none() && (held || rung)
     }
 
-    /// 今の取引の状態から、スタッフの対応が要る呼び出し（B-3）。出来事で立てるのではなく状態から導くので、
-    /// ログインで呼び出しが片付いたあと対応せずにログアウトしても、取引に残っていれば立ち直る。
-    /// ボタンで立てる呼び出し（ベル・FF・金券・その他・たばこ）は出来事のまま
-    fn required_calls(&self) -> Vec<(CallKind, String)> {
-        if self.staff_state() == StaffState::Ready || self.paused {
-            return vec![];
-        }
-        let t = &self.txn;
-        let mut out = vec![];
-        if let Some(l) = t.lines.iter().find(|l| l.is_expired()) {
-            out.push((CallKind::Expired, l.name.to_string()));
-        }
-        if let Some(l) = t
-            .lines
-            .iter()
-            .find(|l| matches!(l.kind, LineKind::Service { done: false, .. }))
-        {
-            out.push((CallKind::Service, l.name.to_string()));
-        }
-        if let Some(l) = t.lines.iter().find(|l| {
-            l.kind
-                == LineKind::Ff {
-                    state: FfState::Waiting,
-                }
-        }) {
-            out.push((CallKind::FastFood, l.name.to_string()));
-        }
-        if t.paying {
-            let slips = t.bill_slips();
-            if slips > 0 {
-                out.push((CallKind::Bill, format!("{slips}枚")));
-            }
-            if !t.age_cleared() {
-                out.push((
-                    CallKind::AgeCheck,
-                    format!("{}歳以上", t.required_age.unwrap_or(0)),
-                ));
-            }
-            if slips == 0 && t.cash_only() > 0 {
-                out.push((CallKind::CashOnly, t.cash_only_label()));
-            } else if slips == 0 && t.method == Some(PaymentMethod::Cash) {
-                out.push((CallKind::CashOnly, crate::calls::CASH_CHOSEN.to_string()));
-            }
-        }
-        if self.receipt_stamp.is_some() {
-            out.push((CallKind::ReceiptStamp, "レシート".to_string()));
-        }
-        out
-    }
-
-    fn sync_mode(&mut self) {
+    /// ログアウトしたら、店舗メニューと始めかけの年齢確認を閉じる
+    fn sync_menu(&mut self) {
         if self.staff_state() != StaffState::Ready {
             self.menu = None;
             if self.txn.age_early {
@@ -1640,19 +1505,11 @@ impl Register {
         if self.menu.is_none() && self.txn.purpose != TxnPurpose::Sale {
             self.txn = Txn::default();
         }
-        self.mode = if self.staff.is_some() {
-            Mode::StaffOperated
-        } else {
-            Mode::SelfOperated
-        };
     }
 
-    fn change_timers(&self) -> (u64, u64) {
-        if self.mode == Mode::StaffOperated {
-            (STAFF_OP_CHANGE_REMIND_MS, STAFF_OP_CHANGE_CALL_MS)
-        } else {
-            (CHANGE_REMIND_MS, CHANGE_CALL_MS)
-        }
+    /// 無操作の時間を数えるか：スタッフがログインしているか、取引の中身があるあいだ
+    fn idle_counts(&self) -> bool {
+        self.staff.is_some() || self.on_hold.is_some() || self.busy()
     }
 
     fn idle(&self) -> bool {
@@ -1671,9 +1528,9 @@ impl Register {
         }
     }
 
-    /// 無操作の時計の起点。スタッフ操作モードはレジカウンター側の操作だけを数える（仕様 12.2）
+    /// 無操作の時計の起点。有人レジはレジカウンター側の操作だけを数える（仕様 12.2）
     fn idle_since(&self) -> u64 {
-        if self.mode == Mode::StaffOperated {
+        if self.kind == RegisterKind::Attended {
             self.last_counter_op
         } else {
             self.last_op
@@ -1710,8 +1567,8 @@ impl Register {
                     || self.outlet.total() > 0))
     }
 
-    /// 取引中にログインしているスタッフを担当にする。担当のいる取引を終えたら、後始末が済んだところで担当をログアウトさせ、
-    /// セルフ操作モードに戻す。後始末の途中で次の取引が始まったときも、そこでログアウトさせる（次の取引は改めてログインする）
+    /// 取引中にログインしているスタッフを担当にする。担当のいる取引を終えたら、後始末が済んだところで担当をログアウトさせる。
+    /// 後始末の途中で次の取引が始まったら、そのまま同じスタッフが担当を続ける
     fn sync_owner(&mut self) {
         let busy = self.busy();
         let in_txn = self.in_txn();
@@ -1725,7 +1582,7 @@ impl Register {
         }
         if self.closing && (self.busy() || !self.in_txn()) {
             self.closing = false;
-            if self.owner.take().is_some() {
+            if self.owner.take().is_some() && !self.busy() {
                 self.staff = None;
             }
         }
@@ -1736,7 +1593,7 @@ impl Register {
         } else if !self.closing {
             self.owner = None;
         }
-        self.sync_mode();
+        self.sync_menu();
     }
 
     /// 保留した取引に戻る。担当も保留したときのスタッフに戻す（ログインしているスタッフはそのまま）
@@ -1748,10 +1605,10 @@ impl Register {
         }
     }
 
-    /// 保留できるか：スタッフ操作モードの商品登録の画面で、お支払い（公共料金など）・宅配便・チケットを含まない取引を一件だけ
+    /// 保留できるか：有人レジの商品登録の画面で、お支払い（公共料金など）・宅配便・チケットを含まない取引を一件だけ
     fn hold_refusal(&self) -> Option<&'static str> {
         let t = &self.txn;
-        if self.staff.is_none() || self.mode != Mode::StaffOperated {
+        if self.staff.is_none() {
             return Some(HOLD_STAFF_ONLY);
         }
         if self.on_hold.is_some() {
@@ -1775,6 +1632,15 @@ impl Register {
         None
     }
 
+    /// 前の取引の案内（レシート・お渡し）を片付ける
+    fn clear_last_txn(&mut self) {
+        self.last_receipt = None;
+        self.bill_handover = None;
+        self.parcel_handover = None;
+        self.pickup_handover = None;
+        self.receipt_stamp = None;
+    }
+
     /// 取引を終えた（決済・取引中止・荷物が見つからないお受け取り・電子マネーのチャージ）
     fn end_txn(&mut self) {
         self.closing = self.owner.is_some();
@@ -1792,7 +1658,7 @@ impl Register {
         // 廃棄登録・FF鮮度管理には、年齢確認・販売期限切れの回収など販売の決まりを効かせない
         let sale = t.purpose == TxnPurpose::Sale;
         Context {
-            mode: self.mode,
+            kind: self.kind,
             phase: if t.paying {
                 Phase::Paying
             } else {
@@ -1808,7 +1674,7 @@ impl Register {
             has_handover: t
                 .lines
                 .iter()
-                .any(|l| matches!(l.kind, LineKind::Ff { .. } | LineKind::Shelf { .. })),
+                .any(|l| matches!(l.kind, LineKind::Ff { .. })),
             service_pending: t.service_pending(),
             parcel_ask: t.parcel_ask,
             has_bills: t.bill_slips() > 0,
@@ -1826,12 +1692,10 @@ impl Register {
             has_point_card: t.point_card.is_some(),
             coupon_unmatched: t.paying && t.coupon_unmatched(),
             method: t.method,
-            floor_turn: t.floor_turn,
             menu_open: self.menu.is_some(),
             touching: self.touch.map(|(side, _)| side),
             items_full: t.item_count() >= MAX_ITEMS,
             emoney_short: t.emoney_short || t.emoney_partial,
-            cash_only_goods: t.cash_only() > 0,
         }
     }
 }
@@ -1876,6 +1740,10 @@ pub struct Store {
     /// チケットの発券の列（先入れ先出し）。決済が済んだ順にレジ番号が並び、先頭のレジだけが発券する。
     /// 複数のレジで同時・僅差に申し込まれても、先のチケットの発券とお渡しが済むまで次は発券しない
     ticket_queue: VecDeque<u8>,
+    /// 有人レジへの持ち込みを待つお支払い用レシート
+    slips: Vec<Slip>,
+    /// これまでに発行したお支払い用レシートの数（番号の元）
+    slip_count: u32,
     /// 最後にレシートに出した両替の段取り（保存しない：紙のレシートなので、作り直したら出し直す）
     exchange: Option<PrintedPlan>,
 }
@@ -1931,7 +1799,7 @@ pub enum Passed {
     Age {
         age: u8,
     },
-    /// お渡し照合（FF のお渡し数・仮登録のたばこの本登録）がすべて済んだ
+    /// お渡し照合がすべて済んだ
     Handover,
 }
 
@@ -1996,9 +1864,9 @@ pub const THANKS_MS: u64 = 3000;
 /// 足りた状態で最後の投入からこの時間入れなければ、投入おわりとみなして決済する
 pub const INSERT_DONE_MS: u64 = 30 * 1000;
 
-/// 無操作で取引を中止し、セルフ操作モードに戻る
+/// 無操作で取引を中止し、有人レジはスタッフをログアウトする
 pub const IDLE_REVERT_MS: u64 = 5 * 60 * 1000;
-/// 非常事態モード：セルフ操作モードでスタッフがログインしないまま、呼び鈴をこの時間以上鳴らしっぱなし（押しっ放し）にするか、
+/// 非常事態モード：スタッフがログインしていないレジで、呼び鈴をこの時間以上鳴らしっぱなし（押しっ放し）にするか、
 /// この時間以内に EMERGENCY_PRESSES 回以上鳴らす（連打）。常軌を逸した押し方で、悪戯であっても発動したこと自体が抑止力になる。
 /// 実機もシミュレーターも同じ 3 分（連打なら待たずに確かめられる）
 pub const EMERGENCY_WINDOW_MS: u64 = 3 * 60 * 1000;
@@ -2006,6 +1874,8 @@ pub const EMERGENCY_WINDOW_MS: u64 = 3 * 60 * 1000;
 pub const EMERGENCY_PRESSES: usize = 30;
 /// 非常事態モードの解除のあと、レジカウンター側に「レシートを出力しました」と発動・解除時刻を出しておく時間
 pub const EMERGENCY_LOG_MS: u64 = 10_000;
+/// お支払い用レシートを発行したあと、セルフレジに「有人レジにお持ちください」と出しておく時間
+pub const SLIP_NOTE_MS: u64 = 10_000;
 
 /// 応答のない呼び出しがあるあいだ、最後に鳴ってからこの間隔で呼び鈴を鳴らし直す
 pub const BELL_REMIND_MS: u64 = 30 * 1000;
@@ -2013,14 +1883,10 @@ pub const BELL_REMIND_MS: u64 = 30 * 1000;
 /// 鳴り続けるとレジ台数が増えたときの騒音になり、繰り返される音に人は鈍くなって、かえって呼び出しに気づきにくくなるため
 pub const BELL_REMINDS: u8 = 3;
 
-/// セルフ操作モードで出金ボックスにお金が残ったまま、売り場側に「釣り銭が残っています」を出すまで
-pub const CHANGE_REMIND_MS: u64 = 60 * 1000;
-/// セルフ操作モードで出金ボックスにお金が残ったまま、釣銭忘れの呼び出しをかけるまで
-pub const CHANGE_CALL_MS: u64 = 2 * 60 * 1000;
-/// スタッフ操作モードで「釣り銭が残っています」を出すまで
-pub const STAFF_OP_CHANGE_REMIND_MS: u64 = 30 * 1000;
-/// スタッフ操作モードで釣銭忘れの呼び出しをかけるまで
-pub const STAFF_OP_CHANGE_CALL_MS: u64 = 60 * 1000;
+/// 出金ボックスにお金が残ったまま、「釣り銭が残っています」を出すまで
+pub const CHANGE_REMIND_MS: u64 = 30 * 1000;
+/// 出金ボックスにお金が残ったまま、釣銭忘れの呼び出しをかけるまで
+pub const CHANGE_CALL_MS: u64 = 60 * 1000;
 /// 呼び出しの音量の最小（最も長く待たせている呼び出しの放置時間で 1 まで大きくなる）
 pub const RING_MIN: f32 = 0.25;
 /// 呼び出しの音量が最大になる放置時間
@@ -2032,16 +1898,22 @@ pub fn ring_volume(waiting_ms: u64) -> f32 {
 }
 
 impl Register {
-    fn new(id: u8) -> Register {
+    fn new(id: u8, kind: RegisterKind) -> Register {
         Register {
             id,
-            mode: Mode::SelfOperated,
+            kind,
             staff: None,
             owner: None,
             closing: false,
             on_hold: None,
             txn: Txn::default(),
-            drawer: Drawer::for_register(id),
+            // セルフレジは現金を扱わないので、釣銭機を持たない
+            drawer: match kind {
+                RegisterKind::Attended => Drawer::for_register(id),
+                RegisterKind::SelfService => Drawer {
+                    cash: Cash::default(),
+                },
+            },
             last_receipt: None,
             bill_handover: None,
             parcel_handover: None,
@@ -2066,15 +1938,29 @@ impl Register {
             press_since: None,
             emergency: None,
             emergency_log: None,
+            slip_issued: None,
         }
     }
 }
 
 impl Store {
-    pub fn new(seed: u64, registers: u8, bells: u8) -> Store {
-        let registers = registers.clamp(1, MAX_REGISTERS);
+    /// 仕様 3：有人レジ attended 台のあとに、セルフレジ self_service 台を番号順に並べる
+    pub fn new(seed: u64, attended: u8, self_service: u8, bells: u8) -> Store {
+        let attended = attended.clamp(1, MAX_REGISTERS);
+        let registers = attended.saturating_add(self_service).min(MAX_REGISTERS);
         let bells = bells.clamp(1, MAX_BELLS);
-        let regs = (1..=registers).map(Register::new).collect();
+        let regs = (1..=registers)
+            .map(|id| {
+                Register::new(
+                    id,
+                    if id <= attended {
+                        RegisterKind::Attended
+                    } else {
+                        RegisterKind::SelfService
+                    },
+                )
+            })
+            .collect();
         Store {
             now: 0,
             rng: Rng::new(seed),
@@ -2118,6 +2004,8 @@ impl Store {
             emoney_balance: EMONEY_INITIAL,
             point_balances: initial_point_balances(),
             ticket_queue: VecDeque::new(),
+            slips: vec![],
+            slip_count: 0,
             exchange: None,
         }
     }
@@ -2204,9 +2092,15 @@ impl Store {
             {
                 r.emergency_log = None;
             }
+            if r.slip_issued
+                .as_ref()
+                .is_some_and(|(_, at)| at + SLIP_NOTE_MS <= now)
+            {
+                r.slip_issued = None;
+            }
             if r.outlet.total() > 0 {
                 let since = *r.outlet_since.get_or_insert(now);
-                if now.saturating_sub(since) >= r.change_timers().1 {
+                if now.saturating_sub(since) >= CHANGE_CALL_MS {
                     self.calls.raise(
                         r.id,
                         CallKind::ChangeLeft,
@@ -2219,13 +2113,12 @@ impl Store {
                 self.calls.resolve(r.id, CallKind::ChangeLeft, now);
             }
         }
-        self.raise_required_calls();
         self.hold_idle_countdowns();
         let due: Vec<u8> = self
             .registers
             .iter()
             .filter(|r| {
-                (r.mode != Mode::SelfOperated || !r.idle())
+                r.idle_counts()
                     && r.idle_hold.is_none()
                     && now.saturating_sub(r.idle_since()) >= IDLE_REVERT_MS
             })
@@ -2233,20 +2126,17 @@ impl Store {
             .collect();
         for id in due {
             if !self.reg(id).is_some_and(|r| r.idle()) {
-                self.void_txn(id, now);
+                self.void_txn(id);
             }
             // 保留した取引も、無操作が続けば中止する
             if self.reg(id).is_some_and(|r| r.on_hold.is_some()) {
                 if let Ok(r) = self.reg_mut(id) {
                     r.resume_held();
                 }
-                self.void_txn(id, now);
+                self.void_txn(id);
             }
             if let Ok(r) = self.reg_mut(id) {
-                if r.mode != Mode::SelfOperated {
-                    r.staff = None;
-                    r.mode = Mode::SelfOperated;
-                }
+                r.staff = None;
                 r.owner = None;
                 r.closing = false;
                 r.menu = None;
@@ -2260,16 +2150,11 @@ impl Store {
         }
     }
 
-    /// スタッフは最後にログインしたレジにいる（仕様 12.2）。同じスタッフがログインしたままのほかのレジのうち、
-    /// 取引のない有人レジはすぐセルフ操作モードに戻す（誰もいない有人レジでお客様が立ち往生しないように）。
-    /// 取引のある有人レジは、どう始まった取引でもスタッフ操作モードのまま：スタッフ操作モードが主役で、
-    /// 取引の途中でお客様に押し戻すと、現金などで呼び直されてかえってスタッフの手間が増える
+    /// スタッフは最後にログインしたレジにいる（仕様 12.2）。同じスタッフがログインしたままのほかの有人レジのうち、
+    /// 取引のないレジはすぐログアウトさせる（スタッフのいない有人レジの前に来たお客様が、呼び鈴でスタッフを呼べるように）
     fn release_empty_registers(&mut self, here: u8, staff: &str, now: u64) {
         for r in self.registers.iter_mut() {
-            if r.id == here
-                || r.mode != Mode::StaffOperated
-                || !r.staff.as_ref().is_some_and(|s| s.account.id == staff)
-            {
+            if r.id == here || !r.staff.as_ref().is_some_and(|s| s.account.id == staff) {
                 continue;
             }
             if r.busy() || r.emoney.is_some() || r.on_hold.is_some() || r.handover_pending() {
@@ -2279,13 +2164,13 @@ impl Store {
             r.menu = None;
             r.owner = None;
             r.closing = false;
-            r.sync_mode();
+            r.sync_menu();
             r.last_op = now;
             r.last_counter_op = now;
         }
     }
 
-    fn void_txn(&mut self, register: u8, now: u64) -> u32 {
+    fn void_txn(&mut self, register: u8) -> u32 {
         let Some(r) = self.registers.iter_mut().find(|r| r.id == register) else {
             return 0;
         };
@@ -2323,19 +2208,6 @@ impl Store {
             {
                 self.restock(l.code, l.qty);
             }
-        }
-        for k in [
-            CallKind::AgeCheck,
-            CallKind::FastFood,
-            CallKind::Service,
-            CallKind::Tobacco,
-            CallKind::Voucher,
-            CallKind::Bill,
-            CallKind::Emoney,
-            CallKind::CashOnly,
-            CallKind::Expired,
-        ] {
-            self.calls.resolve(register, k, now);
         }
         back
     }
@@ -2490,6 +2362,11 @@ impl Store {
                 res = self.settle(id, PaymentMethod::Cash, 0, Cash::default());
             }
         }
+        if let Some(Ok(r)) = reg_id.map(|id| self.reg_mut(id)) {
+            if r.busy() {
+                r.slip_issued = None;
+            }
+        }
         if let (Ok(_), Some((side, id))) = (&res, screen) {
             let now = self.now;
             if let Ok(r) = self.reg_mut(id) {
@@ -2499,7 +2376,6 @@ impl Store {
         for r in &mut self.registers {
             r.sync_owner();
         }
-        self.raise_required_calls();
         self.hold_idle_countdowns();
         res
     }
@@ -2513,17 +2389,6 @@ impl Store {
                 || r.menu.is_some()
                 || self.calls.open.iter().any(|c| c.register == r.id);
             r.hold_idle_countdown(held, now);
-        }
-    }
-
-    /// スタッフの対応が要るのに呼び出しが立っていないものを立てる（B-3）。コマンドと tick のたびに行う。
-    /// 片付けるのは今までどおり、対応が済んだときの各コマンド
-    fn raise_required_calls(&mut self) {
-        let now = self.now;
-        for r in &self.registers {
-            for (kind, detail) in r.required_calls() {
-                self.calls.raise(r.id, kind, now, detail);
-            }
         }
     }
 
@@ -2542,12 +2407,6 @@ impl Store {
                 qty,
                 force,
             } => self.register_ff(register, side, &code, qty, force),
-            C::FfButton { register } => {
-                self.check_active(register, Action::FfButton)?;
-                self.call(register, CallKind::FastFood, "FF のご注文");
-                self.press(register)?;
-                done("スタッフをお呼びしました\nFF のご注文を伺います")
-            }
             C::CheckFf {
                 register,
                 side,
@@ -2574,7 +2433,7 @@ impl Store {
                         FfState::Waiting
                     },
                 };
-                // お渡し照合を待つ明細（FF・仮登録のたばこ）がすべて済んだら、照合が済んだことをはっきり示す
+                // お渡し照合を待つ FF がすべて済んだら、照合が済んだことをはっきり示す
                 if matched && !r.txn.handover_waiting() && side == Side::Counter {
                     r.txn.passed = Some(Passed::Handover);
                     return done(format!("{name}：照合 OK\n{HANDOVER_DONE}"));
@@ -2585,23 +2444,6 @@ impl Store {
                     format!("{name}：照合 NG（お渡し数 {handed} が注文数と合いません）")
                 })
             }
-            C::HoldShelf {
-                register,
-                side,
-                entries,
-            } => self.hold_shelf(register, side, &entries),
-            C::MatchShelf {
-                register,
-                side,
-                line_id,
-                code,
-            } => self.match_shelf(register, side, line_id, &code),
-            C::SetShelfRead {
-                register,
-                side,
-                line_id,
-                read,
-            } => self.set_shelf_read(register, side, line_id, read),
             C::CompleteService {
                 register,
                 line_id,
@@ -2629,9 +2471,6 @@ impl Store {
                     confirm_pending: catalog::find(l.code).is_some_and(|p| p.utility_bill),
                 };
                 let name = l.name;
-                if !self.reg_mut(register)?.txn.service_pending() {
-                    self.calls.resolve(register, CallKind::Service, self.now);
-                }
                 done(format!("{name}を受け付けました（{amount}円）"))
             }
             C::ParcelSize {
@@ -2679,7 +2518,6 @@ impl Store {
                     pc.weight_g = 0;
                     return done("三辺の合計を入力し直してください".to_string());
                 }
-                let now = self.now;
                 let r = self.reg_mut(register)?;
                 r.txn.lines.retain(|l| l.id != line_id);
                 // 複数口の続きをやめたときは、同じお届け先の荷物を尋ねる画面に戻る
@@ -2688,9 +2526,6 @@ impl Store {
                         .as_ref()
                         .is_some_and(|p| p.multi && p.postal.is_some())
                 });
-                if !r.txn.service_pending() {
-                    self.calls.resolve(register, CallKind::Service, now);
-                }
                 done("荷物の受付をやめました".to_string())
             }
             C::ParcelPostal {
@@ -2748,7 +2583,6 @@ impl Store {
                 done("同じお届け先の荷物：取り扱いサイズを決定してください".to_string())
             }
             C::PickupHandover { register } => {
-                let now = self.now;
                 let r = self.reg_mut(register)?;
                 if r.staff_state() != StaffState::Ready {
                     return Err(PICKUP_STAFF.into());
@@ -2774,7 +2608,6 @@ impl Store {
                 r.end_txn();
                 r.txn = Txn::default();
                 r.last_receipt = None;
-                self.calls.resolve(register, CallKind::Service, now);
                 done(format!(
                     "荷物（{no}）が見つからないため、お受け取りを終えました"
                 ))
@@ -2798,10 +2631,6 @@ impl Store {
                 }
                 l.set_pickup_found(found);
                 let amount = l.unit_price;
-                let now = self.now;
-                if found == Some(true) {
-                    self.calls.resolve(register, CallKind::Service, now);
-                }
                 done(match found {
                     Some(true) => format!("代金引換 {amount}円をお預かりしてください"),
                     Some(false) => "お客様にお詫びし、運送会社へお問い合わせください".into(),
@@ -2830,19 +2659,10 @@ impl Store {
                 if r.txn.lines[i].is_pickup() {
                     return Err(PICKUP_NO_REMOVE.into());
                 }
-                // 販売期限切れの明細を消せるのは、レジカウンター側の「回収しました」だけ（B-3）
-                if r.txn.lines[i].is_expired()
-                    && (side != Side::Counter || r.staff_state() != StaffState::Ready)
-                {
-                    return Err(EXPIRED_STAFF_ONLY.into());
-                }
                 let received = r.txn.lines[i].kind
                     == LineKind::Ff {
                         state: FfState::Received,
                     };
-                if received && r.staff_state() != StaffState::Ready {
-                    return Err(FF_RECEIVED_SELF.into());
-                }
                 let l = r.txn.lines.remove(i);
                 if received {
                     r.txn.ff_collect.push((l.name, l.qty));
@@ -2853,15 +2673,6 @@ impl Store {
                     })
                 {
                     self.restock(l.code, l.qty);
-                }
-                let r = self.reg_mut(register)?;
-                let service_pending = r.txn.service_pending();
-                let expired = r.txn.lines.iter().any(Line::is_expired);
-                if !service_pending {
-                    self.calls.resolve(register, CallKind::Service, self.now);
-                }
-                if !expired {
-                    self.calls.resolve(register, CallKind::Expired, self.now);
                 }
                 done(format!("{}を取り消しました", l.name))
             }
@@ -2892,16 +2703,8 @@ impl Store {
                 if r.txn.prepaid > 0 {
                     return Err("一部お支払い済みです\n残りをお支払いください".into());
                 }
-                // セルフ操作モードで「現金」（店員呼び出し）を選んだあと引き返したら、呼び出しも取り下げる
-                let undo_cash_call = r.mode == Mode::SelfOperated
-                    && r.txn.method == Some(PaymentMethod::Cash)
-                    && r.txn.cash_only() == 0;
                 r.txn.paying = false;
                 r.txn.method = None;
-                r.txn.floor_turn = false;
-                if undo_cash_call {
-                    self.calls.resolve(register, CallKind::CashOnly, self.now);
-                }
                 done("登録画面に戻りました")
             }
             C::SelectPayment {
@@ -2914,19 +2717,15 @@ impl Store {
                 if r.txn.inserted.total() > 0 && method != PaymentMethod::Cash {
                     return Err("現金が投入済みです\n現金でお支払いください".into());
                 }
-                let self_op = r.mode == Mode::SelfOperated;
                 // 支払方法のボタンは待ち受けの案内ボタンと同じ挙動：選択中のボタンをもう一度押すと選択を外す
-                // （セルフ操作モードの「現金」は店員呼び出しなので外さない）
-                if r.txn.method == Some(method)
-                    && r.txn.inserted.total() == 0
-                    && !(self_op && method == PaymentMethod::Cash)
-                {
+                if r.txn.method == Some(method) && r.txn.inserted.total() == 0 {
                     r.txn.method = None;
                     return done(format!("{}の選択を外しました", method.label()));
                 }
-                if let Some(why) = r.txn.method_refusal(method) {
+                if let Some(why) = self.method_refusal(register, method) {
                     return Err(why.into());
                 }
+                let r = self.reg_mut(register)?;
                 let card = r.txn.point_card.clone();
                 if method == PaymentMethod::Points
                     && card.is_some_and(|no| self.point_balance(&no) == 0)
@@ -2935,24 +2734,6 @@ impl Store {
                 }
                 let r = self.reg_mut(register)?;
                 r.txn.method = Some(method);
-                let no_cash_goods = r.txn.cash_only() == 0;
-                if self_op {
-                    if method == PaymentMethod::Cash {
-                        self.calls.raise(
-                            register,
-                            CallKind::CashOnly,
-                            self.now,
-                            crate::calls::CASH_CHOSEN,
-                        );
-                        return done(
-                            "スタッフをお呼びしました\n現金はスタッフがお預かりいたします",
-                        );
-                    }
-                    if no_cash_goods {
-                        self.calls.resolve(register, CallKind::CashOnly, self.now);
-                    }
-                }
-                let r = self.reg_mut(register)?;
                 if method == PaymentMethod::Points {
                     if r.txn.point_card.is_none() {
                         r.txn.point_checked = false;
@@ -2968,7 +2749,6 @@ impl Store {
                 id_check,
             } => {
                 self.check(register, side, Action::ChooseAgeCheck)?;
-                self.calls.resolve(register, CallKind::AgeCheck, self.now);
                 let rules = &self.age_rules;
                 let r = self
                     .registers
@@ -3088,7 +2868,6 @@ impl Store {
                 checked,
             } => {
                 self.check(register, side, Action::CheckBill)?;
-                let now = self.now;
                 let r = self.reg_mut(register)?;
                 let l = r
                     .txn
@@ -3101,9 +2880,6 @@ impl Store {
                     confirm_pending: !checked,
                 };
                 let name = format!("{} {}円", l.name, l.amount());
-                if !r.txn.bill_unchecked() {
-                    self.calls.resolve(register, CallKind::Bill, now);
-                }
                 done(if checked {
                     format!("{name}：金額を確認しました")
                 } else {
@@ -3112,13 +2888,11 @@ impl Store {
             }
             C::AffixReceiptStamp { register, side } => {
                 self.check(register, side, Action::AffixReceiptStamp)?;
-                let now = self.now;
                 let r = self.reg_mut(register)?;
                 let rs = r
                     .receipt_stamp
                     .take()
                     .ok_or("収入印紙を貼るレシートはありません")?;
-                self.calls.resolve(register, CallKind::ReceiptStamp, now);
                 done(format!(
                     "レシートに収入印紙 {}円の貼り付けを確認しました",
                     rs.stamp
@@ -3284,13 +3058,11 @@ impl Store {
                 self.check(register, side, Action::Emoney)?;
                 let r = self.reg_mut(register)?;
                 let shopping = !r.txn.lines.is_empty() || !r.txn.coupons.is_empty();
-                if r.mode == Mode::SelfOperated && shopping {
+                if r.kind == RegisterKind::SelfService && kind != EmoneyKind::Inquiry {
                     return Err(EMONEY_NO_CHARGE.into());
                 }
-                if r.mode == Mode::SelfOperated && kind == EmoneyKind::Charge {
-                    r.emoney = None;
-                    self.call(register, CallKind::Emoney, "チャージ");
-                    return done("チャージはスタッフがお手伝いします\nスタッフをお呼びしました");
+                if r.kind == RegisterKind::SelfService && shopping {
+                    return Err(EMONEY_SHOPPING.into());
                 }
                 if r.emoney
                     .as_ref()
@@ -3339,34 +3111,9 @@ impl Store {
                 self.check(register, side, Action::ResolveEmoneyShort)?;
                 let balance = self.emoney_balance;
                 let r = self.reg_mut(register)?;
-                if choice == ShortChoice::Staff {
-                    if r.mode != Mode::SelfOperated {
-                        return Err(
-                            "スタッフ操作モードでは、その場でチャージ・現金併用を選べます".into(),
-                        );
-                    }
-                    self.call_emoney_short(register);
-                    return done("スタッフをお呼びしました\nチャージまたは現金併用はスタッフがお手伝いします");
-                }
-                // スタッフを呼んだあとは、お客様は他の決済に切り替えられない（スタッフの無駄足になる）
-                if r.mode == Mode::SelfOperated
-                    && choice == ShortChoice::Cancel
-                    && self
-                        .calls
-                        .open
-                        .iter()
-                        .any(|c| c.register == register && c.kind == CallKind::Emoney)
-                {
-                    return Err("スタッフが向かっています\nそのままお待ちください".into());
-                }
-                let r = self.reg_mut(register)?;
-                if r.mode == Mode::SelfOperated && choice == ShortChoice::Charge {
-                    return Err(EMONEY_NO_CHARGE.into());
-                }
-                if r.mode == Mode::SelfOperated
-                    && matches!(choice, ShortChoice::Cash | ShortChoice::CashConfirmed)
-                {
-                    return Err(EMONEY_NO_CASH.into());
+                // セルフレジで選べるのは「他の決済を使う」だけ（もう一方の「有人レジで支払う」は IssueSlip）
+                if r.kind == RegisterKind::SelfService && choice != ShortChoice::Cancel {
+                    return Err(authority::SELF_NO_CASH.into());
                 }
                 if choice == ShortChoice::CashConfirmed {
                     if !r.txn.emoney_partial {
@@ -3381,10 +3128,6 @@ impl Store {
                 match choice {
                     ShortChoice::Cancel => {
                         r.txn.method = None;
-                        // セルフ操作モードの残高不足で呼んだスタッフは、他の決済を選んだら取り下げる
-                        if r.mode == Mode::SelfOperated {
-                            self.calls.resolve(register, CallKind::Emoney, self.now);
-                        }
                         done("電子マネーを使うのをやめました\nお支払い方法を選んでください")
                     }
                     ShortChoice::Cash => {
@@ -3395,7 +3138,7 @@ impl Store {
                             "電子マネーの残高 {drawn}円を引き出し、残り {rest}円を現金でお支払いいただきます"
                         ))
                     }
-                    ShortChoice::CashConfirmed | ShortChoice::Staff => unreachable!(),
+                    ShortChoice::CashConfirmed => unreachable!(),
                     ShortChoice::Charge => {
                         r.emoney = Some(EmoneyTask::Charge {
                             inserted: Cash::default(),
@@ -3410,25 +3153,12 @@ impl Store {
                     self.press(register)?;
                     return done("仲間のスタッフを呼んでいます");
                 }
-                let (kind, detail) = match topic {
-                    Some(CallTopic::Other) => (CallKind::CustomerHelp, crate::calls::OTHER_BUTTON),
-                    Some(CallTopic::Voucher) => (CallKind::Voucher, "切手・印紙"),
-                    Some(CallTopic::Tobacco) => (CallKind::Tobacco, ""),
-                    Some(CallTopic::Emoney) => (CallKind::Emoney, "チャージ・残高確認"),
-                    Some(CallTopic::Sos) => unreachable!(),
-                    None => (CallKind::CustomerHelp, "お客様からの呼び出し"),
-                };
-                self.call(register, kind, detail);
+                self.call(register, CallKind::CustomerHelp, "お客様からの呼び出し");
                 self.press(register)?;
-                done(match topic {
-                    Some(CallTopic::Other) => "スタッフをお呼びしました（その他）",
-                    Some(CallTopic::Voucher) => "スタッフをお呼びしました（金券）",
-                    Some(CallTopic::Tobacco) => "スタッフをお呼びしました（たばこ）",
-                    Some(CallTopic::Emoney) => "スタッフをお呼びしました（電子マネー）",
-                    Some(CallTopic::Sos) => unreachable!(),
-                    None => "スタッフをお呼びしました",
-                })
+                done("スタッフをお呼びしました")
             }
+            C::IssueSlip { register, side } => self.issue_slip(register, side),
+            C::AnswerCall { register } => self.answer_call(register),
             C::UsePoints {
                 register,
                 side,
@@ -3503,14 +3233,13 @@ impl Store {
             }
             C::VoidTransaction { register } => {
                 self.check_active(register, Action::VoidTransaction)?;
-                let now = self.now;
                 let r = self.reg_mut(register)?;
                 if r.txn.purpose != TxnPurpose::Sale {
-                    self.void_txn(register, now);
+                    self.void_txn(register);
                     return done("登録を取り消しました");
                 }
                 r.menu = None;
-                let back = self.void_txn(register, now);
+                let back = self.void_txn(register);
                 if back > 0 {
                     done(format!(
                         "取引を中止しました\n{back}円を出金ボックスから取り出してください"
@@ -3553,12 +3282,12 @@ impl Store {
                 r.paused = true;
                 done("レジを休止しました（スタッフバーコードで再開）")
             }
-            C::EndStaffMode { register } => {
-                self.check_active(register, Action::EndStaffMode)?;
+            C::Logout { register } => {
+                self.check_active(register, Action::Logout)?;
                 let r = self.reg_mut(register)?;
                 r.staff = None;
                 r.menu = None;
-                done("ログアウトしました（セルフ操作モード）")
+                done("ログアウトしました")
             }
             C::CashOut {
                 register,
@@ -3636,23 +3365,6 @@ impl Store {
                 let by = self.owner(&owner_id, &password)?;
                 self.age_rules.set_limit(&code, limit, by, self.now)?;
                 done("販売個数の上限を変更しました")
-            }
-            C::SetFloorCall {
-                owner_id,
-                password,
-                key,
-                call,
-            } => {
-                let by = self.owner(&owner_id, &password)?;
-                let label = self.age_rules.set_floor_call(&key, call, by, self.now)?;
-                done(format!(
-                    "「{label}」{}",
-                    if call {
-                        "を押すと呼び出すようにしました"
-                    } else {
-                        "はお客様が操作できるようにしました"
-                    }
-                ))
             }
             C::VerifyOwner { owner_id, password } => {
                 self.owner(&owner_id, &password)?;
@@ -3757,7 +3469,6 @@ impl Store {
         pc.fee = fee;
         let charge = if pc.collect { 0 } else { fee };
         let multi = pc.multi;
-        let now = self.now;
         let r = self.reg_mut(register)?;
         if let Some(l) = r.txn.lines.iter_mut().find(|l| l.id == line_id) {
             l.unit_price = charge;
@@ -3768,9 +3479,6 @@ impl Store {
         }
         // 複数口の伝票だけ、同じお届け先の荷物があるか尋ねる。ほかは伝票ごとに受付が済む
         r.txn.parcel_ask = multi;
-        if !r.txn.service_pending() {
-            self.calls.resolve(register, CallKind::Service, now);
-        }
         done(format!(
             "{size} サイズ・{}あて：料金 {fee}円",
             region.label()
@@ -3810,20 +3518,6 @@ impl Store {
         Err(format!(
             "{name}は1回のお会計で{limit}点までです\n{limit}点を超える分はお売りできません"
         ))
-    }
-
-    /// セルフ操作モードで電子マネーの残高が足りず、お客様が「チャージまたは現金併用」を選んだとき：
-    /// セルフは現金を扱わずチャージもできないので、スタッフを呼ぶ（残高不足の時点では呼ばない。
-    /// 他の決済を使うならスタッフの無駄足になるため）。スタッフがログインすると、スタッフ操作モードの
-    /// 「電子マネーの残高が足りません」（不足額を現金で払う／チャージする）につながる
-    fn call_emoney_short(&mut self, register: u8) {
-        if self
-            .reg(register)
-            .is_some_and(|r| r.mode == Mode::SelfOperated)
-        {
-            self.calls
-                .raise(register, CallKind::Emoney, self.now, "残高不足");
-        }
     }
 
     /// まだ応答のない呼び出しの種類（どの呼び出しも同じく、売り場側の最下段に呼び出し中の案内を出す。user 2026-11-14）
@@ -3868,8 +3562,8 @@ impl Store {
     fn cancel_item(&mut self, register: u8, side: Side, code: &str) -> Result<Outcome, String> {
         self.check(register, side, Action::RemoveLine)?;
         let r = self.reg(register).ok_or("レジがありません")?;
-        if r.mode != Mode::StaffOperated {
-            return Err(CANCEL_STAFF_ONLY.into());
+        if r.kind != RegisterKind::Attended {
+            return Err(CANCEL_ATTENDED_ONLY.into());
         }
         // FF はスキャンせず、取消しの画面の最下段の FF ボタンで選ぶ（user 2026-11-21）
         let p = match catalog::classify(code) {
@@ -3941,17 +3635,8 @@ impl Store {
             == LineKind::Ff {
                 state: FfState::Received,
             };
-        match kind {
-            LineKind::Service { .. } => return Err("サービス商品の個数は変えられません".into()),
-            LineKind::Shelf { read, .. } if qty < read => {
-                return Err(format!(
-                    "読み取ったたばこ（{read}個）より少なくはできません"
-                ))
-            }
-            _ if received && r.staff_state() != StaffState::Ready => {
-                return Err(FF_RECEIVED_SELF.into())
-            }
-            _ => {}
+        if matches!(kind, LineKind::Service { .. }) {
+            return Err("サービス商品の個数は変えられません".into());
         }
         if qty > old && catalog::find(code).is_some_and(|p| p.fresh) {
             return Err(FRESH_ONE_BY_ONE.into());
@@ -4250,6 +3935,13 @@ impl Store {
             let acc = auth::account(id).ok_or("登録されていないスタッフバーコードです")?;
             let now = self.now;
             let r = self.reg_mut(register)?;
+            if r.kind == RegisterKind::SelfService {
+                return if self.calls.is_open(register, CallKind::CustomerHelp) {
+                    self.answer_call(register)
+                } else {
+                    Err(SELF_NO_LOGIN.into())
+                };
+            }
             if let Some(o) = r.owner.filter(|o| o.id != acc.id) {
                 if r.busy() || r.handover_pending() {
                     return Err(format!(
@@ -4273,44 +3965,33 @@ impl Store {
                 r.closing = false;
                 r.owner = None;
             }
-            let was = r.staff_state();
             let resumed = std::mem::take(&mut r.paused);
-            let took_over = r.txn.floor_turn;
             r.staff = Some(StaffSession { account: acc });
             r.press_log.clear();
             r.touch = None;
-            r.txn.floor_turn = false;
             r.pressing = false;
             r.press_since = None;
-            let service_pending = r.txn.service_pending();
             self.calls.resolve(register, CallKind::CustomerHelp, now);
-            if self.calls.is_open(register, CallKind::Tobacco) {
-                self.reg_mut(register)?.txn.tobacco_asked = true;
-            }
-            self.calls.resolve(register, CallKind::Tobacco, now);
-            self.calls.resolve(register, CallKind::Voucher, now);
-            self.calls.resolve(register, CallKind::Emoney, now);
-            if !service_pending {
-                self.calls.resolve(register, CallKind::Service, now);
-            }
-            for k in [
-                CallKind::FastFood,
-                CallKind::Service,
-                CallKind::AgeCheck,
-                CallKind::Bill,
-                CallKind::CashOnly,
-                CallKind::Expired,
-            ] {
-                self.calls.resolve(register, k, now);
-            }
             self.release_empty_registers(register, acc.id, now);
-            return done(match was {
-                _ if resumed => {
-                    format!("{}さんがレジを再開しました（スタッフ操作モード）", acc.name)
-                }
-                _ if took_over => format!("{}さんが操作を引き継ぎました", acc.name),
-                _ => format!("{}さんがログインしました（スタッフ操作モード）", acc.name),
+            return done(if resumed {
+                format!("{}さんがレジを再開しました", acc.name)
+            } else {
+                format!("{}さんがログインしました", acc.name)
             });
+        }
+        let (kind, absent) = self
+            .reg(register)
+            .map(|r| (r.kind, r.staff.is_none()))
+            .ok_or_else(|| format!("レジ{register}はありません"))?;
+        let attended = kind == RegisterKind::Attended;
+        if attended && side == Side::Floor {
+            if absent {
+                return Err(FLOOR_LOGIN_FIRST.into());
+            }
+            // 有人レジの商品登録はスタッフの役割。お客様は受取用バーコード・ポイントカード・クーポンなどをかざせる
+            if matches!(&scanned, Scanned::Product(p) if !p.parcel_pickup) {
+                return Err(FLOOR_SCAN_STAFF.into());
+            }
         }
         self.check(register, side, Action::Scan)?;
         let purpose = self
@@ -4332,7 +4013,15 @@ impl Store {
         if let Scanned::ParcelSlip(no) = &scanned {
             return self.cancel_parcel(register, side, no);
         }
+        if let Scanned::PaySlip(no) = &scanned {
+            return self.redeem_slip(register, no);
+        }
         if let Scanned::Product(p) = &scanned {
+            if !attended {
+                if let Some(why) = self.self_refusal(p) {
+                    return Err(why);
+                }
+            }
             self.check_limit(register, p.code, 1)?;
         }
         let tax = match &scanned {
@@ -4341,11 +4030,7 @@ impl Store {
         };
         let now = self.now;
         let r = self.reg_mut(register)?;
-        r.last_receipt = None;
-        r.bill_handover = None;
-        r.parcel_handover = None;
-        r.pickup_handover = None;
-        r.receipt_stamp = None;
+        r.clear_last_txn();
         if let Scanned::PointCard(no) = &scanned {
             // 決済が終わるまではいつでも付与できる。支払い中に読んでも登録画面へは戻さない
             if r.txn.paying {
@@ -4386,13 +4071,15 @@ impl Store {
         let back = if r.txn.paying {
             r.txn.paying = false;
             r.txn.method = None;
-            r.txn.floor_turn = false;
             "（登録画面に戻りました）"
         } else {
             ""
         };
         match scanned {
-            Scanned::Staff(_) | Scanned::Pickup(_) | Scanned::ParcelSlip(_) => unreachable!(),
+            Scanned::Staff(_)
+            | Scanned::Pickup(_)
+            | Scanned::ParcelSlip(_)
+            | Scanned::PaySlip(_) => unreachable!(),
             Scanned::Unknown => Err("登録されていないバーコードです".into()),
             Scanned::PointCard(no) => {
                 r.txn.point_card = Some(no);
@@ -4478,37 +4165,21 @@ impl Store {
                     }
                 }
                 r.txn.parcel_ask = false;
-                let ready = r.staff_state() == StaffState::Ready;
-                if !ready {
-                    self.calls.raise(register, CallKind::Service, now, p.name);
-                }
-                done(if ready && p.parcel_send {
+                done(if p.parcel_send {
                     format!("{}：取り扱いサイズを決定してください{back}", p.name)
-                } else if ready && p.parcel_pickup {
+                } else if p.parcel_pickup {
                     format!(
                         "{}：保管場所から荷物を探し、バーコードを読み取ってください",
                         p.name
                     )
-                } else if ready {
-                    format!("{}：受付内容を入力してください{back}", p.name)
                 } else {
-                    format!("{}：スタッフをお呼びしました{back}", p.name)
+                    format!("{}：受付内容を入力してください{back}", p.name)
                 })
             }
             Scanned::Product(p) => {
-                if p.category == Category::Tobacco {
-                    r.txn.tobacco_asked = false;
-                }
                 r.txn.push(p, 1, LineKind::Item, tax);
                 if p.expired() {
                     // 販売期限切れ：明細に「期限切れ」のフラグを出し、回収（取り消す）までお会計に進めない
-                    if r.staff_state() != StaffState::Ready {
-                        self.calls.raise(register, CallKind::Expired, now, p.name);
-                        return done(format!(
-                            "{}は販売期限が切れています\nスタッフをお呼びしました{back}",
-                            p.name
-                        ));
-                    }
                     return done(format!(
                         "{}は販売期限が切れています\n販売期限切れ商品を回収してください{back}",
                         p.name
@@ -4519,250 +4190,121 @@ impl Store {
         }
     }
 
-    /// たばこの仮登録（仕様 8 たばこの仮登録）。棚番号とお求めの個数を一件ずつ明細に加える。セルフ操作モードで
-    /// スタッフがいなければ、たばこの呼び出しを立てる（ふつうは「たばこ」ボタンを押した時点で立っている）
-    fn hold_shelf(
-        &mut self,
-        register: u8,
-        side: Side,
-        entries: &[ShelfEntry],
-    ) -> Result<Outcome, String> {
-        self.check(register, side, Action::HoldShelf)?;
-        if entries.is_empty() {
-            return Err("棚番号とお求めの数量を入力してください".into());
-        }
-        if entries.iter().any(|e| e.shelf == 0 || e.shelf > 999) {
-            return Err("棚番号は 1〜999 で入力してください".into());
-        }
-        if entries.iter().any(|e| e.qty == 0 || e.qty > 99) {
-            return Err("お求めの数量は 1〜99 で入力してください".into());
-        }
-        let tax = self.tax_for(TOBACCO_CODE);
-        let r = self.reg_mut(register)?;
-        if r.txn.lines.iter().any(Line::is_pickup) {
-            return Err(PICKUP_ALONE.into());
-        }
-        if r.txn.bill_slips() > 0 {
-            return Err(BILL_ALONE.into());
-        }
-        if r.txn.lines.iter().any(Line::is_parcel) {
-            return Err(PARCEL_ALONE.into());
-        }
-        if r.txn.lines.iter().any(|l| l.tickets() > 0) {
-            return Err(TICKET_ALONE.into());
-        }
-        let add: u32 = entries.iter().map(|e| e.qty).sum();
-        if r.txn.item_count() + add > MAX_ITEMS {
-            return Err(ITEMS_FULL.into());
-        }
-        for e in entries {
-            let kind = LineKind::Shelf {
-                shelf: e.shelf,
-                carton: e.carton,
-                read: 0,
-            };
-            r.txn
-                .push(&catalog::TOBACCO_SHELF, e.qty, kind, tax.clone());
-        }
-        let staffed = r.staff_state() == StaffState::Ready;
-        if !staffed && !self.calls.is_open(register, CallKind::Tobacco) {
-            self.call(register, CallKind::Tobacco, "");
-        }
-        done(if staffed {
-            "たばこを仮登録しました\n棚から取って、お渡し照合で読み取ってください"
-        } else {
-            "たばこを仮登録しました\nスタッフがお持ちします"
-        })
-    }
-
-    /// お渡し照合で、仮登録のたばこに商品のたばこを読み取る（本登録）。FF のお渡し照合と同じ形（user 2026-11-27）：
-    /// 仮登録は一行のまま、読み取るたびに読み取り数が増え、個数に届くとその行が読んだたばこに置き換わる
-    /// （違う銘柄が混じれば銘柄ごとの行に分ける）
-    fn match_shelf(
-        &mut self,
-        register: u8,
-        side: Side,
-        line_id: u32,
-        code: &str,
-    ) -> Result<Outcome, String> {
-        self.check(register, side, Action::CheckHandover)?;
-        let p = match catalog::classify(code) {
-            Scanned::Product(p) if p.category == Category::Tobacco => p,
-            Scanned::Product(p) => {
-                return Err(format!(
-                    "{}はたばこではありません\n仮登録のたばこには、たばこを読み取ってください",
-                    p.name
-                ))
-            }
-            _ => return Err("仮登録のたばこには、たばこを読み取ってください".into()),
-        };
-        // 棚番号は仮登録のためだけの文字なので照らし合わせない。単位（個・カートン）は合わせる（user 2026-11-26）：
-        // 数量に意味があるので、カートンの行にはカートン、個の行には 1 個のたばこだけを充てる。
-        // 指した行と単位が違えば、同じ単位の仮登録の行（上から順）に充てる
-        let carton = catalog::is_carton(p.code);
-        let unit = |l: &Line| matches!(l.kind, LineKind::Shelf { carton: c, read, .. } if c == carton && read < l.qty);
-        let line_id = {
-            let lines = &self.reg(register).ok_or("レジがありません")?.txn.lines;
-            let picked = lines.iter().find(|l| l.id == line_id && l.is_shelf());
-            if picked.is_none() {
-                return Err("仮登録のたばこの明細が見つかりません".into());
-            }
-            let mut same: Vec<&Line> = lines.iter().filter(|l| unit(l)).collect();
-            same.sort_by_key(|l| l.id);
-            match picked.filter(|l| unit(l)).or(same.first().copied()) {
-                Some(l) => l.id,
-                None if carton => {
-                    return Err(
-                        "カートンの仮登録はありません\n1 個のたばこを読み取ってください".into(),
-                    )
-                }
-                None => {
-                    return Err(
-                        "1 個の仮登録はありません\nカートンのたばこを読み取ってください".into(),
-                    )
-                }
-            }
-        };
-        self.check_limit(register, p.code, 1)?;
-        let r = self.reg_mut(register)?;
-        r.txn.next_line += 1;
-        let touched = r.txn.next_line;
-        let at = r
-            .txn
-            .lines
-            .iter()
-            .position(|l| l.id == line_id)
-            .ok_or("仮登録のたばこの明細が見つかりません")?;
-        let l = &mut r.txn.lines[at];
-        l.shelf_read.push(p.code);
-        l.touched = touched;
-        let (read, qty) = (l.shelf_read.len() as u32, l.qty);
-        if let LineKind::Shelf { read: n, .. } = &mut l.kind {
-            *n = read;
-        }
-        if read < qty {
-            return done(format!(
-                "{} {}円：読み取りました（{read}/{qty}）",
-                p.name, p.price
+    /// 仕様 4.4：セルフレジで扱わない商品。明細に加えず、有人レジを案内する
+    fn self_refusal(&self, p: &Product) -> Option<String> {
+        if p.expired() {
+            return Some(format!(
+                "{}は販売期限が切れているためお売りできません\nお手数ですが、新しい商品とお取り替えください",
+                p.name
             ));
         }
-        self.finish_shelf(register, side, line_id)
+        let why = if self.age_rules.age_for(p.code, p.category).is_some() {
+            "年齢確認が必要な商品です"
+        } else if p.parcel_send || p.parcel_pickup {
+            "お荷物は受付が必要です"
+        } else if p.utility_bill || p.cash_only {
+            CASH_ONLY
+        } else if p.needs_staff
+            || p.category == Category::Voucher
+            || p.category == Category::FastFood && !catalog::is_self_service_ff(p.code)
+        {
+            "スタッフがご用意する商品です"
+        } else {
+            return None;
+        };
+        Some(format!("{}は有人レジで承ります\n{why}", p.name))
     }
 
-    /// 本登録の画面で、読み取り数をテンキーで直す（user 2026-11-27：仮登録が多いとスキャンが大変）。
-    /// FF のお渡し数と同じ入力欄。銘柄を決めるため先に 1 個は読み取り、増やした分は最後に読んだ銘柄で数える
-    /// （減らせば後から読んだ分を外す）。個数に届けば本登録
-    fn set_shelf_read(
-        &mut self,
-        register: u8,
-        side: Side,
-        line_id: u32,
-        read: u32,
-    ) -> Result<Outcome, String> {
-        self.check(register, side, Action::CheckHandover)?;
-        let (qty, have, last) = {
-            let l = self
-                .reg(register)
-                .ok_or("レジがありません")?
-                .txn
-                .lines
-                .iter()
-                .find(|l| l.id == line_id && l.is_shelf())
-                .ok_or("仮登録のたばこの明細が見つかりません")?;
-            (
-                l.qty,
-                l.shelf_read.len() as u32,
-                l.shelf_read.last().copied(),
-            )
-        };
-        let Some(last) = last else {
-            return Err("先にたばこを 1 個読み取ってください\n読み取った銘柄で数えます".into());
-        };
-        if read == 0 {
-            return Err("読み取り数は 1 以上で入力してください".into());
+    /// 支払方法を使えない理由。取引の中身のほかに、セルフレジで受け取れない支払方法も含む
+    fn method_refusal(&self, register: u8, m: PaymentMethod) -> Option<&'static str> {
+        let r = self.reg(register)?;
+        if r.kind == RegisterKind::SelfService {
+            if m == PaymentMethod::Cash {
+                return Some(authority::SELF_NO_CASH);
+            }
+            if m != PaymentMethod::Credit && stamp_duty(self.taxless(&r.txn)) > 0 {
+                return Some(SELF_STAMP);
+            }
         }
-        if read > qty {
-            return Err(format!("個数（{qty}個）より多くはできません"));
-        }
-        if read > have {
-            self.check_limit(register, last, read - have)?;
-        }
-        let r = self.reg_mut(register)?;
-        r.txn.next_line += 1;
-        let touched = r.txn.next_line;
-        let l = r
-            .txn
-            .lines
-            .iter_mut()
-            .find(|l| l.id == line_id)
-            .ok_or("仮登録のたばこの明細が見つかりません")?;
-        l.shelf_read.resize(read as usize, last);
-        l.touched = touched;
-        if let LineKind::Shelf { read: n, .. } = &mut l.kind {
-            *n = read;
-        }
-        if read < qty {
-            return done(format!("読み取り数 {read}/{qty}"));
-        }
-        self.finish_shelf(register, side, line_id)
+        r.txn.method_refusal(m)
     }
 
-    /// 仮登録のたばこの読み取り数が個数に届いた：銘柄ごとに数え、最初の銘柄はその行に、ほかの銘柄はすぐ下の行に置き換える
-    fn finish_shelf(&mut self, register: u8, side: Side, line_id: u32) -> Result<Outcome, String> {
+    /// 税抜の合計（収入印紙が要るかの判定に使う）
+    fn taxless(&self, t: &Txn) -> u32 {
+        let taxes = t.taxes(&self.tax.display_rates(), self.tax.rounding);
+        t.total().saturating_sub(taxes.iter().map(|t| t.tax).sum())
+    }
+
+    /// 仕様 4.6：お支払い用レシートを発行して、セルフレジの取引を終える。明細・クーポン・ポイントカードはそのまま写し取り、
+    /// ポイントで払った分は残高に戻す（価値のあるものを紙に預けない。ポイントは有人レジでも使える）
+    fn issue_slip(&mut self, register: u8, side: Side) -> Result<Outcome, String> {
+        self.check(register, side, Action::IssueSlip)?;
+        self.slip_count += 1;
+        let no = format!("{}{:06}", catalog::PAY_SLIP_PREFIX, self.slip_count);
+        let at = self.now;
         let r = self.reg_mut(register)?;
-        let at = r
-            .txn
-            .lines
+        let mut txn = std::mem::take(&mut r.txn);
+        r.slip_issued = Some((no.clone(), at));
+        if let Some(card) = &txn.point_card {
+            self.add_points(card, txn.points_used());
+        }
+        txn.paying = false;
+        txn.method = None;
+        txn.prepaid = 0;
+        txn.prepaid_method = None;
+        txn.emoney_short = false;
+        self.slips.push(Slip {
+            no,
+            register,
+            at,
+            txn,
+        });
+        done("お支払い用レシートを発行しました\n有人レジにお持ちください")
+    }
+
+    /// 仕様 4.6：お支払い用レシートを有人レジで読み取り、セルフレジの取引を引き継いでお会計に進む
+    fn redeem_slip(&mut self, register: u8, no: &str) -> Result<Outcome, String> {
+        let r = self.reg(register).ok_or("レジがありません")?;
+        if r.kind == RegisterKind::SelfService {
+            return Err(SLIP_AT_SELF.into());
+        }
+        if r.busy() {
+            return Err(SLIP_BUSY.into());
+        }
+        let i = self
+            .slips
             .iter()
-            .position(|l| l.id == line_id)
-            .ok_or("仮登録のたばこの明細が見つかりません")?;
-        let l = &mut r.txn.lines[at];
-        let mut brands: Vec<(&'static str, u32)> = Vec::new();
-        for c in std::mem::take(&mut l.shelf_read) {
-            match brands.iter_mut().find(|(b, _)| *b == c) {
-                Some((_, n)) => *n += 1,
-                None => brands.push((c, 1)),
-            }
-        }
-        let shelf = l.clone();
-        let mut rows = Vec::new();
-        for (i, (c, n)) in brands.into_iter().enumerate() {
-            let p = catalog::find(c).ok_or("たばこが見つかりません")?;
-            let mut row = shelf.clone();
-            if i > 0 {
-                r.txn.next_line += 1;
-                row.id = r.txn.next_line;
-            }
-            row.code = p.code;
-            row.name = p.name;
-            row.unit_price = p.price;
-            row.category = p.category;
-            row.cash_only = p.cash_only;
-            row.kind = LineKind::Item;
-            row.qty = n;
-            rows.push(row);
-        }
-        for row in &mut rows {
-            (row.tax, row.rate_bp) = self.tax_for(row.code);
-        }
+            .position(|s| s.no == no)
+            .ok_or(SLIP_UNKNOWN)?;
+        let slip = self.slips.remove(i);
         let r = self.reg_mut(register)?;
-        let names = rows
-            .iter()
-            .map(|l| format!("{} × {}", l.name, l.qty))
-            .collect::<Vec<_>>()
-            .join("、");
-        r.txn.lines.splice(at..=at, rows);
-        r.txn.tobacco_asked = false;
-        let head = format!("{names}：本登録しました");
-        if !r.txn.handover_waiting() && side == Side::Counter {
-            r.txn.passed = Some(Passed::Handover);
-            return done(format!("{head}\n{HANDOVER_DONE}"));
+        r.clear_last_txn();
+        r.txn = slip.txn;
+        self.begin_checkout(register)?;
+        done(format!(
+            "レジ{}のお支払い用レシートを読み取りました\n商品を確かめて、お会計を続けてください",
+            slip.register
+        ))
+    }
+
+    /// 仕様 11：セルフレジの呼び出しに対応した。レジカウンター側のボタンか、スタッフバーコードの読み取りで消える
+    fn answer_call(&mut self, register: u8) -> Result<Outcome, String> {
+        let now = self.now;
+        let r = self.reg_mut(register)?;
+        if r.kind != RegisterKind::SelfService {
+            return Err(authority::LOGIN_FIRST.into());
         }
-        done(head)
+        r.press_log.clear();
+        r.pressing = false;
+        r.press_since = None;
+        if !self.calls.is_open(register, CallKind::CustomerHelp) {
+            return Err("対応を待っている呼び出しはありません".into());
+        }
+        self.calls.resolve(register, CallKind::CustomerHelp, now);
+        done("呼び出しに対応しました")
     }
 
     fn cancel_parcel(&mut self, register: u8, side: Side, no: &str) -> Result<Outcome, String> {
-        let now = self.now;
         let r = self.reg_mut(register)?;
         if r.staff_state() != StaffState::Ready || side != Side::Counter {
             return Err(
@@ -4788,9 +4330,6 @@ impl Store {
         if !r.txn.lines.iter().any(Line::is_parcel) {
             r.txn.parcel_ask = false;
         }
-        if !r.txn.service_pending() {
-            self.calls.resolve(register, CallKind::Service, now);
-        }
         done(format!("{name}の受付を取り消しました"))
     }
 
@@ -4814,7 +4353,6 @@ impl Store {
                 pk.no
             ));
         }
-        let now = self.now;
         if let Some(l) = self
             .reg_mut(register)?
             .txn
@@ -4824,7 +4362,6 @@ impl Store {
         {
             l.set_pickup_found(Some(true));
         }
-        self.calls.resolve(register, CallKind::Service, now);
         done("照合しました\n代金引換の金額をお預かりしてください")
     }
 
@@ -4843,11 +4380,9 @@ impl Store {
         if purpose != TxnPurpose::Sale {
             return self.register_stock_ff(register, purpose, code, qty);
         }
-        // セルフ操作モードの売り場側でも、どの FF のタブの品も登録できる。設定の「呼出し」は、タブを選んだ時点で
-        // 呼び出しを立てるかどうかだけを決める（user 2026-11-26：呼び出しの設定でもお客様が登録できる、たばこと同じ）
         let self_op = self
             .reg(register)
-            .is_some_and(|r| r.mode == Mode::SelfOperated);
+            .is_some_and(|r| r.kind == RegisterKind::SelfService);
         if self.reg(register).is_some_and(|r| r.txn.bill_slips() > 0) {
             return Err(BILL_ALONE.into());
         }
@@ -4872,6 +4407,11 @@ impl Store {
         let p = catalog::find(code)
             .filter(|p| p.category == Category::FastFood)
             .ok_or("FF の商品が見つかりません")?;
+        if self_op {
+            if let Some(why) = self.self_refusal(p) {
+                return Err(why);
+            }
+        }
         let qty = qty.max(1);
         let count = self.reg(register).map_or(0, |r| r.txn.item_count());
         if count + qty > MAX_ITEMS {
@@ -4887,24 +4427,17 @@ impl Store {
             self.take_ff(code, qty);
         }
         let tax = self.tax_for(p.code);
-        let now = self.now;
         let r = self.reg_mut(register)?;
         r.last_receipt = None;
-        if r.txn.paying {
-            r.txn.paying = false;
-            r.txn.method = None;
-            r.txn.floor_turn = false;
-        }
-        // セルフ操作モードで登録した作り置きのない FF（コーヒーなど）はお客様がご自分でお取りになる。
-        // 作り置きの FF はスタッフのお渡し（照合）が要るので「お渡し前」になり、スタッフを呼ぶ（required_calls）
-        let state = if self_op && catalog::is_made_to_order(code) {
+        // セルフレジの FF（コーヒーなど）はお客様がご自分でお取りになる。有人レジの FF はスタッフのお渡し（照合）が要る
+        let state = if self_op {
             FfState::SelfServe
         } else {
             FfState::Waiting
         };
         r.txn.push(p, qty, LineKind::Ff { state }, tax);
-        if !self_op {
-            self.calls.resolve(register, CallKind::FastFood, now);
+        if self_op {
+            return done(format!("{} ×{qty} を登録しました", p.name));
         }
         done(format!(
             "{} ×{qty} を{}しました\nお渡ししたらチェックを入れてください",
@@ -4944,7 +4477,6 @@ impl Store {
         if r.txn.lines.is_empty() {
             r.txn.paying = false;
             r.txn.method = None;
-            r.txn.floor_turn = false;
         }
         if removed.is_empty() {
             r.txn.passed = need.map(|a| Passed::Age { age: a });
@@ -4967,13 +4499,21 @@ impl Store {
         if purpose != TxnPurpose::Sale {
             return self.settle_stock(register, purpose);
         }
+        self.begin_checkout(register)
+    }
+
+    fn begin_checkout(&mut self, register: u8) -> Result<Outcome, String> {
         let rules = &self.age_rules;
         let r = self
             .registers
             .iter_mut()
             .find(|r| r.id == register)
             .ok_or("レジがありません")?;
-        let age = r.txn.age_to_check(rules);
+        // セルフレジは年齢確認の要る商品を扱わない（登録のあとで販売規則が変わっても、お会計を止めない）
+        let age = match r.kind {
+            RegisterKind::Attended => r.txn.age_to_check(rules),
+            RegisterKind::SelfService => None,
+        };
         r.txn.paying = true;
         r.txn.age_early = false;
         r.txn.required_age = age;
@@ -4988,10 +4528,7 @@ impl Store {
             || r.txn.bill_slips() > 0
             || r.txn.free()
             || !r.txn.lines.iter().any(Line::earns_points);
-        r.txn.floor_turn = r.mode == Mode::SelfOperated;
-        let ready = r.staff_state() == StaffState::Ready;
         let pending = r.txn.age_choice_pending();
-        let mode = r.mode;
         let slips = r.txn.bill_slips();
         if slips > 0 {
             r.txn.method = Some(PaymentMethod::Cash);
@@ -5003,34 +4540,9 @@ impl Store {
             if !r.txn.bill_unchecked() {
                 return done(format!("公共料金 {slips}枚：現金のみ取り扱いいたします"));
             }
-            if mode != Mode::StaffOperated && !ready {
-                self.calls
-                    .raise(register, CallKind::Bill, self.now, format!("{slips}枚"));
-                return done("公共料金のお支払いのためスタッフをお呼びしました");
-            }
             return done(format!(
                 "公共料金 {slips}枚：レジカウンター側の画面で払込票の内容を確認してください"
             ));
-        }
-        if mode != Mode::StaffOperated && !ready && r.txn.cash_only() > 0 {
-            let label = r.txn.cash_only_label();
-            self.calls
-                .raise(register, CallKind::CashOnly, self.now, label.clone());
-            if !pending {
-                return done(format!("{label}は現金のみのためスタッフをお呼びしました"));
-            }
-        }
-        if pending && mode != Mode::StaffOperated && !ready {
-            self.calls.raise(
-                register,
-                CallKind::AgeCheck,
-                self.now,
-                format!("{}歳以上", age.unwrap_or(0)),
-            );
-            return done("年齢確認のためスタッフをお呼びしました");
-        }
-        if !pending {
-            self.calls.resolve(register, CallKind::AgeCheck, self.now);
         }
         if pending {
             done(format!(
@@ -5048,6 +4560,12 @@ impl Store {
         }
         let mut c = Cash::default();
         c.add(d, count.max(1));
+        if self
+            .reg(register)
+            .is_some_and(|r| r.kind == RegisterKind::SelfService)
+        {
+            return Err(authority::SELF_NO_CASH.into());
+        }
         // 二千円札は取り扱わない。自動釣銭機は受け付けず、そのまま出金ボックスに吐き出す
         // （テンキーで 2000 と打った場合は千円札 2 枚とみなすので、これに当たらない）
         if d == 2_000 {
@@ -5128,10 +4646,10 @@ impl Store {
         match active_side(&c) {
             Some(s) if s != side => Err(if c.menu_open {
                 "もう一方の画面で店舗メニューを操作中です"
+            } else if c.kind == RegisterKind::SelfService {
+                "セルフレジはお客様が操作します"
             } else if c.staff != StaffState::Ready {
-                "スタッフバーコードでログインしてください"
-            } else if c.floor_turn {
-                "お客様がお支払い中です"
+                authority::LOGIN_FIRST
             } else {
                 "もう一方の画面で操作中です"
             }
@@ -5291,7 +4809,6 @@ impl Store {
             stamp: stamp_duty(base),
             base,
         });
-        let stamp_call = r.receipt_stamp.is_some() && r.staff_state() != StaffState::Ready;
         r.pickup_handover = txn
             .lines
             .iter()
@@ -5353,28 +4870,9 @@ impl Store {
         if let Some(no) = card {
             self.add_points(&no, earned);
         }
-        for k in [
-            CallKind::AgeCheck,
-            CallKind::FastFood,
-            CallKind::Service,
-            CallKind::Tobacco,
-            CallKind::Voucher,
-            CallKind::Bill,
-            CallKind::Emoney,
-            CallKind::CashOnly,
-        ] {
-            self.calls.resolve(register, k, now);
-        }
         if has_tickets {
             self.ticket_queue.push_back(register);
             self.issue_next_tickets();
-        }
-        if stamp_call {
-            self.calls
-                .raise(register, CallKind::ReceiptStamp, now, "レシート");
-            return done(format!(
-                "{msg}\nレシートに収入印紙を貼るためスタッフをお呼びしました"
-            ));
         }
         done(msg)
     }
@@ -5483,6 +4981,7 @@ impl Store {
         let drawers: Vec<(u8, Cash)> = self
             .registers
             .iter()
+            .filter(|r| r.kind == RegisterKind::Attended)
             .map(|r| (r.id, r.drawer.cash.clone()))
             .collect();
         let plan = exchange_plan::plan_from(&drawers, &unavailable, Some(register));
@@ -5586,19 +5085,19 @@ impl Store {
                     })
                 })
                 .collect(),
-            floor_nav: catalog::NAV
+            slips: self.slips.iter().map(|s| self.slip_view(s)).collect(),
+            nav: catalog::NAV
                 .iter()
                 .map(|b| NavButtonView {
                     key: b.key,
                     label: b.label,
-                    call: self.age_rules.floor_calls(b.key),
                     tabs: b
                         .tabs
                         .iter()
                         .map(|t| NavTabView {
                             key: t.key,
                             label: t.label,
-                            call: self.age_rules.floor_calls(t.key),
+                            self_service: t.self_service,
                             codes: t.codes.to_vec(),
                         })
                         .collect(),
@@ -5654,6 +5153,26 @@ impl Store {
             emoney_balance: self.emoney_balance,
             exchange_plan: self.exchange.clone(),
             cash_bands: exchange_plan::BANDS.to_vec(),
+        }
+    }
+
+    fn slip_view(&self, s: &Slip) -> SlipView {
+        SlipView {
+            no: s.no.clone(),
+            register: s.register,
+            at: s.at,
+            items: s.txn.item_count(),
+            total: s.txn.total(),
+            lines: s
+                .txn
+                .lines
+                .iter()
+                .map(|l| SlipLine {
+                    name: l.name,
+                    qty: l.qty,
+                    amount: l.amount(),
+                })
+                .collect(),
         }
     }
 
@@ -5768,7 +5287,9 @@ impl Store {
                 qty: l.qty,
                 ff_base: l.ff_base,
                 amount: l.amount(),
-                age: l.age(&self.age_rules),
+                age: l
+                    .age(&self.age_rules)
+                    .filter(|_| r.kind == RegisterKind::Attended),
                 age_checked: t.line_age_checked(
                     l.age(&self.age_rules),
                     self.age_rules.legal_age_for(l.code, l.category).is_some(),
@@ -5800,14 +5321,13 @@ impl Store {
             lamp: waiting.is_some(),
             call_waiting_ms: waiting,
             ring_volume: waiting.map_or(0.0, ring_volume),
-            tobacco_asked: r.mode == Mode::StaffOperated && t.tobacco_asked,
-            waiting_calls: if r.mode == Mode::SelfOperated {
+            waiting_calls: if r.staff.is_none() {
                 self.waiting_calls(r.id)
             } else {
                 vec![]
             },
-            mode: r.mode,
-            mode_label: r.mode.label(),
+            kind: r.kind,
+            kind_label: r.kind.label(),
             outlet: r.outlet.total(),
             outlet_detail: r.outlet.0.clone(),
             menu: r.menu,
@@ -5815,11 +5335,12 @@ impl Store {
             paused: r.paused,
             idle_voids: !r.idle() || r.on_hold.is_some(),
             held: r.on_hold.is_some(),
-            idle_revert_in: ((r.mode != Mode::SelfOperated || !r.idle()) && r.menu.is_none())
+            slip_issued: r.slip_issued.as_ref().map(|(no, _)| no.clone()),
+            idle_revert_in: (r.idle_counts() && r.menu.is_none())
                 .then(|| r.idle_revert_in(self.now, IDLE_REVERT_MS)),
             change_left: r
                 .outlet_since
-                .is_some_and(|t| self.now.saturating_sub(t) >= r.change_timers().0),
+                .is_some_and(|t| self.now.saturating_sub(t) >= CHANGE_REMIND_MS),
             counter: CounterView {
                 state: c.staff,
                 staff: staff.map(|a| a.id),
@@ -5882,9 +5403,6 @@ impl Store {
                 bill_unchecked: c.bill_unchecked,
                 stamp_pending: c.stamp_pending,
                 staff_called,
-                age_wait: t
-                    .required_age
-                    .filter(|_| c.age_choice_pending && r.mode != Mode::StaffOperated),
                 staff_present: c.staff == StaffState::Ready,
                 method: t.method,
                 payment_blocker: c.payment_blocker(),
@@ -5942,7 +5460,7 @@ impl Store {
                     && t.point_card
                         .as_deref()
                         .is_some_and(|no| self.point_balance(no) == 0);
-                t.method_refusal(m)
+                self.method_refusal(r.id, m)
                     .or(empty.then_some(NO_POINT_BALANCE))
                     .map(|reason| Unavailable { method: m, reason })
             })
@@ -6080,7 +5598,6 @@ pub struct FloorView {
     pub bill_unchecked: bool,
     pub stamp_pending: bool,
     pub staff_called: bool,
-    pub age_wait: Option<u8>,
     pub staff_present: bool,
     pub method: Option<PaymentMethod>,
     pub payment_blocker: Option<&'static str>,
@@ -6110,7 +5627,7 @@ pub struct RegisterView {
     pub id: u8,
     /// ON の Bell がどれも通じず、呼び出しが誰にも届かない
     pub bell_dead: bool,
-    /// 非常事態モード（セルフ操作モードで呼び鈴に応答がない）
+    /// 非常事態モード（スタッフのいないレジで呼び鈴に応答がない）
     pub emergency: bool,
     /// 非常事態モードに入った時刻
     pub emergency_since: Option<u64>,
@@ -6120,11 +5637,10 @@ pub struct RegisterView {
     pub lamp: bool,
     pub call_waiting_ms: Option<u64>,
     pub ring_volume: f32,
-    pub tobacco_asked: bool,
-    /// まだ応答のない呼び出し（セルフ操作モード）。種類を問わず、最下段に呼び出し中の案内を出す
+    /// スタッフがログインしていないレジの、まだ応答のない呼び出し。種類を問わず、最下段に呼び出し中の案内を出す
     pub waiting_calls: Vec<CallKind>,
-    pub mode: Mode,
-    pub mode_label: &'static str,
+    pub kind: RegisterKind,
+    pub kind_label: &'static str,
     pub outlet: u32,
     pub outlet_detail: Vec<(u32, u32)>,
     pub menu: Option<Menu>,
@@ -6135,6 +5651,8 @@ pub struct RegisterView {
     pub idle_voids: bool,
     /// 保留中の取引がある
     pub held: bool,
+    /// 発行したばかりのお支払い用レシートの番号（有人レジへの持ち込みの案内を出すあいだ）
+    pub slip_issued: Option<String>,
     pub change_left: bool,
     pub counter: CounterView,
     pub floor: FloorView,
@@ -6164,6 +5682,28 @@ pub struct RegisterView {
     pub tickets_ahead: usize,
     pub pickup_handover: Option<String>,
     pub receipt_stamp: Option<ReceiptStamp>,
+}
+
+/// お支払い用レシートに印字する中身
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SlipView {
+    /// レシートのバーコード
+    pub no: String,
+    /// 発行したセルフレジ
+    pub register: u8,
+    pub at: u64,
+    pub items: u32,
+    pub total: u32,
+    pub lines: Vec<SlipLine>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SlipLine {
+    pub name: &'static str,
+    pub qty: u32,
+    pub amount: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -6272,14 +5812,12 @@ pub struct FfBatchView {
     pub sold_out: bool,
 }
 
-/// 四段目のボタン（セルフ操作モードの売り場側で押すと呼び出しになるかつき）
+/// 四段目のボタンと五段目のタブ
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct NavButtonView {
     pub key: &'static str,
     pub label: &'static str,
-    /// セルフ操作モードの売り場側で押すと呼び出し（設定の「呼出し」）
-    pub call: bool,
     pub tabs: Vec<NavTabView>,
 }
 
@@ -6288,8 +5826,8 @@ pub struct NavButtonView {
 pub struct NavTabView {
     pub key: &'static str,
     pub label: &'static str,
-    /// セルフ操作モードの売り場側で押すと呼び出し（設定の「呼出し」）
-    pub call: bool,
+    /// セルフレジでも買える（お客様がご自分でお取りになる商品）
+    pub self_service: bool,
     pub codes: Vec<&'static str>,
 }
 
@@ -6366,7 +5904,9 @@ pub struct Snapshot {
     pub ff_stock: Vec<FfMenuItem>,
     /// FF鮮度管理で登録した作り置き（古い順）。販売期限の切れた回は、廃棄して残りがなくなるまで残る
     pub ff_batches: Vec<FfBatchView>,
-    pub floor_nav: Vec<NavButtonView>,
+    /// 有人レジへの持ち込みを待つお支払い用レシート（発行順）
+    pub slips: Vec<SlipView>,
+    pub nav: Vec<NavButtonView>,
     pub bell_loss: u8,
     pub accounts: Vec<AccountView>,
     pub catalog: Vec<CatalogItem>,

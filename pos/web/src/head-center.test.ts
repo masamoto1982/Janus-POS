@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initSync, PosSimulator } from "./wasm/generated/janus_pos.js";
-import { isWelcome, screenHead, sharedScreen, storeMenuUsable } from "./view";
+import { isWelcome, screenHead, sharedScreen, staffed, storeMenuUsable } from "./view";
 import type { Command, Snapshot } from "./types";
 
 // ヘッダー中央は店舗メニューと呼び鈴のどちらか一つだけ（仕様 13、user 2026-12-08）。
@@ -16,8 +16,8 @@ const BELL = "bell-btn";
 
 type Seen = { step: string; side: "counter" | "floor"; menu: boolean; bell: boolean; idle: boolean; usable: boolean; staff: boolean };
 
-function drive(steps: [string, Command[]][]): Seen[] {
-  const sim = new PosSimulator(1, 2, 1);
+function drive(steps: [string, Command[]][], index = 0): Seen[] {
+  const sim = new PosSimulator(1, 1, 1, 1);
   const seen: Seen[] = [];
   for (const [step, cmds] of steps) {
     for (const c of cmds) {
@@ -25,11 +25,11 @@ function drive(steps: [string, Command[]][]): Seen[] {
       if (!res.ok) throw new Error(`${step}: ${JSON.stringify(c)} → ${res.error}`);
     }
     const snap = JSON.parse(sim.snapshot()) as Snapshot;
-    const r = snap.registers[0];
+    const r = snap.registers[index];
     const idle = isWelcome(sharedScreen(r, snap, "counter"));
     for (const side of ["counter", "floor"] as const) {
       const head = screenHead(r, new Date(0), side, idle);
-      seen.push({ step, side, menu: head.includes(MENU), bell: head.includes(BELL), idle, usable: storeMenuUsable(r), staff: r.mode === "staff_operated" && r.menu === null && !r.paused && !r.emergency });
+      seen.push({ step, side, menu: head.includes(MENU), bell: head.includes(BELL), idle, usable: storeMenuUsable(r), staff: staffed(r) && r.menu === null && !r.paused && !r.emergency });
     }
   }
   return seen;
@@ -86,21 +86,27 @@ const SCENARIOS: Record<string, [string, Command[]][]> = {
     ["開く", [{ type: "open_menu", register: 1, side: "counter", screen: "top" } as Command]],
     ["バックで閉じる", [{ type: "open_menu", register: 1, side: "counter", screen: null } as Command]],
   ],
-  "セルフ操作モード": [
+  "スタッフのいない有人レジ": [
     ["待ち受け", []],
-    ["登録", [{ type: "scan", register: 1, side: "floor", code: BREAD }]],
     ["呼び鈴で呼ぶ", [{ type: "call_staff", register: 1 }]],
     ["スタッフがログイン", login],
+    ["ログアウト", [{ type: "logout", register: 1 }]],
+  ],
+  "セルフレジ": [
+    ["待ち受け", []],
+    ["登録", [{ type: "scan", register: 2, side: "floor", code: BREAD }]],
+    ["呼び鈴で呼ぶ", [{ type: "call_staff", register: 2 }]],
+    ["呼び出しに対応", [{ type: "answer_call", register: 2 }]],
   ],
 };
 
 describe("ヘッダー中央は店舗メニューか呼び鈴のどちらか一つ", () => {
   for (const [name, steps] of Object.entries(SCENARIOS)) {
     it(name, () => {
-      for (const s of drive(steps)) {
+      for (const s of drive(steps, name === "セルフレジ" ? 1 : 0)) {
         const at = `${name}／${s.step}／${s.side}`;
         expect(s.menu && s.bell, `${at}：二つが並んだ`).toBe(false);
-        // 店舗メニューはスタッフ操作モードのレジカウンター側が待ち受けで、開けるときだけ
+        // 店舗メニューはスタッフのいる有人レジのレジカウンター側が待ち受けで、開けるときだけ
         expect(s.menu, at).toBe(s.side === "counter" && s.staff && s.idle && s.usable);
         // 店舗メニューを出さないレジカウンター側には呼び鈴がある
         if (s.side === "counter" && !s.menu) expect(s.bell, at).toBe(true);

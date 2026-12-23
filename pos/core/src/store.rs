@@ -591,7 +591,11 @@ pub enum Command {
         qty: u32,
     },
     /// 店舗メニューの返品返金：選んだ商品を返品する（店舗パスワードが要る）
-    Refund { register: u8, password: String },
+    Refund {
+        register: u8,
+        // 店舗共通のパスワード（仕様 13）
+        password: String,
+    },
     /// 入金ボックスに金額で現金を入れる（テンキー）
     Insert { register: u8, amount: u32 },
     /// 出金ボックスのお金を取り出す

@@ -1018,7 +1018,7 @@ Command の全バリアント（serde の名前）と doc コメントから生�
 | `open_menu` | `register`・`screen`・`exchange_to` | 店舗メニューを開く・項目を選ぶ・閉じる |
 | `find_sale` | `register`・`dated`・`slip` | 店舗メニューの返品返金：レシートの取引日時（年月日時分の 12 桁）と伝票番号で取引を呼び出す |
 | `set_refund_qty` | `register`・`item`・`qty` | 店舗メニューの返品返金：返品する点数を選ぶ（`item` は明細の順番、なければすべての商品を選ぶ） |
-| `refund { register: u8, password: _string }` |  | 店舗メニューの返品返金：選んだ商品を返品する（店舗パスワードが要る） |
+| `refund` | `register`・`password` | 店舗メニューの返品返金：選んだ商品を返品する（店舗パスワードが要る） |
 | `insert { register: u8, amount: u32 }` |  | 入金ボックスに金額で現金を入れる（テンキー） |
 | `take_outlet { register: u8 }` |  | 出金ボックスのお金を取り出す |
 | `claim { register: u8, side: _side }` |  | その側の画面が操作できるか確かめる（操作側でなければ理由を返す。状態は変えない） |

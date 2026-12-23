@@ -89,7 +89,6 @@ pub const SWAP_ASK_MS: u64 = 30_000;
 /// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
 pub const SELF_AGE_NOTE_MS: u64 = 10_000;
 const FLOOR_LOGIN_FIRST: &str = "スタッフが承ります\n呼び鈴を押してお待ちください";
-const FLOOR_SCAN_STAFF: &str = "商品の登録はスタッフが承ります";
 /// 仕様 4.4：収入印紙の要る金額をセルフレジで受け取れるのは、レシートに印紙の要らないクレジットカードだけ
 const SELF_STAMP: &str =
     "5万円以上のお買い上げは、クレジットカードをお使いいただくか、有人レジでお支払いください";
@@ -3951,14 +3950,9 @@ impl Store {
             .map(|r| (r.kind, r.staff.is_none()))
             .ok_or_else(|| format!("レジ{register}はありません"))?;
         let attended = kind == RegisterKind::Attended;
-        if attended && side == Side::Floor {
-            if absent {
-                return Err(FLOOR_LOGIN_FIRST.into());
-            }
-            // 有人レジの商品登録はスタッフの役割。お客様は受取用バーコード・ポイントカード・クーポンなどをかざせる
-            if matches!(&scanned, Scanned::Product(p) if !p.parcel_pickup) {
-                return Err(FLOOR_SCAN_STAFF.into());
-            }
+        // 仕様 4.2：未ログインの有人レジはどちらの側でも受け付けない。売り場側ではお客様に呼び鈴を案内する
+        if attended && absent && side == Side::Floor {
+            return Err(FLOOR_LOGIN_FIRST.into());
         }
         self.check(register, side, Action::Scan)?;
         let purpose = self

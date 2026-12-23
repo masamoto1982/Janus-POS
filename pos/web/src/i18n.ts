@@ -66,7 +66,6 @@ const DICT: Record<string, string> = {
   呼び鈴を押してスタッフをお呼びください: "Please press the bell to call a staff member",
   "スタッフが承ります": "A staff member will help you",
   "呼び鈴を押してお待ちください": "Please press the bell and wait",
-  商品の登録はスタッフが承ります: "A staff member will scan your items",
   カウンター内の商品は有人レジでお取り扱いいたします: "Items behind the counter are sold at the staffed checkout",
   有人レジで承ります: "Available at the staffed checkout",
   残高照会: "Balance",

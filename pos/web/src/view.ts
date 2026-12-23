@@ -1918,7 +1918,7 @@ function findSaleScreen(r: RegisterView): string {
   const slip = padValue.get(padValueKey(reg, "rsl")) ?? "";
   const ready = dated.length === PAD.rdt.max && slip.length === PAD.rsl.max;
   return `<div class="menu-screen"><div class="menu-body"><b class="big">${MENU_LABEL.refund}</b>
-      <p class="muted">レシートの取引日時と伝票番号を入力してください<br>ほかの店舗のレシートは受け付けられません</p>
+      <p class="muted">レシートの取引日時と伝票番号を入力してください<br>ほかの店舗のレシートは受け付けられません<br>公共料金・電子マネーのチャージは返品返金できません</p>
       <div class="menu-form">
         ${padField(reg, "counter", "rdt", dated, "取引日時", "取引日時")}
         ${padField(reg, "counter", "rsl", slip, "伝票番号", "伝票番号")}

@@ -422,6 +422,10 @@ slip: string,
  */
 dated: string, register: number, total: number, items: Array<SaleItem>, parts: Array<SalePart>, point_card: string | null, points_used: number, points_earned: number, 
 /**
+ * 公共料金の受け付け（返品返金できない）
+ */
+bill: boolean, 
+/**
  * 返品返金が済んでいれば、その返品レシートの伝票番号
  */
 refund_slip: string | null, };

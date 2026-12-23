@@ -92,6 +92,7 @@ const SALE_NOT_FOUND: &str =
     "この店舗のお取引に見つかりません\n取引日時と伝票番号、レシートの店舗名を確かめてください";
 const SALE_FIRST: &str = "取引日時と伝票番号で、お取引を呼び出してください";
 const SALE_REFUNDED: &str = "このお取引は、返品返金が済んでいます";
+const SALE_BILL: &str = "公共料金は返品返金できません";
 const SALE_FREE: &str = "お支払いのないお取引です";
 /// セルフレジで、年齢によりお売りできないたばこの案内を出しておく時間
 pub const SELF_AGE_NOTE_MS: u64 = 10_000;
@@ -4946,6 +4947,7 @@ impl Store {
             point_card: txn.point_card.clone(),
             points_used,
             points_earned: earned,
+            bill: txn.bill_slips() > 0,
             refund_slip: None,
         };
         let msg = if receipt.change_total > 0 {
@@ -5032,6 +5034,9 @@ impl Store {
             .ok_or(SALE_NOT_FOUND)?;
         if sale.refund_slip.is_some() {
             return Err(SALE_REFUNDED.into());
+        }
+        if sale.bill {
+            return Err(SALE_BILL.into());
         }
         if sale.total == 0 {
             return Err(SALE_FREE.into());

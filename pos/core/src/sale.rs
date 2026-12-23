@@ -48,6 +48,8 @@ pub struct SaleRecord {
     pub point_card: Option<String>,
     pub points_used: u32,
     pub points_earned: u32,
+    /// 公共料金の受け付け（返品返金できない）
+    pub bill: bool,
     /// 返品返金が済んでいれば、その返品レシートの伝票番号
     pub refund_slip: Option<String>,
 }

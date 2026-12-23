@@ -5664,6 +5664,42 @@ fn points_emoney_and_cash_are_returned_separately() {
     assert_eq!(reg(&s, 1).outlet, rc.total - 100);
 }
 
+/// 仕様 13.2：公共料金と電子マネーのチャージは返品返金できない
+#[test]
+fn bills_and_charges_cannot_be_refunded() {
+    let mut s = Store::new(1, 1, 1, 1);
+    login(&mut s, 1);
+    for c in [
+        json!({"type":"start_emoney","register":1,"side":"counter","kind":"charge"}),
+        json!({"type":"insert","register":1,"amount":5000}),
+        json!({"type":"tap_emoney","register":1,"method":"emoney"}),
+    ] {
+        ok(&mut s, c);
+    }
+    assert!(
+        reg(&s, 1).last_receipt.is_none(),
+        "チャージは伝票番号の付いたレシートを出さない"
+    );
+
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", BILL);
+    let id = bill_ids(&s, 1)[0];
+    affix_stamp(&mut s, 1, id, true);
+    ok(
+        &mut s,
+        json!({"type":"checkout","register":1,"side":"counter"}),
+    );
+    check_bill(&mut s, 1, id, true);
+    ok(&mut s, json!({"type":"insert","register":1,"amount":50000}));
+    ok(&mut s, json!({"type":"finish_insert","register":1}));
+    let rc = reg(&s, 1).last_receipt.unwrap();
+    badge(&mut s, 2);
+    open_menu_screen(&mut s, 2, "refund");
+    let find = json!({"type":"find_sale","register":2,"dated":rc.dated,"slip":rc.slip});
+    assert!(run(&mut s, find).unwrap_err().contains("公共料金"));
+    assert!(run(&mut s, refund_cmd(2)).is_err());
+}
+
 /// 仕様 13.2：取引日時と伝票番号の両方が合わない、ほかの店舗のレシートは受け付けない
 #[test]
 fn receipts_of_other_stores_are_refused() {

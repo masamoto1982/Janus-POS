@@ -44,34 +44,34 @@ export function storeFigure(): string {
 
 type Pattern = { title: string; note: string; figure: string };
 
-/** 床面誘導シールの設置と運用：混ぜたとき・分けたとき・台数が増えたとき */
+const G = 22; // 島ゴンドラの幅
+const counter = `<rect x="2" y="112" width="116" height="38" fill="var(--white)" stroke="${LINE}"/>`;
+
+/** 禁じる運用：有人レジを待つお客様とセルフレジでもよいお客様を一本の列に混ぜる */
+export function mixedFigure(): string {
+  return svg(
+    120,
+    154,
+    "禁止する運用。一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並び、セルフレジが空いている",
+    shelves([25, 73], G) + person(60, 14, "セ") + person(60, 37, "セ") + person(60, 60, "有") +
+      person(36.5, 98, "有") + text(83.5, 102, "空き") + counter + register(36.5, 117, 42, "有人") + register(83.5, 117, 42, "セルフ", true),
+  );
+}
+
+/** 最小構成の二本の列にお客様が並ぶ図。役割を交代しても、変わるのはレジの名前と並ぶお客様だけで、シールは同じ */
+const twoLanes = (left: [string, string], right: [string, string]): string =>
+  shelves([2, 49, 96], G) +
+  [36.5, 83.5].map((x, i) => dots([x, 14], [x, 34], i, 2) + dot(x, 60, i, 13) + dot(x, 80, i)).join("") +
+  [36.5, 83.5].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 98, [left, right][i][0])).join("") +
+  counter + register(36.5, 117, 42, left[1]) + register(83.5, 117, 42, right[1]);
+
+/** 床面誘導シールの運用：理想・台数が増えたとき・有人レジのトラブルで役割を交代したとき（user 2026-12-31） */
 export function queuePatterns(): Pattern[] {
-  const G = 22; // 島ゴンドラの幅
-  const counter = `<rect x="2" y="112" width="116" height="38" fill="var(--white)" stroke="${LINE}"/>`;
   return [
     {
-      title: "列を混ぜると",
-      note: "先頭が有人レジ待ちだと、空いたセルフレジへ進めません",
-      figure: svg(
-        120,
-        154,
-        "一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並び、セルフレジが空いている",
-        shelves([25, 73], G) + person(60, 14, "セ") + person(60, 37, "セ") + person(60, 60, "有") +
-          person(36.5, 98, "有") + text(83.5, 102, "空き") + counter + register(36.5, 117, 42, "有人") + register(83.5, 117, 42, "セルフ", true),
-      ),
-    },
-    {
-      title: "列を分けると",
-      note: "どちらの列も、自分のレジへ進めます",
-      figure: svg(
-        120,
-        154,
-        "有人レジとセルフレジに一本ずつ列があり、どちらのレジも使われている",
-        shelves([2, 49, 96], G) +
-          [36.5, 83.5].map((x, i) => dots([x, 14], [x, 34], i, 2) + dot(x, 60, i, 13) + dot(x, 80, i)).join("") +
-          person(36.5, 60, "有") + person(83.5, 60, "セ") + person(36.5, 98, "有") + person(83.5, 98, "セ") +
-          counter + register(36.5, 117, 42, "有人") + register(83.5, 117, 42, "セルフ"),
-      ),
+      title: "理想的な運用",
+      note: "列を分ければ、どちらの列も自分のレジへ進めます",
+      figure: svg(120, 154, "有人レジとセルフレジに一本ずつ列があり、どちらのレジも使われている", twoLanes(["有", "有人"], ["セ", "セルフ"])),
     },
     {
       title: "台数が増えたら",
@@ -84,6 +84,17 @@ export function queuePatterns(): Pattern[] {
           dots([36.5, 10], [36.5, 40], 0) + dot(36.5, 62, 0, 10) + dots([30, 78], [22, 104], 0) + dots([43, 78], [58, 104], 0) +
           dots([83.5, 10], [83.5, 40], 1) + dot(83.5, 62, 1, 10) + dots([88, 78], [98, 104], 1) +
           counter + register(22, 117, 34, "有人") + register(60, 117, 34, "有人") + register(98, 117, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
+      ),
+    },
+    {
+      title: "役割交代のとき",
+      note: "有人レジのトラブル時も、シールは貼り替えずに使えます",
+      figure: svg(
+        120,
+        154,
+        "有人レジのトラブルで役割を交代した図。シールはそのままで、左がセルフレジ、右が有人レジに入れ替わり、並ぶお客様も入れ替わる",
+        twoLanes(["セ", "セルフ"], ["有", "有人"]) +
+          `<path d="M52 98H68M56 94L52 98L56 102M64 94L68 98L64 102" stroke="${LINE}" stroke-width="1.8" fill="none"/>`,
       ),
     },
   ];

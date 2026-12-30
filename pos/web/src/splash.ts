@@ -7,7 +7,7 @@
 // wasm の読み込みを待たない（DOM だけで動く）
 import logoUrl from "./logo.jpg";
 import { MOBILE } from "./law";
-import { queuePatterns, storeFigure } from "./splash-figures";
+import { mixedFigure, queuePatterns, storeFigure } from "./splash-figures";
 import { esc } from "./view";
 
 const SESSION_KEY = "janus-splash-seen";
@@ -95,10 +95,17 @@ export function storePage(touch: boolean): string {
       </section>
       <section>
         <h2 class="splash-howto-head">床面誘導シールの設置と運用</h2>
+        <div class="splash-ng">
+          <div class="splash-ng-figure">${mixedFigure()}</div>
+          <div>
+            <h3><span class="splash-ng-mark" aria-hidden="true">×</span>列を混ぜる運用は禁止</h3>
+            <p>先頭が有人レジ待ちだと、後ろのお客様は空いたセルフレジへ進めません</p>
+            <p class="splash-legend">有＝有人レジを使いたいお客様<br />セ＝セルフレジでもよいお客様</p>
+          </div>
+        </div>
         <div class="splash-patterns">
           ${queuePatterns().map((p) => `<figure><h3>${esc(p.title)}</h3>${p.figure}<figcaption>${esc(p.note)}</figcaption></figure>`).join("")}
         </div>
-        <p class="splash-note">有＝有人レジを使いたいお客様、セ＝セルフレジでもよいお客様</p>
       </section>
       <p class="splash-hint">${touch ? "タップ" : "クリック"}でデモンストレーションを開始します</p>
     </div>`;

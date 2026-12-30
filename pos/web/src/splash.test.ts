@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { queuePatterns, storeFigure } from "./splash-figures";
+import { mixedFigure, queuePatterns, storeFigure } from "./splash-figures";
 import { storePage } from "./splash";
 
 const heads = (svg: string) => svg.match(/data-lane-head/g)?.length ?? 0;
@@ -12,14 +12,17 @@ describe("二枚目のスプラッシュ画面", () => {
     expect(heads(svg)).toBe(2);
   });
 
-  it("床面誘導シールは、混ぜた図には置かず、分けた図と台数が増えた図では二本の列にする", () => {
-    expect(queuePatterns().map((p) => heads(p.figure))).toEqual([0, 2, 2]);
+  it("列を混ぜる運用は×で禁じ、運用例の三つはどれも二本の列にする", () => {
+    expect(storePage(false)).toContain("列を混ぜる運用は禁止");
+    expect(heads(mixedFigure())).toBe(0);
+    expect(queuePatterns().map((p) => p.title)).toEqual(["理想的な運用", "台数が増えたら", "役割交代のとき"]);
+    expect(queuePatterns().map((p) => heads(p.figure))).toEqual([2, 2, 2]);
   });
 
   it("島ゴンドラの幅は、図の中でも三つの図のあいだでもそろえる", () => {
     const widths = (svg: string) => new Set([...svg.matchAll(/y="4" width="([\d.]+)" height="42"/g)].map((m) => m[1]));
     expect(widths(storeFigure()).size).toBe(1);
-    expect(widths(queuePatterns().map((p) => p.figure).join("")).size).toBe(1);
+    expect(widths(mixedFigure() + queuePatterns().map((p) => p.figure).join("")).size).toBe(1);
   });
 
   it("閉じ方の案内はその端末の操作だけを書き、文末に句点を付けない", () => {

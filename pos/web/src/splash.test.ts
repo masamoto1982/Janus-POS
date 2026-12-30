@@ -20,10 +20,14 @@ describe("二枚目のスプラッシュ画面", () => {
     expect(queuePatterns().map((p) => heads(p.figure))).toEqual([2, 2, 2]);
   });
 
-  it("島ゴンドラの幅は、図の中でも三つの図のあいだでもそろえる", () => {
-    const widths = (svg: string) => new Set([...svg.matchAll(/y="4" width="([\d.]+)" height="42"/g)].map((m) => m[1]));
-    expect(widths(storeFigure()).size).toBe(1);
-    expect(widths(mixedFigure() + queuePatterns().map((p) => p.figure).join("")).size).toBe(1);
+  it("島ゴンドラは縦長で、幅は図の中でも三つの図のあいだでもそろえる", () => {
+    // 据え付け端末の帯（height="44"）を除いた、図の上端に並ぶ四角
+    const sizes = (svg: string) => [...new Set([...svg.matchAll(/y="4" (width="[\d.]+" height="(?!44")[\d.]+")/g)].map((m) => m[1]))].map((s) => s.match(/[\d.]+/g)!.map(Number));
+    for (const svg of [storeFigure(), mixedFigure() + queuePatterns().map((p) => p.figure).join("")]) {
+      const found = sizes(svg);
+      expect(found).toHaveLength(1);
+      expect(found[0][1]).toBeGreaterThan(found[0][0]);
+    }
   });
 
   it("閉じ方の案内はその端末の操作だけを書き、文末に句点を付けない", () => {

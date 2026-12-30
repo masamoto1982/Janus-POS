@@ -20,8 +20,8 @@ const line = ([x1, y1]: Point, [x2, y2]: Point, tip = 0): string => {
   return `<polygon points="${points}" fill="${STICKER}" stroke="${LINE}" stroke-width="1.2" stroke-linejoin="round"${tip ? ' data-lane-arrow=""' : ""}/>`;
 };
 const arrow = (from: Point, to: Point): string => line(from, to, 9);
-/** 島ゴンドラ（売り場の棚）。一つの図の中でも、並べて見せる図どうしでも幅をそろえる（user 2026-12-31） */
-const shelves = (xs: number[], w: number): string => xs.map((x) => `<rect x="${x}" y="4" width="${w}" height="42" fill="var(--grey-1)" stroke="${LINE}"/>`).join("");
+/** 島ゴンドラ（売り場の棚）。どの図でも縦長に描く（user 2026-12-31）。一つの図の中でも、並べて見せる図どうしでも幅をそろえる（user 2026-12-31） */
+const shelves = (xs: number[], w: number, h = 42): string => xs.map((x) => `<rect x="${x}" y="4" width="${w}" height="${h}" fill="var(--grey-1)" stroke="${LINE}"/>`).join("");
 const register = (cx: number, y: number, w: number, name: string, off = false): string =>
   `<rect x="${cx - w / 2}" y="${y}" width="${w}" height="28" rx="6" fill="${off ? "var(--grey-1)" : "var(--white)"}" stroke="${LINE}" stroke-width="1.5"/>${text(cx, y + 18, name, true)}`;
 const person = (x: number, y: number, want: string): string =>
@@ -31,23 +31,23 @@ const svg = (w: number, h: number, label: string, body: string, x = 0): string =
 
 /** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には床面誘導シール */
 export function storeFigure(): string {
-  const lane = (x: number) => line([x, 8], [x, 64]) + arrow([x, 64], [x, 118]) + head(x, 64, 11);
+  const lane = (x: number) => line([x, 8], [x, 98]) + arrow([x, 98], [x, 152]) + head(x, 98, 11);
   return svg(
     360,
-    282,
+    316,
     "店を上から見た図。棚のあいだから二本の床面誘導シールの列が伸び、一本は有人レジ、もう一本はセルフレジに続く。据え付け端末はレジカウンターではなく、バックヤードなどレジから離れた箇所にある。スタッフの手に可搬性端末、事務所にストアコンピューターがある",
     // 据え付け端末はレジから離れた場所に置いてこそ意味がある（user 2026-12-31）。カウンターには描かない
     `<rect x="16" y="4" width="328" height="44" fill="var(--grey-1)" stroke="${LINE}"/>` +
       text(180, 22, "🔔 据え付け端末", true) + text(180, 39, "（バックヤードなどレジから離れた箇所への設置が効果的）", false, 11) +
       '<g transform="translate(0 56)">' +
-      shelves([16, 142, 268], 76) + text(180, 29, "売り場の棚") +
+      shelves([30, 156, 282], 48, 76) + text(180, 38, "売り場") + text(180, 54, "の棚") +
       lane(117) + lane(243) +
-      text(180, 68, "床面誘導シール") +
-      `<rect x="16" y="122" width="328" height="42" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
-      register(117, 129, 68, "有人レジ") + register(243, 129, 68, "セルフレジ") +
-      text(97, 192, "📱 スタッフの手元") + text(97, 212, "可搬性端末", true) +
-      `<rect x="196" y="174" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
-      text(270, 192, "🖥️ 事務所") + text(270, 212, "ストアコンピューター", true) +
+      text(180, 102, "床面誘導シール") +
+      `<rect x="16" y="156" width="328" height="42" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
+      register(117, 163, 68, "有人レジ") + register(243, 163, 68, "セルフレジ") +
+      text(97, 226, "📱 スタッフの手元") + text(97, 246, "可搬性端末", true) +
+      `<rect x="196" y="208" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
+      text(270, 226, "🖥️ 事務所") + text(270, 246, "ストアコンピューター", true) +
       "</g>",
   );
 }

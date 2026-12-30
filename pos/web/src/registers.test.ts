@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initSync, PosSimulator } from "./wasm/generated/janus_pos.js";
-import { callScreen, datedText, firstWelcome, itemsPanel, navFoot, padEntry, padPopup, refundReceiptText, saleReceiptText, screenHead, sharedScreen } from "./view";
+import { callScreen, datedText, firstWelcome, itemsPanel, navFoot, padEntry, padPopup, queueStickers, refundReceiptText, saleReceiptText, screenHead, sharedScreen } from "./view";
 import { trText } from "./i18n";
 import type { Command, Snapshot } from "./types";
 
@@ -131,5 +131,24 @@ describe("有人レジとセルフレジ", () => {
       "店舗メニューを操作中です\n空いているレジをお使いください",
     ])
       expect(trText(t), t).not.toMatch(/[ぁ-んァ-ヶ]/);
+  });
+});
+
+describe("並び順シール（仕様 付録 B）", () => {
+  const lanes = (html: string) => html.split('data-queue="').slice(1);
+  it("有人レジとセルフレジに、先頭の丸が一つの列を一本ずつ分けて置く", () => {
+    const { snap } = store();
+    const html = queueStickers(snap().registers);
+    expect(lanes(html)).toHaveLength(2);
+    for (const lane of lanes(html)) expect(lane.match(/queue-head/g)).toHaveLength(1);
+    expect(lanes(html)[0]).toContain("レジ1 有人レジ");
+    expect(lanes(html)[1]).toContain("レジ2 セルフレジ");
+  });
+
+  it("シールそのものには役割を書かない", () => {
+    const { snap } = store();
+    for (const lane of lanes(queueStickers(snap().registers))) {
+      expect(lane.slice(lane.indexOf("queue-line"))).not.toMatch(/有人|セルフ/);
+    }
   });
 });

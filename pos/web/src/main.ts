@@ -61,6 +61,7 @@ import {
   rejectFlash,
   shownOnScreen,
   allFfExpired,
+  queueStickers,
 } from "./view";
 
 declare global {
@@ -336,6 +337,7 @@ function buildSkeleton(): void {
         </section>
         <div class="registers" style="--n: ${snap.registers.length}">${regs}</div>
     </article>
+    ${queueStickers(snap.registers)}
     <footer class="bottom">
       <p class="copyright"><a href="https://github.com/masamoto1982" target="_blank" rel="noopener">© 2026 masamoto yamashiro</a></p>
     </footer>
@@ -561,8 +563,9 @@ function render(): void {
     else loggedIn.delete(r.id);
     // 役割は有人レジのトラブルのときに入れ替わる（仕様 4.6）
     const name = `レジ${r.id} ${r.kind_label}`;
-    const heading = app.querySelector(`[data-kind="${r.id}"]`);
-    if (heading && heading.textContent !== name) heading.textContent = name;
+    app.querySelectorAll(`[data-kind="${r.id}"]`).forEach((el) => {
+      if (el.textContent !== name) el.textContent = name;
+    });
     app.querySelector(`[data-register="${r.id}"]`)?.setAttribute("aria-label", name);
     app.querySelector(`[data-screen="${r.id}:counter"]`)?.classList.toggle("kind-self", r.kind === "self_service");
     const sel = app.querySelector<HTMLSelectElement>(`[data-login="${r.id}"]`);

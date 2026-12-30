@@ -1648,6 +1648,22 @@ export function screenHead(r: RegisterView, now: Date, side: Side, idle = false)
   return `<span class="head-l">${mode}</span><span class="head-c">${bell}</span><span class="head-r"><time class="clock" title="${esc(dateText(now))}">${timeText(now)}</time></span>`;
 }
 
+/** 床の並び順シール（仕様 付録 B）。レジごとに別の列を、レジに近いほうから 枝・先頭・並ぶ位置 の順に置く。
+ *  色は列（レジの位置）に付き、役割を交代しても変わらない。シールそのものには役割を書かない。
+ *  レジの名前は、レジが縦に並んで真上に来ないモバイルでだけ出す */
+export function queueStickers(registers: Pick<RegisterView, "id" | "kind_label">[]): string {
+  const dots = '<i class="queue-dot"></i>'.repeat(3);
+  const lanes = registers
+    .map(
+      (r) => `<div class="queue" data-queue="${r.id}">
+        <span class="queue-cap" data-kind="${r.id}">レジ${r.id} ${r.kind_label}</span>
+        <div class="queue-line" role="img" aria-label="レジ${r.id}に続く列">${dots}<i class="queue-head"></i>${dots}</div>
+      </div>`,
+    )
+    .join("");
+  return `<section class="queues" aria-label="並び順シール">${lanes}</section>`;
+}
+
 /** 無操作で取引を中止する（またはスタッフがログアウトする）までの残り時間の文。「04:58でタイムアウト」「04:58でログアウト」
  *  （user 2026-11-23：「04:58の無操作で取引を中止」は長く、明細の最下行の Page が左に寄った） */
 export function idleText(r: RegisterView): string {

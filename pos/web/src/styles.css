@@ -610,6 +610,17 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .items.uniform .item-name, .items.uniform .item-sub, .wallet-cards .item-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 
+/* 床の並び順シール（仕様 付録 B）。列はレジと同じ幅で並べ、お客様が立つ売り場側の画面の真下に置く。
+   色は列を見分けるためのもので、役割の意味は持たない。二本の列は位置でも離れているので、色が見分けられなくても混ざらない */
+.queues { --queue-1: oklch(0.92 0.08 205); --queue-2: oklch(0.89 0.08 330); display: flex; gap: 16px; justify-content: center; padding: 0 16px 16px; }
+.queue { flex: 1 1 0; min-width: 0; max-width: calc(2 * (var(--W-max, 512px) + 2 * var(--frame-w)) + 12px + 26px); padding-inline: 12px; }
+.queue:nth-child(odd) { --queue-c: var(--queue-1); }
+.queue:nth-child(even) { --queue-c: var(--queue-2); }
+.queue-cap { display: none; }
+.queue-line { width: calc((100% - 12px) / 2); margin-left: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.queue-dot, .queue-head { width: 8px; height: 8px; border-radius: 50%; background: var(--queue-c); border: 1.5px solid var(--grey-4); }
+.queue-head { width: 24px; height: 24px; }
+
 .bottom { background: var(--panel); padding-block: 8px; }
 
 .floor { user-select: none; -webkit-user-select: none; }
@@ -882,6 +893,11 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   /* モバイルは縦に並べる（レジはデスクトップと同じ 2 台） */
   .registers { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
   .register { max-width: none; }
+  /* レジは縦に並ぶが、列は左右に並べて分ける。真上にレジが来ないので、どのレジに続く列かを名前で示す */
+  .queues { gap: 8px; padding: 0 8px 8px; }
+  .queue { max-width: none; padding-inline: 0; }
+  .queue-cap { display: block; margin-bottom: 8px; text-align: center; font-size: var(--text-lg); font-weight: 700; }
+  .queue-line { width: 100%; }
   /* 最下段の添え字（揚げ物・中華まん など）は表示エリアが狭いので出さない。実機では出す。帯の言語・電子マネーは余裕があるので出す */
   .call-btn small { display: none; }
   .bell-area { gap: 6px 8px; padding: 8px 10px; }

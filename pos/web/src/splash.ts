@@ -91,7 +91,7 @@ export function storePage(touch: boolean): string {
       <section>
         <h2 class="splash-howto-head">店の最小構成</h2>
         <div class="splash-figure">${storeFigure()}</div>
-        <p class="splash-note">レジから呼ぶと、三つの端末の呼び鈴が鳴ります</p>
+        <p class="splash-note">レジの呼び鈴ボタンの操作に応じて呼び鈴が鳴動します</p>
       </section>
       <section>
         <h2 class="splash-howto-head">並び順シールの置き方</h2>

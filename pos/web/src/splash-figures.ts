@@ -1,15 +1,16 @@
 // 二枚目のスプラッシュ画面の図（user 2026-12-31）。店の最小構成（仕様 3）と、床面誘導シールの設置と運用（仕様 付録 B）。
 // 向きは付録 B の図と同じ：上が棚（お客様の側）、下がレジカウンター（スタッフの側）。
-// シールの色は列を見分けるためのもので役割の意味は持たない。お客様の用件は色ではなく「有」「セ」の文字で示す
+// お客様の用件は色ではなく「有」「セ」の文字で示す
 const LINE = "var(--grey-4)";
-const LANE = ["oklch(0.92 0.08 205)", "oklch(0.89 0.08 330)"] as const;
+/** 床面誘導シールの色：どの列も同じ目立つオレンジ。レジ画面の色（緑・赤）や列の役割と結び付けない（user 2026-12-31：役割を交代したときに混乱する） */
+const STICKER = "var(--orange-3)";
 
 const text = (x: number, y: number, s: string, bold = false, size = 12): string =>
   `<text x="${x}" y="${y}" font-size="${size}"${bold ? ' font-weight="700"' : ""} text-anchor="middle">${s}</text>`;
-const dot = (x: number, y: number, lane: number, r = 4): string =>
-  `<circle cx="${x}" cy="${y}" r="${r}" fill="${LANE[lane]}" stroke="${LINE}" stroke-width="1.2"${r > 4 ? ' data-lane-head=""' : ""}/>`;
-const dots = (from: [number, number], to: [number, number], lane: number, n = 3): string =>
-  Array.from({ length: n }, (_, i) => dot(from[0] + ((to[0] - from[0]) * i) / (n - 1), from[1] + ((to[1] - from[1]) * i) / (n - 1), lane)).join("");
+const dot = (x: number, y: number, r = 4): string =>
+  `<circle cx="${x}" cy="${y}" r="${r}" fill="${STICKER}" stroke="${LINE}" stroke-width="1.2"${r > 4 ? ' data-lane-head=""' : ""}/>`;
+const dots = (from: [number, number], to: [number, number], n = 3): string =>
+  Array.from({ length: n }, (_, i) => dot(from[0] + ((to[0] - from[0]) * i) / (n - 1), from[1] + ((to[1] - from[1]) * i) / (n - 1))).join("");
 /** 島ゴンドラ（売り場の棚）。一つの図の中でも、並べて見せる図どうしでも幅をそろえる（user 2026-12-31） */
 const shelves = (xs: number[], w: number): string => xs.map((x) => `<rect x="${x}" y="4" width="${w}" height="42" fill="var(--grey-1)" stroke="${LINE}"/>`).join("");
 const register = (cx: number, y: number, w: number, name: string, off = false): string =>
@@ -21,7 +22,7 @@ const svg = (w: number, h: number, label: string, body: string): string =>
 
 /** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には床面誘導シール */
 export function storeFigure(): string {
-  const lane = (x: number, i: number) => dots([x, 14], [x, 42], i) + dot(x, 64, i, 11) + dots([x, 86], [x, 110], i);
+  const lane = (x: number) => dots([x, 14], [x, 42]) + dot(x, 64, 11) + dots([x, 86], [x, 110]);
   return svg(
     360,
     282,
@@ -31,7 +32,7 @@ export function storeFigure(): string {
       text(180, 22, "🔔 据え付け端末", true) + text(180, 39, "（バックヤードなどレジから離れた箇所への設置が効果的）", false, 11) +
       '<g transform="translate(0 56)">' +
       shelves([16, 142, 268], 76) + text(180, 29, "売り場の棚") +
-      lane(117, 0) + lane(243, 1) +
+      lane(117) + lane(243) +
       text(180, 68, "床面誘導シール") +
       `<rect x="16" y="122" width="328" height="42" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
       register(117, 129, 68, "有人レジ") + register(243, 129, 68, "セルフレジ") +
@@ -61,7 +62,7 @@ export function mixedFigure(): string {
 /** 最小構成の二本の列にお客様が並ぶ図。役割を交代しても、変わるのはレジの名前と並ぶお客様だけで、シールは同じ */
 const twoLanes = (left: [string, string], right: [string, string]): string =>
   shelves([2, 49, 96], G) +
-  [36.5, 83.5].map((x, i) => dots([x, 14], [x, 34], i, 2) + dot(x, 60, i, 13) + dot(x, 80, i)).join("") +
+  [36.5, 83.5].map((x) => dots([x, 14], [x, 34], 2) + dot(x, 60, 13) + dot(x, 80)).join("") +
   [36.5, 83.5].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 98, [left, right][i][0])).join("") +
   counter + register(36.5, 117, 42, left[1]) + register(83.5, 117, 42, right[1]);
 
@@ -81,8 +82,8 @@ export function queuePatterns(): Pattern[] {
         154,
         "三台の例。有人レジの列は先頭の大きな丸から二台の有人レジへ枝が分かれ、セルフレジの列は一台に続く",
         shelves([2, 49, 96], G) +
-          dots([36.5, 10], [36.5, 40], 0) + dot(36.5, 62, 0, 10) + dots([30, 78], [22, 104], 0) + dots([43, 78], [58, 104], 0) +
-          dots([83.5, 10], [83.5, 40], 1) + dot(83.5, 62, 1, 10) + dots([88, 78], [98, 104], 1) +
+          dots([36.5, 10], [36.5, 40]) + dot(36.5, 62, 10) + dots([30, 78], [22, 104]) + dots([43, 78], [58, 104]) +
+          dots([83.5, 10], [83.5, 40]) + dot(83.5, 62, 10) + dots([88, 78], [98, 104]) +
           counter + register(22, 117, 34, "有人") + register(60, 117, 34, "有人") + register(98, 117, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
       ),
     },

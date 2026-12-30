@@ -1112,8 +1112,10 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .splash-lead { text-wrap: pretty; word-break: keep-all; overflow-wrap: anywhere; }
 .splash-step-text { text-wrap: pretty; }
 /* 二枚目：店の最小構成と床面誘導シールの設置と運用（user 2026-12-31）。図は src/splash-figures.ts */
-.splash-content.splash-store { max-width: 640px; gap: 20px; animation: splash-fade-in .3s ease; }
+.splash-content.splash-store { max-width: 640px; gap: 24px; animation: splash-fade-in .3s ease; }
 .splash-store section { width: 100%; }
+/* 二つの話（最小構成・床面誘導シール）は、まとまりの中の間隔よりはっきり広く離す（user 2026-12-31：接近しすぎてごちゃついて見える） */
+.splash-store section + section { margin-top: 40px; }
 .splash-figure { max-width: 400px; margin: 0 auto; }
 .splash-store svg { display: block; width: 100%; height: auto; }
 .splash-note { margin: 6px 0 0; font-size: var(--text-sm); text-wrap: balance; }
@@ -1128,8 +1130,9 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .splash-patterns h3 { margin: 0 0 6px; font-size: var(--text-lg); white-space: nowrap; }
 .splash-patterns figcaption { margin-top: 6px; font-size: var(--text-sm); text-wrap: balance; }
 /* 広い画面では最小構成と床面誘導シールを左右に並べ、スクロールなしで見渡せるようにする */
-@media (min-width: 1000px) {
-  .splash-content.splash-store { display: grid; grid-template-columns: 420px 520px; align-items: start; gap: 24px 48px; max-width: none; }
+@media (min-width: 1080px) {
+  .splash-content.splash-store { display: grid; grid-template-columns: 420px 520px; align-items: start; gap: 24px 80px; max-width: none; }
+  .splash-store section + section { margin-top: 0; }
   .splash-store .splash-hint { grid-column: 1 / -1; }
   .splash-figure { max-width: none; }
 }
@@ -1144,7 +1147,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   .splash-step { padding: 8px 10px; gap: 10px; }
   .splash-caution { padding: 8px 10px; }
   .splash-step-no { width: 28px; height: 28px; }
-  .splash-content.splash-store { gap: 10px; padding-block: 8px; }
+  .splash-content.splash-store { gap: 16px; padding-block: 16px; }
   .splash-patterns { gap: 10px; }
   .splash-patterns h3 { font-size: 14px; }
   .splash-ng { gap: 10px; margin-bottom: 10px; padding: 6px 10px; }

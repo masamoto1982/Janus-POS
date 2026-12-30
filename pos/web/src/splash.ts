@@ -2,10 +2,12 @@
 // ロゴ・名前のあとにシミュレーターの使い方を出す。ヘッダーのアイコンに気づかないとデモが成り立たないので、
 // 初めて開いたときは必ず目に入る形にした。クリック・タップ・キー入力で閉じ、待たせない。
 // 案内はマウスかタッチかを見分けて、その端末の操作だけを書く（user 2026-11-22）。
+// 一枚目は使い方、二枚目は店の最小構成と並び順シールの置き方（user 2026-12-31）。クリックで一枚ずつ進む。
 // 一つのタブで一度だけ（作業中の再読み込みでは出さない）。ヘッダーの「使用方法」を押すといつでも出し直せる。
 // wasm の読み込みを待たない（DOM だけで動く）
 import logoUrl from "./logo.jpg";
 import { MOBILE } from "./law";
+import { queuePatterns, storeFigure } from "./splash-figures";
 import { esc } from "./view";
 
 const SESSION_KEY = "janus-splash-seen";
@@ -59,15 +61,9 @@ function seen(): boolean {
   }
 }
 
-function build(): HTMLElement {
-  const touch = isTouchDevice();
-  const el = document.createElement("div");
-  el.className = "splash-screen";
-  el.setAttribute("role", "dialog");
-  el.setAttribute("aria-modal", "true");
-  el.setAttribute("aria-label", "Janus POS の使い方");
-  el.tabIndex = -1;
-  el.innerHTML = `
+/** 一枚目：使い方 */
+function howToPage(touch: boolean): string {
+  return `
     <div class="splash-content">
       <img class="splash-logo" src="${logoUrl}" width="96" height="96" alt="" />
       <div class="splash-heading">
@@ -84,8 +80,38 @@ function build(): HTMLElement {
         </ol>
       </section>
       <p class="splash-caution"><strong>${esc(EMERGENCY_CAUTION[0])}</strong><span>${esc(EMERGENCY_CAUTION[1])}</span></p>
+      <p class="splash-hint">${touch ? "タップ" : "クリック"}で店の構成の説明へ進みます</p>
+    </div>`;
+}
+
+/** 二枚目：店の最小構成と並び順シールの置き方（user 2026-12-31）。シミュレーターまわりの文言なので英訳しない */
+export function storePage(touch: boolean): string {
+  return `
+    <div class="splash-content splash-store">
+      <section>
+        <h2 class="splash-howto-head">店の最小構成</h2>
+        <div class="splash-figure">${storeFigure()}</div>
+        <p class="splash-note">有人レジとセルフレジを一台ずつ置きます<br />レジから呼ぶと、三つの端末の呼び鈴が鳴ります</p>
+      </section>
+      <section>
+        <h2 class="splash-howto-head">並び順シールの置き方</h2>
+        <div class="splash-patterns">
+          ${queuePatterns().map((p) => `<figure><h3>${esc(p.title)}</h3>${p.figure}<figcaption>${esc(p.note)}</figcaption></figure>`).join("")}
+        </div>
+        <p class="splash-note">有＝有人レジを使いたいお客様、セ＝セルフレジでもよいお客様</p>
+      </section>
       <p class="splash-hint">${touch ? "タップ" : "クリック"}でデモンストレーションを開始します</p>
     </div>`;
+}
+
+function build(): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "splash-screen";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-modal", "true");
+  el.setAttribute("aria-label", "Janus POS の使い方");
+  el.tabIndex = -1;
+  el.innerHTML = howToPage(isTouchDevice());
   return el;
 }
 
@@ -113,10 +139,19 @@ export function openSplash(): void {
     window.setTimeout(() => splash.remove(), 400);
     opener?.focus({ preventScroll: true });
   };
-  splash.addEventListener("click", dismiss);
+  let second = false;
+  const advance = (): void => {
+    if (second) return dismiss();
+    second = true;
+    splash.innerHTML = storePage(isTouchDevice());
+    splash.setAttribute("aria-label", "店の最小構成と並び順シールの置き方");
+    splash.scrollTop = 0;
+  };
+  splash.addEventListener("click", advance);
   splash.addEventListener("keydown", (e) => {
     e.preventDefault();
-    dismiss();
+    // 押しっぱなしの連続入力で二枚目を飛ばさない
+    if (!e.repeat) advance();
   });
 }
 

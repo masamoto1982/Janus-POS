@@ -1,0 +1,84 @@
+// 二枚目のスプラッシュ画面の図（user 2026-12-31）。店の最小構成（仕様 3）と、並び順シールの置き方（仕様 付録 B）。
+// 向きは付録 B の図と同じ：上が棚（お客様の側）、下がレジカウンター（スタッフの側）。
+// シールの色は列を見分けるためのもので役割の意味は持たない。お客様の用件は色ではなく「有」「セ」の文字で示す
+const LINE = "var(--grey-4)";
+const LANE = ["oklch(0.92 0.08 205)", "oklch(0.89 0.08 330)"] as const;
+
+const text = (x: number, y: number, s: string, bold = false, size = 12): string =>
+  `<text x="${x}" y="${y}" font-size="${size}"${bold ? ' font-weight="700"' : ""} text-anchor="middle">${s}</text>`;
+const dot = (x: number, y: number, lane: number, r = 4): string =>
+  `<circle cx="${x}" cy="${y}" r="${r}" fill="${LANE[lane]}" stroke="${LINE}" stroke-width="1.2"${r > 4 ? ' data-lane-head=""' : ""}/>`;
+const dots = (from: [number, number], to: [number, number], lane: number, n = 3): string =>
+  Array.from({ length: n }, (_, i) => dot(from[0] + ((to[0] - from[0]) * i) / (n - 1), from[1] + ((to[1] - from[1]) * i) / (n - 1), lane)).join("");
+const shelf = (x: number, w: number, h: number): string => `<rect x="${x}" y="4" width="${w}" height="${h}" fill="var(--grey-1)" stroke="${LINE}"/>`;
+const register = (cx: number, y: number, w: number, name: string, off = false): string =>
+  `<rect x="${cx - w / 2}" y="${y}" width="${w}" height="28" rx="6" fill="${off ? "var(--grey-1)" : "var(--white)"}" stroke="${LINE}" stroke-width="1.5"/>${text(cx, y + 18, name, true)}`;
+const person = (x: number, y: number, want: string): string =>
+  `<circle cx="${x}" cy="${y}" r="10" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>${text(x, y + 4, want, true)}`;
+const svg = (w: number, h: number, label: string, body: string): string =>
+  `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}" fill="var(--ink)">${body}</svg>`;
+
+/** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には並び順シール */
+export function storeFigure(): string {
+  const lane = (x: number, i: number) => dots([x, 14], [x, 42], i) + dot(x, 64, i, 11) + dots([x, 86], [x, 110], i);
+  return svg(
+    360,
+    226,
+    "店を上から見た図。棚のあいだから二本の並び順シールの列が伸び、一本は有人レジ、もう一本はセルフレジに続く。レジカウンターに据え付け端末、スタッフの手に可搬性端末、事務所にストアコンピューターがある",
+    shelf(16, 60, 42) + shelf(124, 112, 42) + shelf(284, 60, 42) + text(180, 29, "売り場の棚") +
+      lane(100, 0) + lane(260, 1) +
+      text(180, 68, "並び順シール") + `<path d="M116 64H138M222 64H244" stroke="${LINE}" fill="none"/>` +
+      `<rect x="16" y="122" width="328" height="42" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
+      register(100, 129, 68, "有人レジ") + register(260, 129, 68, "セルフレジ") +
+      text(180, 142, "🔔", false, 15) + text(180, 158, "据え付け端末", true) +
+      text(97, 192, "📱 スタッフの手元") + text(97, 212, "可搬性端末", true) +
+      `<rect x="196" y="174" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
+      text(270, 192, "🖥️ 事務所") + text(270, 212, "ストアコンピューター", true),
+  );
+}
+
+type Pattern = { title: string; note: string; figure: string };
+
+/** 並び順シールの置き方：混ぜたとき・分けたとき・台数が増えたとき */
+export function queuePatterns(): Pattern[] {
+  const counter = `<rect x="2" y="112" width="116" height="38" fill="var(--white)" stroke="${LINE}"/>`;
+  return [
+    {
+      title: "列を混ぜると",
+      note: "先頭が有人レジ待ちだと、空いたセルフレジへ進めません",
+      figure: svg(
+        120,
+        154,
+        "一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並び、セルフレジが空いている",
+        shelf(4, 38, 42) + shelf(78, 38, 42) + person(60, 14, "セ") + person(60, 37, "セ") + person(60, 60, "有") +
+          person(31, 98, "有") + text(89, 102, "空き") + counter + register(31, 117, 50, "有人") + register(89, 117, 50, "セルフ", true),
+      ),
+    },
+    {
+      title: "列を分けると",
+      note: "どちらの列も、自分のレジへ進めます",
+      figure: svg(
+        120,
+        154,
+        "有人レジとセルフレジに一本ずつ列があり、どちらのレジも使われている",
+        shelf(2, 14, 42) + shelf(46, 28, 42) + shelf(104, 14, 42) +
+          [31, 89].map((x, i) => dots([x, 14], [x, 34], i, 2) + dot(x, 60, i, 13) + dot(x, 80, i)).join("") +
+          person(31, 60, "有") + person(89, 60, "セ") + person(31, 98, "有") + person(89, 98, "セ") +
+          counter + register(31, 117, 50, "有人") + register(89, 117, 50, "セルフ"),
+      ),
+    },
+    {
+      title: "台数が増えたら",
+      note: "先頭の大きな丸から、同じ種類のレジへ枝を分けます",
+      figure: svg(
+        120,
+        154,
+        "三台の例。有人レジの列は先頭の大きな丸から二台の有人レジへ枝が分かれ、セルフレジの列は一台に続く",
+        shelf(2, 24, 42) + shelf(54, 32, 42) + shelf(110, 8, 42) +
+          dots([40, 10], [40, 40], 0) + dot(40, 62, 0, 10) + dots([33, 78], [22, 104], 0) + dots([47, 78], [58, 104], 0) +
+          dots([98, 10], [98, 40], 1) + dot(98, 62, 1, 10) + dots([98, 78], [98, 104], 1) +
+          counter + register(22, 117, 34, "有人") + register(60, 117, 34, "有人") + register(98, 117, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
+      ),
+    },
+  ];
+}

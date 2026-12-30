@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { queuePatterns, storeFigure } from "./splash-figures";
+import { storePage } from "./splash";
+
+const heads = (svg: string) => svg.match(/data-lane-head/g)?.length ?? 0;
+
+/// 仕様 15.1：二枚目のスプラッシュ画面（店の最小構成と並び順シールの置き方）
+describe("二枚目のスプラッシュ画面", () => {
+  it("最小構成の機器をすべて図に示し、列を二本に分ける", () => {
+    const svg = storeFigure();
+    for (const t of ["有人レジ", "セルフレジ", "据え付け端末", "可搬性端末", "ストアコンピューター", "並び順シール"]) expect(svg).toContain(`>${t}</text>`);
+    expect(heads(svg)).toBe(2);
+  });
+
+  it("並び順シールは、混ぜた図には置かず、分けた図と台数が増えた図では二本の列にする", () => {
+    expect(queuePatterns().map((p) => heads(p.figure))).toEqual([0, 2, 2]);
+  });
+
+  it("閉じ方の案内はその端末の操作だけを書き、文末に句点を付けない", () => {
+    expect(storePage(true)).toContain("タップでデモンストレーションを開始します");
+    expect(storePage(false)).toContain("クリックでデモンストレーションを開始します");
+    expect(storePage(true)).not.toContain("。<");
+    for (const p of queuePatterns()) expect(p.note).not.toMatch(/。/);
+  });
+});

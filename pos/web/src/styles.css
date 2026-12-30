@@ -610,17 +610,6 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .items.uniform .item-name, .items.uniform .item-sub, .wallet-cards .item-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 
-/* 床の並び順シール（仕様 付録 B）。列はレジと同じ幅で並べ、お客様が立つ売り場側の画面の真下に置く。
-   色は列を見分けるためのもので、役割の意味は持たない。二本の列は位置でも離れているので、色が見分けられなくても混ざらない */
-.queues { --queue-1: oklch(0.92 0.08 205); --queue-2: oklch(0.89 0.08 330); display: flex; gap: 16px; justify-content: center; padding: 0 16px 16px; }
-.queue { flex: 1 1 0; min-width: 0; max-width: calc(2 * (var(--W-max, 512px) + 2 * var(--frame-w)) + 12px + 26px); padding-inline: 12px; }
-.queue:nth-child(odd) { --queue-c: var(--queue-1); }
-.queue:nth-child(even) { --queue-c: var(--queue-2); }
-.queue-cap { display: none; }
-.queue-line { width: calc((100% - 12px) / 2); margin-left: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.queue-dot, .queue-head { width: 8px; height: 8px; border-radius: 50%; background: var(--queue-c); border: 1.5px solid var(--grey-4); }
-.queue-head { width: 24px; height: 24px; }
-
 .bottom { background: var(--panel); padding-block: 8px; }
 
 .floor { user-select: none; -webkit-user-select: none; }
@@ -903,11 +892,6 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   /* モバイルは縦に並べる（レジはデスクトップと同じ 2 台） */
   .registers { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
   .register { max-width: none; }
-  /* レジは縦に並ぶが、列は左右に並べて分ける。真上にレジが来ないので、どのレジに続く列かを名前で示す */
-  .queues { gap: 8px; padding: 0 8px 8px; }
-  .queue { max-width: none; padding-inline: 0; }
-  .queue-cap { display: block; margin-bottom: 8px; text-align: center; font-size: var(--text-lg); font-weight: 700; }
-  .queue-line { width: 100%; }
   /* 最下段の添え字（揚げ物・中華まん など）は表示エリアが狭いので出さない。実機では出す。帯の言語・電子マネーは余裕があるので出す */
   .call-btn small { display: none; }
   .bell-area { gap: 6px 8px; padding: 8px 10px; }
@@ -1127,6 +1111,16 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .splash-hint { margin: 0; font-size: var(--text-sm); color: var(--muted); line-height: 1.7; }
 .splash-lead { text-wrap: pretty; word-break: keep-all; overflow-wrap: anywhere; }
 .splash-step-text { text-wrap: pretty; }
+/* 二枚目：店の最小構成と並び順シールの置き方（user 2026-12-31）。図は src/splash-figures.ts */
+.splash-content.splash-store { max-width: 640px; gap: 20px; animation: splash-fade-in .3s ease; }
+.splash-store section { width: 100%; }
+.splash-figure { max-width: 460px; margin: 0 auto; }
+.splash-store svg { display: block; width: 100%; height: auto; }
+.splash-note { margin: 6px 0 0; font-size: var(--text-sm); text-wrap: balance; }
+.splash-patterns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+.splash-patterns figure { margin: 0; }
+.splash-patterns h3 { margin: 0 0 6px; font-size: var(--text-lg); white-space: nowrap; }
+.splash-patterns figcaption { margin-top: 6px; font-size: var(--text-sm); text-wrap: balance; }
 @keyframes splash-logo-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: scale(1); } }
 @keyframes splash-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 760px) {
@@ -1138,12 +1132,16 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   .splash-step { padding: 8px 10px; gap: 10px; }
   .splash-caution { padding: 8px 10px; }
   .splash-step-no { width: 28px; height: 28px; }
+  .splash-content.splash-store { gap: 12px; }
+  .splash-patterns { gap: 10px; }
+  .splash-patterns h3 { font-size: 14px; }
 }
 /* 動きを減らす設定ではすべて一度に出す */
 @media (prefers-reduced-motion: reduce) {
   .splash-screen { transition: none; }
   .splash-logo, .splash-heading, .splash-lead { animation: none; opacity: 1; transform: none; }
   .splash-howto { transition: none; opacity: 1; transform: none; }
+  .splash-content.splash-store { animation: none; }
 }
 /* 四段目の「FF」「金券」「その他」（user 2026-11-25・26、有人レジのレジカウンター側）：選んでいるものは積極（濃い背景・白文字・枠線なし）、ほかは消極 */
 .screen .goods-foot button.on { background: var(--btn-on); color: var(--btn-on-ink); border-color: var(--btn-on); font-weight: 700; }

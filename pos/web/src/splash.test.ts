@@ -44,4 +44,11 @@ describe("二枚目のスプラッシュ画面", () => {
     expect(arrows(storeFigure())).toBe(2);
     expect(queuePatterns().map((p) => arrows(p.figure))).toEqual([2, 3, 2]);
   });
+
+  it("枝分かれした矢印の傾きはどれも同じ（左右は対称）", () => {
+    // 多角形の四つ目の点が矢印の先
+    const tips = [...queuePatterns()[1].figure.matchAll(/points="([^"]+)"[^>]*data-lane-arrow/g)].map((m) => Number(m[1].split(" ")[3].split(",")[0]));
+    const [left, right] = [...queuePatterns()[1].figure.matchAll(/cx="([\d.]+)"[^>]*data-lane-head/g)].map((m) => Number(m[1]));
+    expect([left - tips[0], tips[1] - left, tips[2] - right]).toEqual([19, 19, 19]);
+  });
 });

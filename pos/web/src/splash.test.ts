@@ -16,6 +16,12 @@ describe("二枚目のスプラッシュ画面", () => {
     expect(queuePatterns().map((p) => heads(p.figure))).toEqual([0, 2, 2]);
   });
 
+  it("島ゴンドラの幅は、図の中でも三つの図のあいだでもそろえる", () => {
+    const widths = (svg: string) => new Set([...svg.matchAll(/y="4" width="([\d.]+)" height="42"/g)].map((m) => m[1]));
+    expect(widths(storeFigure()).size).toBe(1);
+    expect(widths(queuePatterns().map((p) => p.figure).join("")).size).toBe(1);
+  });
+
   it("閉じ方の案内はその端末の操作だけを書き、文末に句点を付けない", () => {
     expect(storePage(true)).toContain("タップでデモンストレーションを開始します");
     expect(storePage(false)).toContain("クリックでデモンストレーションを開始します");

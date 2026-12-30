@@ -1114,7 +1114,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 /* 二枚目：店の最小構成と並び順シールの置き方（user 2026-12-31）。図は src/splash-figures.ts */
 .splash-content.splash-store { max-width: 640px; gap: 20px; animation: splash-fade-in .3s ease; }
 .splash-store section { width: 100%; }
-.splash-figure { max-width: 460px; margin: 0 auto; }
+.splash-figure { max-width: 400px; margin: 0 auto; }
 .splash-store svg { display: block; width: 100%; height: auto; }
 .splash-note { margin: 6px 0 0; font-size: var(--text-sm); text-wrap: balance; }
 .splash-patterns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }

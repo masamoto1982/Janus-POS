@@ -100,7 +100,7 @@ const twoLine = (label: string): string => {
 
 export function btn(label: string, cmd: Command, a?: Gate, cls = ""): string {
   const disabled = a && !a.allowed;
-  const title = disabled && a.reason ? ` title="${esc(a.reason)}"` : "";
+  const title = disabled && a.reason ? ` data-why="${esc(a.reason)}"` : "";
   // 二行のボタンは主役（一行目）と添え字（二行目）で文字の段を分ける（同じ大きさの文字で二行にしない、user 2026-11-17）
   const inner = twoLine(label);
   return `<button class="${cls}" data-cmd="${esc(JSON.stringify(cmd))}"${disabled ? " disabled" : ""}${title}>${inner}</button>`;
@@ -119,7 +119,7 @@ const flagSpan = (label: string): string => `<span class="flag">${esc(label)}</s
 function ffFlag(reg: number, side: Side, l: { kind: string; state?: FfState }, a: Gate, ro: boolean): string {
   if (l.kind !== "ff" || l.state !== "waiting" || ro) return "";
   const title = a.allowed ? "押してお渡しした個数を照合" : (a.reason ?? "");
-  return `<button type="button" class="flag ff-verify" data-ffverify="${reg}:${side}" title="${esc(title)}"${a.allowed ? "" : " disabled"}>お渡し前</button>`;
+  return `<button type="button" class="flag ff-verify" data-ffverify="${reg}:${side}"${a.allowed ? "" : ` data-why="${esc(title)}" disabled`}>お渡し前</button>`;
 }
 
 export const ffVerifying = new Set<string>();
@@ -288,7 +288,7 @@ function expiredOpen(reg: number, side: Side, lines: ExpiredLine[]): boolean {
 function expiredFlag(reg: number, side: Side, l: { expired: boolean }, operable: boolean): string {
   if (!l.expired) return "";
   if (!operable) return flagSpan("期限切れ");
-  return `<button type="button" class="flag" data-expiredview="${reg}:${side}" title="押して新しい商品との取り替えを案内">期限切れ</button>`;
+  return `<button type="button" class="flag" data-expiredview="${reg}:${side}">期限切れ</button>`;
 }
 
 /** 販売期限切れの案内（回収イベント）。期限切れの品はレジを通るたびに一点ずつ出てくるので、直近の一点だけを出す。
@@ -432,7 +432,7 @@ function backFoot(reg: number, side: Side, st: Gate): string {
 const billN = (n: number): string => `<span class="bill-n">${n}枚</span>`;
 
 export function billVerifyScreen(reg: number, side: Side, bills: BillRow[], st: Gate): string {
-  const off = st.allowed ? "" : ` disabled title="${esc(st.reason ?? "")}"`;
+  const off = st.allowed ? "" : ` disabled data-why="${esc(st.reason ?? "")}"`;
   const rows = bills
     .map(
       (b) =>
@@ -458,11 +458,11 @@ function stampFlag(reg: number, side: Side, b: BillRow | undefined, st: Gate, ro
   if (!b || !b.stamp || b.stamped) return "";
   if (ro) return flagSpan("印紙貼付前");
   const title = st.allowed ? "押して収入印紙の貼り付けを確認" : (st.reason ?? "");
-  return `<button type="button" class="flag ff-verify" data-stampverify="${reg}:${side}" title="${esc(title)}"${st.allowed ? "" : " disabled"}>印紙貼付前</button>`;
+  return `<button type="button" class="flag ff-verify" data-stampverify="${reg}:${side}"${st.allowed ? "" : ` data-why="${esc(title)}" disabled`}>印紙貼付前</button>`;
 }
 
 export function stampVerifyScreen(reg: number, side: Side, bills: BillRow[], st: Gate, close: boolean): string {
-  const off = st.allowed ? "" : ` disabled title="${esc(st.reason ?? "")}"`;
+  const off = st.allowed ? "" : ` disabled data-why="${esc(st.reason ?? "")}"`;
   const rows = stampRows(bills)
     .map(
       (b) =>
@@ -482,7 +482,7 @@ export function stampVerifyScreen(reg: number, side: Side, bills: BillRow[], st:
 export function receiptStampScreen(reg: number, side: Side, rs: { stamp: number; base: number }, receiptNo: number | undefined, st: Gate): string {
   if (side === "floor")
     return `<div class="point-screen pair-note">${msg("レシートに収入印紙を貼り付けています", "少々お待ちください")}</div>`;
-  const off = st.allowed ? "" : ` disabled title="${esc(st.reason ?? "")}"`;
+  const off = st.allowed ? "" : ` disabled data-why="${esc(st.reason ?? "")}"`;
   return `<div class="ffv-screen bill-verify stamp-verify">
       <div class="big">収入印紙の貼り付け確認</div>
       <table class="lines ffv bill-table receipt-stamp-table"><thead><tr><th>レシート</th><th>金額（税抜）</th><th>印紙</th><th class="bill-tick">貼付</th></tr></thead><tbody><tr><td>No.${receiptNo ?? ""}</td><td>${yen(rs.base)}</td><td>${yen(rs.stamp)}</td><td class="bill-tick"><input type="checkbox" data-receipt-stamp="${reg}:${side}" aria-label="レシートに収入印紙${yen(rs.stamp)}を貼り付けた"${off} /></td></tr></tbody></table>
@@ -768,7 +768,7 @@ function padField(reg: number, side: Side, target: PadTarget, value: string, pla
   const typing = padEntry.get(`${reg}:${side}`);
   const on = typing?.target === target && typing.line === line;
   const shown = padShow(target, value);
-  const off = st && !st.allowed ? ` disabled title="${esc(st.reason ?? "")}"` : "";
+  const off = st && !st.allowed ? ` disabled data-why="${esc(st.reason ?? "")}"` : "";
   return `<button type="button" class="pad-field ${cls}${on ? " typing" : ""}" data-fit="${esc(padFit(target))}" data-padopen="${reg}:${side}:${target}:${line ?? ""}" aria-label="${esc(aria)}（押すとテンキーで入力）"${off}>${
     shown ? esc(shown) : `<span class="placeholder">${esc(placeholder)}</span>`
   }</button>`;
@@ -1037,8 +1037,8 @@ function welcomeBand(r: RegisterView, side: Side, emoney: Gate, emoneyRo: boolea
     `<button type="button" class="band-btn neg ${cls}${ro ? " mirror-only" : ""}"${cls === "lang-btn" ? " data-i18n-skip" : ""}${ro ? mirror : attrs}><b>${main}</b><small>${sub}</small></button>`;
   const langRo = r.kind === "self_service" && side === "counter";
   const cmd = { type: "start_emoney", register: r.id, side, kind: selfService(r) ? "inquiry" : "menu" };
-  const lang = big("lang-btn", "Language", "言語", langRo, ` data-lang="${r.id}:${side}" title="この画面の言語を切り替える／Switch this screen's language"`);
-  const money = big("emoney-btn", "電子マネー", selfService(r) ? "残高照会" : "チャージ・残高照会", emoneyRo, ` data-cmd="${esc(JSON.stringify(cmd))}"${emoney.allowed ? "" : ` disabled title="${esc(emoney.reason ?? "")}"`}`);
+  const lang = big("lang-btn", "Language", "言語", langRo, ` data-lang="${r.id}:${side}"`);
+  const money = big("emoney-btn", "電子マネー", selfService(r) ? "残高照会" : "チャージ・残高照会", emoneyRo, ` data-cmd="${esc(JSON.stringify(cmd))}"${emoney.allowed ? "" : ` disabled data-why="${esc(emoney.reason ?? "")}"`}`);
   // 呼び鈴のない側（スタッフがいる有人レジの売り場側）は空きを作らず、両ボタンを中央に詰める
   const bell = bellBtn(r, side);
   return `<div class="reg-top welcome-band"><div class="band-row" data-law>${lang}${bell ? `<span class="bell-slot">${bell}</span>` : ""}${money}</div></div>`;
@@ -1068,8 +1068,7 @@ const cancelLabel = (r: RegisterView) => (r.kind === "attended" ? "取消し" : 
  *  セルフレジは「取引中止」で、押すとすぐ取引の中止の確認に進む */
 function cancelBtn(r: RegisterView, side: Side, st: Gate): string {
   const staff = r.kind === "attended";
-  const title = st.allowed ? (staff ? "取引か商品を取り消す" : "取引を中止する（確認があります）") : (st.reason ?? "");
-  return `<button type="button" class="void-btn"${st.allowed ? ` data-cancel-ask="${r.id}:${side}:${staff ? "choose" : "void"}"` : " disabled"} title="${esc(title)}">${cancelLabel(r)}</button>`;
+  return `<button type="button" class="void-btn"${st.allowed ? ` data-cancel-ask="${r.id}:${side}:${staff ? "choose" : "void"}"` : ` disabled data-why="${esc(st.reason ?? "")}"`}>${cancelLabel(r)}</button>`;
 }
 
 function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number }[]; total: number; inserted: number }): string {
@@ -1083,7 +1082,7 @@ function cancelScreen(r: RegisterView, side: Side, view: { lines: { qty: number 
   const backTo = (to: CancelStage | "") => `<div class="back-foot"><button type="button" class="md ghost back-btn" data-cancel-ask="${reg}:${side}:${to}">バック</button></div>`;
   if (stage === "choose") {
     const item = find(acts, "remove_line");
-    const itemBtn = `<button type="button" class="primary"${item.allowed ? ` data-cancel-ask="${reg}:${side}:item"` : ` disabled title="${esc(item.reason ?? "")}"`}>商品を取り消す</button>`;
+    const itemBtn = `<button type="button" class="primary"${item.allowed ? ` data-cancel-ask="${reg}:${side}:item"` : ` disabled data-why="${esc(item.reason ?? "")}"`}>商品を取り消す</button>`;
     return `<div class="point-screen cancel-screen">
       ${msg("取り消すものを選んでください")}
       <div class="point-choices pair"><button type="button" class="ghost" data-cancel-ask="${reg}:${side}:void">${whole}を取り消す</button>${itemBtn}</div>
@@ -1454,7 +1453,7 @@ function batchTable(reg: number, batches: FfBatchView[], now: number): string {
     .map((b) => {
       const flag: Command = { type: "waste_expired_ff", register: reg, code: b.code };
       const state = b.expired
-        ? `<button type="button" class="flag" data-cmd="${esc(JSON.stringify(flag))}" title="押して廃棄登録へ">販売期限</button>`
+        ? `<button type="button" class="flag" data-cmd="${esc(JSON.stringify(flag))}">販売期限</button>`
         : b.sold_out ? `<span class="muted">売り切れ</span>` : "";
       return `<tr class="${b.expired ? "flagged" : ""}"><td>${esc(b.name)} ${state}</td><td class="num">${b.made}</td><td class="num">${clock(b.sell_by)}</td></tr>`;
     })
@@ -1604,7 +1603,7 @@ function bellBtn(r: RegisterView, side: Side): string {
   const bell =
     !sos && staffed(r)
       ? ""
-      : `<button type="button" class="bell-btn" data-hold="${esc(JSON.stringify(cmd))}" aria-label="${tip}" title="${esc(title)}"${ok ? "" : " disabled"}>${BELL_SVG}</button>`;
+      : `<button type="button" class="bell-btn" data-hold="${esc(JSON.stringify(cmd))}" aria-label="${tip}"${ok ? "" : ` data-why="${esc(title)}" disabled`}>${BELL_SVG}</button>`;
   return bell;
 }
 
@@ -1645,7 +1644,7 @@ export function screenHead(r: RegisterView, now: Date, side: Side, idle = false)
   const bell = menu || bellBtn(r, side);
   const mode = r.emergency ? `<span class="mode-title emergency">非常事態モード</span>` : r.paused ? "" : r.menu ? `<span class="mode-title store-menu">店舗処理モード</span>` : `<span class="mode-title">${KIND_JA[r.kind]}</span>`;
   // 日時は時刻だけ（user 2026-11-21：シミュレーターはデスクトップ・モバイルとも省略する。実機では年月日・曜日も出すのが望ましい）
-  return `<span class="head-l">${mode}</span><span class="head-c">${bell}</span><span class="head-r"><time class="clock" title="${esc(dateText(now))}">${timeText(now)}</time></span>`;
+  return `<span class="head-l">${mode}</span><span class="head-c">${bell}</span><span class="head-r"><time class="clock" data-why="${esc(dateText(now))}">${timeText(now)}</time></span>`;
 }
 
 /** 床の並び順シール（仕様 付録 B）。レジごとに別の列を、レジに近いほうから 枝・先頭・並ぶ位置 の順に置く。
@@ -1675,13 +1674,7 @@ export function idleText(r: RegisterView): string {
 
 /** 残り時間の入れ物。文は毎秒変わるので、画面を描き直さず main.ts が中身だけ書き換える（明細の表を毎秒作り直さない） */
 function idleSlot(r: RegisterView): string {
-  if (r.idle_revert_in === null) return "";
-  const title = r.idle_voids
-    ? selfService(r)
-      ? "5分間操作がないと、取引を中止します"
-      : "5分間操作がないと、取引を中止してスタッフをログアウトします"
-    : "5分間操作がないと、スタッフをログアウトします";
-  return `<span class="idle-left" data-idle="${r.id}" title="${title}"></span>`;
+  return r.idle_revert_in === null ? "" : `<span class="idle-left" data-idle="${r.id}"></span>`;
 }
 
 export const FF_TABS = [
@@ -1886,7 +1879,7 @@ function ffPage(reg: number, side: Side, snap: Snapshot, tab: string, wantPage: 
       if (f.level !== "out" || !can.allowed) return withBadge(btn(ffLabel(f.code, f.name), cmd, can, `ff-item ${f.level}`), badge);
       // 予約注文はスタッフがお渡しするものなので、セルフレジでは受け付けない
       if (!reserve) return withBadge(btn(ffLabel(f.code, f.name), cmd, { allowed: false, reason: `${f.name}は売り切れです` }, "ff-item out"), badge);
-      return `<button type="button" class="ff-item out" aria-disabled="true" data-ffforce="${esc(JSON.stringify({ ...cmd, force: true }))}" title="欠品：長押しで予約注文として登録します">${twoLine(ffLabel(f.code, f.name))}${badge}</button>`;
+      return `<button type="button" class="ff-item out" aria-disabled="true" data-ffforce="${esc(JSON.stringify({ ...cmd, force: true }))}" data-why="欠品：長押しで予約注文として登録します">${twoLine(ffLabel(f.code, f.name))}${badge}</button>`;
     })
     .join("");
   // ページ送りは、隠れたページがある側の縁に押せる「<」（前）・「>」（次）（user 2026-11-17）。単品の群とは列を分け、
@@ -1996,7 +1989,7 @@ function refundScreen(r: RegisterView, f: RefundView): string {
       ${chosen ? `<table class="cash-table refund-table"><tbody>${row(f.whole ? "合計" : "返品する商品の合計", yen(f.plan.total))}${refundRows(f.plan).map(([a, b]) => row(a, b)).join("")}</tbody></table>` : ""}
       <div class="menu-form">
         ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
-        <button class="primary" data-form="refund" data-reg="${reg}" ${ready ? "" : `disabled title="${esc(reason)}"`}>${f.whole ? "取り消す" : "返品する"}</button>
+        <button class="primary" data-form="refund" data-reg="${reg}" ${ready ? "" : `disabled data-why="${esc(reason)}"`}>${f.whole ? "取り消す" : "返品する"}</button>
       </div></div>${backFootRow({ type: "open_menu", register: reg, screen: "refund" })}</div>`;
 }
 
@@ -2040,7 +2033,7 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
         <div class="menu-form">
           ${padField(reg, "counter", "mamt", amt, "金額（円）", "出金する金額")}
           ${padField(reg, "counter", "mpw", pw, "店舗パスワード", "店舗パスワード")}
-          <button class="primary" data-form="cashout" data-reg="${reg}" data-kind="${m.screen}" ${ready ? "" : `disabled title="${esc(cout.allowed ? "金額と店舗パスワードを入れてください" : (cout.reason ?? ""))}"`}>出金</button>
+          <button class="primary" data-form="cashout" data-reg="${reg}" data-kind="${m.screen}" ${ready ? "" : `disabled data-why="${esc(cout.allowed ? "金額と店舗パスワードを入れてください" : (cout.reason ?? ""))}"`}>出金</button>
         </div>`);
     }
     case "deposit":
@@ -2269,10 +2262,10 @@ export function bellPanel(s: Snapshot, storeExtra = ""): string {
   return s.bells
     .map((m) => {
       // 呼び鈴機能が OFF、または不通の端末は鳴らない＝操作不可の部品と同じグレーアウト
-      // モバイルは端末名・状態を隠してアイコンだけにするので、名前と状態は title にも持たせる
+      // モバイルは端末名・状態を隠してアイコンだけにするので、名前と状態は aria-label にも持たせる
       const state = !m.bell_on ? "呼び鈴OFF" : m.offline ? "不通" : m.buzzing ? "鳴動中" : "";
       const label = esc(state ? `${m.id} ${state}` : m.id);
-      return `<div class="bell-unit ${m.buzzing ? "buzz" : ""} ${m.bell_on && !m.offline ? "" : "off"}" title="${label}">
+      return `<div class="bell-unit ${m.buzzing ? "buzz" : ""} ${m.bell_on && !m.offline ? "" : "off"}"${state ? ` data-why="${esc(state)}"` : ""} role="group" aria-label="${label}">
         <span class="bell-icon">${BELL_ICON[m.kind]}</span><span class="bell-id">${esc(m.id)}</span>${!m.bell_on ? `<span class="bell-state">呼び鈴OFF</span>` : m.offline ? `<span class="bell-state">不通</span>` : m.buzzing ? `<span class="bell-state">鳴動中</span>` : ""}${m.kind === "store_computer" ? storeExtra : ""}
       </div>`;
     })
@@ -2526,8 +2519,8 @@ const BILL_CODES = ["2100000000021", "2100000000043"];
 const TAX_CODES = ["2100000000067"];
 const TICKET_CODES = ["2100000000074"];
 
-/** Item の商品ボタンのホバー：その商品が何のデモンストレーションのために置いてあるか。
- *  登録のしかたは Item の見出しのホバーにまとめてあるので、ここには書かない */
+/** Item の商品ボタンの説明：その商品が何のデモンストレーションのために置いてあるか。
+ *  選ぶ画面の説明欄に出す（notes.ts） */
 const PURPOSE: Record<string, string> = {
   "4900000000028": "割引券（50円引き）の対象商品、クーポンの読み取りと値引きを試す",
   "4900000000011": "軽減税率8%の日配食品、基本の登録と、＋で数量を増やせないことを確かめる",
@@ -2565,7 +2558,7 @@ const PURPOSE: Record<string, string> = {
 
 function item(code: string, name: string, sub: string, cls = "", hint = PURPOSE[code] ?? ""): string {
   if (cls.split(" ").includes("off"))
-    return `<button type="button" class="item ${cls}" aria-disabled="true" title="${esc(hint)}" aria-label="${esc(name)}（${esc(hint)}）">
+    return `<button type="button" class="item ${cls}" aria-disabled="true" data-hint="${esc(PURPOSE[code] ?? hint)}" data-why="${esc(hint)}" aria-label="${esc(name)}（${esc(hint)}）">
     <span class="item-name">${esc(name)}</span>${sub ? `<span class="item-sub">${sub}</span>` : ""}</button>`;
   const tip = hint ? ` data-hint="${esc(hint)}"` : "";
   return `<button type="button" class="item ${cls}" data-code="${esc(code)}"${tip} aria-label="${esc(name)}${hint ? `、${esc(hint)}` : ""}">
@@ -2644,8 +2637,8 @@ function slipShelf(s: Snapshot): string {
   return slips.length ? `<div class="shelf"><h3>荷物の伝票（取り消し用）</h3><div class="items uniform">${slips.join("")}</div></div>` : "";
 }
 
-/** Wallet のボタンのホバー：そのお金・カードが何のデモンストレーションのために置いてあるか。
- *  使い方（どこに落とすか）は Wallet の見出しのホバーにまとめてあるので、ここには書かない */
+/** Wallet のボタンの説明：そのお金・カードが何のデモンストレーションのために置いてあるか。
+ *  選ぶ画面の説明欄に出す（notes.ts） */
 const WALLET_PURPOSE: Record<string, string> = {
   "cash:10000": "高額紙幣、少額の買い物で大きなお釣りが出る場面を確かめる",
   "cash:5000": "五千円札、お釣りに紙幣が混じる場面を確かめる",

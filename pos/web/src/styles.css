@@ -871,8 +871,18 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   /* レジ画面ヘッダーの背景は普段は無色（段の色）。呼び出し中は黄、エマージェンシー中は赤で点滅する */
   --head-bg: transparent; }
 .scan-welcome, .attended-welcome { position: relative; margin: calc(-1 * var(--s11, 8px)) calc(-1 * var(--s10, 12px)); min-height: calc(100% + var(--s9, 16px)); padding: var(--s11, 8px) var(--s10, 12px); }
-.hover-tip { position: fixed; z-index: 50; max-width: 260px; padding: 6px 10px; border-radius: 8px; background: var(--grey-4); color: var(--white); font-size: var(--text-sm); font-weight: 500; line-height: 1.5; pointer-events: none; }
-.hover-tip[hidden] { display: none; }
+/* 説明欄（仕様 15.11）：カーソルを重ねた部品の理念。中身で高さが変わるとレジ画面が動くので、二行分の高さを常に取る */
+.note-panel { padding: 0 max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); background: var(--panel); }
+.note-bar { box-sizing: border-box; display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: center; gap: 12px; height: calc(3em + 12px); padding: 6px 12px; border-radius: 8px; background: var(--grey-1); overflow: hidden; }
+.note-bar b { font-size: var(--text-lg); line-height: 1.3; }
+.note-bar p { margin: 0; }
+.note-now { margin-left: 1em; color: var(--muted); }
+.picker-dlg .dlg-head { position: sticky; top: -16px; z-index: 1; padding-block: 8px; background: var(--panel); }
+.picker-dlg .note-bar, .rules-dlg .note-bar { flex: 1; min-width: 0; grid-template-columns: 130px minmax(0, 1fr); height: calc(6em + 12px); }
+.picker-dlg .note-bar b, .rules-dlg .note-bar b { font-size: var(--text-sm); }
+@media (max-width: 1100px) { .note-bar { height: calc(6em + 12px); } }
+/* タッチの端末とモバイルの幅にはカーソルを重ねる操作がないので出さない */
+@media (hover: none), (max-width: 760px) { .note-panel, .note-bar { display: none !important; } }
 
 .swipe-tabs { display: none; }
 .picker-dlg { width: min(720px, calc(100vw - 16px)); max-height: calc(100dvh - 32px); overflow: auto; }

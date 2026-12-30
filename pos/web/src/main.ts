@@ -5,6 +5,7 @@ import type { CancelStage, GuideKind, RulesTab } from "./view";
 import { beepError, beepPress, beepScan, chimeOk, chimePay, setBellRinging, unlockAudio } from "./sound";
 import logoUrl from "./logo.jpg";
 import { initSplash, openSplash } from "./splash";
+import { NOTE_FIRST, noteFor } from "./notes";
 import { type Lang, langOf, localize, resetLangs, toggleLang, trText } from "./i18n";
 import {
   exchangeReceiptText,
@@ -232,6 +233,7 @@ function start(): void {
   t0 = performance.now() - snap.now;
   tick();
   buildSkeleton();
+  showNote(noteHtml(NOTE_FIRST));
   fitRegisters();
   window.addEventListener("resize", fitRegisters);
   fitForms(app);
@@ -323,12 +325,13 @@ function buildSkeleton(): void {
     <header class="top">
       <img class="logo" src="${logoUrl}" width="36" height="36" alt="Janus POS ロゴ" />
       <h1>Janus POS</h1>
-      <span class="build-badge" title="ビルド番号">${esc(String(import.meta.env.VITE_BUILD))}</span>
+      <span class="build-badge">${esc(String(import.meta.env.VITE_BUILD))}</span>
       <div class="top-tools">
-      <button type="button" class="neg small how-to" data-how-to title="使用方法のスプラッシュ画面を出す">使用方法</button>
-      <button type="button" class="neg small reset-btn" data-reset title="保存されている状態を消して最初からやり直す">初期化</button>
+      <button type="button" class="neg small how-to" data-how-to>使用方法</button>
+      <button type="button" class="neg small reset-btn" data-reset>初期化</button>
       </div>
     </header>
+    <section class="note-panel" aria-label="部品の説明"><div class="note-bar" data-note></div></section>
     <article class="floor">
         <section class="bell-area" aria-label="Bell（呼び鈴）">
           <h2>Bell</h2>
@@ -343,13 +346,14 @@ function buildSkeleton(): void {
     </footer>
     <dialog class="rules-dlg" id="rules-dlg" aria-labelledby="rules-title">
       <div class="dlg-head"><h2 id="rules-title">設定</h2><button class="small ghost" data-close-rules>閉じる</button></div>
+      <div class="note-bar" data-note></div>
       <div class="owner-auth" data-region="owner-auth"></div>
       <div class="toast" id="toast-rules"></div>
       <div data-region="owner"></div>
       <div data-region="rules-pad"></div>
     </dialog>
     <dialog class="rules-dlg picker-dlg" id="picker-dlg" aria-label="読ませるものを選ぶ">
-      <div class="dlg-head"><button class="small ghost" data-close-picker>閉じる</button></div>
+      <div class="dlg-head"><div class="note-bar" data-note></div><button class="small ghost" data-close-picker>閉じる</button></div>
       <div id="picker-body"></div>
     </dialog>
     ${rampFilter()}`;
@@ -566,7 +570,9 @@ function render(): void {
     app.querySelectorAll(`[data-kind="${r.id}"]`).forEach((el) => {
       if (el.textContent !== name) el.textContent = name;
     });
-    app.querySelector(`[data-register="${r.id}"]`)?.setAttribute("aria-label", name);
+    const section = app.querySelector<HTMLElement>(`[data-register="${r.id}"]`);
+    section?.setAttribute("aria-label", name);
+    if (section) section.dataset.role = r.kind;
     app.querySelector(`[data-screen="${r.id}:counter"]`)?.classList.toggle("kind-self", r.kind === "self_service");
     const sel = app.querySelector<HTMLSelectElement>(`[data-login="${r.id}"]`);
     if (sel && document.activeElement !== sel) {
@@ -580,12 +586,7 @@ function render(): void {
       head.classList.toggle("calling", r.lamp && !r.emergency);
       const lang = langOf(r.id, side);
       app.querySelector(`[data-screen="${r.id}:${side}"]`)?.setAttribute("lang", lang);
-      if (r.lamp) {
-        head.title = lang === "en" ? trText("呼び出し中") : "呼び出し中";
-      } else {
-        head.removeAttribute("title");
-      }
-    }
+          }
     // 第一待ち受け：取引のない待ち受けで、レジ前に人がいない（カーソルが重なっていない・取引を終えて離れた）状態が FIRST_WAIT_AFTER_MS 続いたとき
     let counterMain = sharedScreen(r, snap, "counter");
     let floorMain = sharedScreen(r, snap, "floor");
@@ -673,7 +674,7 @@ function render(): void {
     slideOnHold(r);
     setRegion(
       `outlet-${r.id}`,
-      r.outlet ? `<b title="${r.outlet_detail.map(([d, n]) => `${d.toLocaleString()}円×${n}`).join(" ")}">${r.outlet.toLocaleString()}円</b>` : `<span class="placeholder">出金</span>`,
+      r.outlet ? `<b data-why="${r.outlet_detail.map(([d, n]) => `${d.toLocaleString()}円×${n}`).join(" ")}">${r.outlet.toLocaleString()}円</b>` : `<span class="placeholder">出金</span>`,
     );
     app.querySelector(`[data-outlet="${r.id}"]`)?.classList.toggle("blink", r.outlet > 0);
     const inlet = app.querySelector<HTMLElement>(`[data-inlet="${r.id}"]`);
@@ -741,6 +742,7 @@ function frame(): void {
     snap.registers.some((r) => r.emergency),
   );
   render();
+  updateNote();
   promptResetOnFfExpiry();
   if (performance.now() - lastSave >= SAVE_EVERY_MS) save();
   app.querySelectorAll<HTMLElement>("[data-hold]").forEach((b) => b.classList.toggle("pressing", b.dataset.hold === held?.cmd));
@@ -1009,44 +1011,42 @@ function send(cmd: Command, quiet = false): boolean {
   return res.ok;
 }
 
-const hoverTip = document.createElement("div");
-hoverTip.className = "hover-tip";
-hoverTip.setAttribute("role", "tooltip");
-hoverTip.hidden = true;
-document.body.append(hoverTip);
-let hintFor: HTMLElement | null = null;
-let hintTimer = 0;
-const hideHint = (): void => {
-  window.clearTimeout(hintTimer);
-  hintFor = null;
-  hoverTip.hidden = true;
-};
-document.addEventListener("pointerover", (e) => {
-  if (e.pointerType === "touch") return;
-  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-hint]");
-  if (!el || el === hintFor) return;
-  hideHint();
-  hintFor = el;
-  hintTimer = window.setTimeout(() => {
-    if (!el.isConnected) return;
-    hoverTip.textContent = el.dataset.hint ?? "";
-    hoverTip.hidden = false;
-    const r = el.getBoundingClientRect();
-    const w = hoverTip.offsetWidth;
-    const h = hoverTip.offsetHeight;
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
-    const below = r.bottom + 6 + h <= window.innerHeight - 8;
-    hoverTip.style.left = `${left}px`;
-    hoverTip.style.top = `${below ? r.bottom + 6 : r.top - h - 6}px`;
-  }, 350);
-});
-document.addEventListener("pointerout", (e) => {
-  if (!hintFor) return;
-  const to = e.relatedTarget as Node | null;
-  if (!to || !hintFor.contains(to)) hideHint();
-});
-document.addEventListener("pointerdown", hideHint, true);
-window.addEventListener("scroll", hideHint, true);
+// 仕様 15.11：説明欄。カーソルの下の部品を探し、少し留まったら欄の中身を替える。部品のないところでは直前の説明を残す
+const NOTE_DELAY_MS = 150;
+let cursor: { x: number; y: number } | null = null;
+let noteShown = "";
+let noteNext = { html: "", since: 0 };
+
+/** カーソルの下の部品。見るだけの側のボタンは pointer-events を切ってあるので、下の入れ物の中から位置で探す */
+function partAt(x: number, y: number): Element | null {
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || hit.closest("button, input, select")) return hit;
+  for (const b of hit.querySelectorAll("button, input, select")) {
+    const r = b.getBoundingClientRect();
+    if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return b;
+  }
+  return hit;
+}
+
+const noteHtml = (n: { name: string; what: string; why: string; now?: string }): string =>
+  `<b>${esc(n.name)}</b><p>${esc(n.what)}${n.now ? `<span class="note-now">いま：${esc(n.now)}</span>` : ""}<br>${esc(n.why)}</p>`;
+
+function showNote(html: string): void {
+  if (html === noteShown) return;
+  noteShown = html;
+  document.querySelectorAll("[data-note]").forEach((el) => (el.innerHTML = html));
+}
+
+/** カーソルが動いたときと、画面を描き直したとき（カーソルの下の部品が入れ替わる）に呼ぶ */
+function updateNote(): void {
+  if (!cursor) return;
+  const note = noteFor(partAt(cursor.x, cursor.y));
+  const html = note ? noteHtml(note) : noteShown;
+  if (html !== noteNext.html) noteNext = { html, since: performance.now() };
+  else if (performance.now() - noteNext.since >= NOTE_DELAY_MS) showNote(html);
+}
+document.addEventListener("pointermove", (e) => (cursor = e.pointerType === "touch" ? null : { x: e.clientX, y: e.clientY }), true);
+document.documentElement.addEventListener("pointerleave", () => (cursor = null));
 
 let scope: ParentNode = app;
 const val = (key: string): string => scope.querySelector<HTMLInputElement>(`[data-key="${key}"]`)?.value.trim() ?? "";
@@ -1162,7 +1162,7 @@ app.addEventListener("change", (e) => {
   sel.blur();
 });
 
-const RULES_GEAR = `<button type="button" class="icon-btn rules-open" data-open-rules aria-haspopup="dialog" aria-label="設定" title="設定">⚙</button>`;
+const RULES_GEAR = `<button type="button" class="icon-btn rules-open" data-open-rules aria-haspopup="dialog" aria-label="設定">⚙</button>`;
 const rulesDlg = (): HTMLDialogElement => document.getElementById("rules-dlg") as HTMLDialogElement;
 
 const RULE_CMDS = ["verify_owner", "set_product_age", "set_sale_limit", "set_self_ff", "set_self_tobacco", "set_tax_rate", "add_tax_class", "set_product_tax", "set_invoice"];

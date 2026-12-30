@@ -34,8 +34,8 @@ export function storeFigure(): string {
   const lane = (x: number) => line([x, 8], [x, 98]) + arrow([x, 98], [x, 152]) + head(x, 98, 11);
   return svg(
     360,
-    316,
-    "店を上から見た図。棚のあいだから二本の床面誘導シールの列が伸び、一本は有人レジ、もう一本はセルフレジに続く。据え付け端末はレジカウンターではなく、バックヤードなどレジから離れた箇所にある。スタッフの手に可搬性端末、事務所にストアコンピューターがある",
+    326,
+    "店を上から見た図。棚のあいだから二本の床面誘導シールの列が伸び、一本は有人レジ、もう一本はキャッシュレス専用のセルフレジに続く。据え付け端末はレジカウンターではなく、バックヤードなどレジから離れた箇所にある。スタッフの手に可搬性端末、事務所にストアコンピューターがある",
     // 据え付け端末はレジから離れた場所に置いてこそ意味がある（user 2026-12-31）。カウンターには描かない
     `<rect x="16" y="4" width="328" height="44" fill="var(--grey-1)" stroke="${LINE}"/>` +
       text(180, 22, "🔔 据え付け端末", true) + text(180, 39, "（バックヤードなどレジから離れた箇所への設置が効果的）", false, 11) +
@@ -43,11 +43,12 @@ export function storeFigure(): string {
       shelves([30, 156, 282], 48, 76) + text(180, 38, "売り場") + text(180, 54, "の棚") +
       lane(117) + lane(243) +
       text(180, 102, "床面誘導シール") +
-      `<rect x="16" y="156" width="328" height="42" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
-      register(117, 163, 68, "有人レジ") + register(243, 163, 68, "セルフレジ") +
-      text(97, 226, "📱 スタッフの手元") + text(97, 246, "可搬性端末", true) +
-      `<rect x="196" y="208" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
-      text(270, 226, "🖥️ 事務所") + text(270, 246, "ストアコンピューター", true) +
+      `<rect x="16" y="156" width="328" height="52" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
+      [117, 243].map((x) => `<rect x="${x - 57}" y="162" width="114" height="40" rx="6" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>`).join("") +
+      text(117, 186, "有人レジ", true) + text(243, 179, "セルフレジ", true) + text(243, 194, "（キャッシュレス専用）", false, 10) +
+      text(97, 236, "📱 スタッフの手元") + text(97, 256, "可搬性端末", true) +
+      `<rect x="196" y="218" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
+      text(270, 236, "🖥️ 事務所") + text(270, 256, "ストアコンピューター", true) +
       "</g>",
   );
 }

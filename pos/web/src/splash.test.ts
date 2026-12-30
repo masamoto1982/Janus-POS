@@ -4,15 +4,15 @@ import { storePage } from "./splash";
 
 const heads = (svg: string) => svg.match(/data-lane-head/g)?.length ?? 0;
 
-/// 仕様 15.1：二枚目のスプラッシュ画面（店の最小構成と並び順シールの置き方）
+/// 仕様 15.1：二枚目のスプラッシュ画面（店の最小構成と床面誘導シールの設置と運用）
 describe("二枚目のスプラッシュ画面", () => {
   it("最小構成の機器をすべて図に示し、列を二本に分ける", () => {
     const svg = storeFigure();
-    for (const t of ["有人レジ", "セルフレジ", "🔔 据え付け端末", "可搬性端末", "ストアコンピューター", "並び順シール"]) expect(svg).toContain(`>${t}</text>`);
+    for (const t of ["有人レジ", "セルフレジ", "🔔 据え付け端末", "可搬性端末", "ストアコンピューター", "床面誘導シール"]) expect(svg).toContain(`>${t}</text>`);
     expect(heads(svg)).toBe(2);
   });
 
-  it("並び順シールは、混ぜた図には置かず、分けた図と台数が増えた図では二本の列にする", () => {
+  it("床面誘導シールは、混ぜた図には置かず、分けた図と台数が増えた図では二本の列にする", () => {
     expect(queuePatterns().map((p) => heads(p.figure))).toEqual([0, 2, 2]);
   });
 

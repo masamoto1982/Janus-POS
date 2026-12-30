@@ -1,4 +1,4 @@
-// 二枚目のスプラッシュ画面の図（user 2026-12-31）。店の最小構成（仕様 3）と、並び順シールの置き方（仕様 付録 B）。
+// 二枚目のスプラッシュ画面の図（user 2026-12-31）。店の最小構成（仕様 3）と、床面誘導シールの設置と運用（仕様 付録 B）。
 // 向きは付録 B の図と同じ：上が棚（お客様の側）、下がレジカウンター（スタッフの側）。
 // シールの色は列を見分けるためのもので役割の意味は持たない。お客様の用件は色ではなく「有」「セ」の文字で示す
 const LINE = "var(--grey-4)";
@@ -19,20 +19,20 @@ const person = (x: number, y: number, want: string): string =>
 const svg = (w: number, h: number, label: string, body: string): string =>
   `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}" fill="var(--ink)">${body}</svg>`;
 
-/** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には並び順シール */
+/** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には床面誘導シール */
 export function storeFigure(): string {
   const lane = (x: number, i: number) => dots([x, 14], [x, 42], i) + dot(x, 64, i, 11) + dots([x, 86], [x, 110], i);
   return svg(
     360,
     282,
-    "店を上から見た図。棚のあいだから二本の並び順シールの列が伸び、一本は有人レジ、もう一本はセルフレジに続く。据え付け端末はレジカウンターではなく、バックヤードなどレジから離れた箇所にある。スタッフの手に可搬性端末、事務所にストアコンピューターがある",
+    "店を上から見た図。棚のあいだから二本の床面誘導シールの列が伸び、一本は有人レジ、もう一本はセルフレジに続く。据え付け端末はレジカウンターではなく、バックヤードなどレジから離れた箇所にある。スタッフの手に可搬性端末、事務所にストアコンピューターがある",
     // 据え付け端末はレジから離れた場所に置いてこそ意味がある（user 2026-12-31）。カウンターには描かない
     `<rect x="16" y="4" width="328" height="44" fill="var(--grey-1)" stroke="${LINE}"/>` +
       text(180, 22, "🔔 据え付け端末", true) + text(180, 39, "（バックヤードなどレジから離れた箇所への設置が効果的）", false, 11) +
       '<g transform="translate(0 56)">' +
       shelves([16, 142, 268], 76) + text(180, 29, "売り場の棚") +
       lane(117, 0) + lane(243, 1) +
-      text(180, 68, "並び順シール") + `<path d="M132 64H140M220 64H228" stroke="${LINE}" fill="none"/>` +
+      text(180, 68, "床面誘導シール") +
       `<rect x="16" y="122" width="328" height="42" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
       register(117, 129, 68, "有人レジ") + register(243, 129, 68, "セルフレジ") +
       text(97, 192, "📱 スタッフの手元") + text(97, 212, "可搬性端末", true) +
@@ -44,7 +44,7 @@ export function storeFigure(): string {
 
 type Pattern = { title: string; note: string; figure: string };
 
-/** 並び順シールの置き方：混ぜたとき・分けたとき・台数が増えたとき */
+/** 床面誘導シールの設置と運用：混ぜたとき・分けたとき・台数が増えたとき */
 export function queuePatterns(): Pattern[] {
   const G = 22; // 島ゴンドラの幅
   const counter = `<rect x="2" y="112" width="116" height="38" fill="var(--white)" stroke="${LINE}"/>`;

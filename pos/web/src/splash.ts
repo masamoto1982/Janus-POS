@@ -2,7 +2,7 @@
 // ロゴ・名前のあとにシミュレーターの使い方を出す。ヘッダーのアイコンに気づかないとデモが成り立たないので、
 // 初めて開いたときは必ず目に入る形にした。クリック・タップ・キー入力で閉じ、待たせない。
 // 案内はマウスかタッチかを見分けて、その端末の操作だけを書く（user 2026-11-22）。
-// 一枚目は使い方、二枚目は店の最小構成と並び順シールの置き方（user 2026-12-31）。クリックで一枚ずつ進む。
+// 一枚目は使い方、二枚目は店の最小構成と床面誘導シールの設置と運用（user 2026-12-31）。クリックで一枚ずつ進む。
 // 一つのタブで一度だけ（作業中の再読み込みでは出さない）。ヘッダーの「使用方法」を押すといつでも出し直せる。
 // wasm の読み込みを待たない（DOM だけで動く）
 import logoUrl from "./logo.jpg";
@@ -84,7 +84,7 @@ function howToPage(touch: boolean): string {
     </div>`;
 }
 
-/** 二枚目：店の最小構成と並び順シールの置き方（user 2026-12-31）。シミュレーターまわりの文言なので英訳しない */
+/** 二枚目：店の最小構成と床面誘導シールの設置と運用（user 2026-12-31）。シミュレーターまわりの文言なので英訳しない */
 export function storePage(touch: boolean): string {
   return `
     <div class="splash-content splash-store">
@@ -94,7 +94,7 @@ export function storePage(touch: boolean): string {
         <p class="splash-note">レジの呼び鈴ボタンの操作に応じて呼び鈴が鳴動します</p>
       </section>
       <section>
-        <h2 class="splash-howto-head">並び順シールの置き方</h2>
+        <h2 class="splash-howto-head">床面誘導シールの設置と運用</h2>
         <div class="splash-patterns">
           ${queuePatterns().map((p) => `<figure><h3>${esc(p.title)}</h3>${p.figure}<figcaption>${esc(p.note)}</figcaption></figure>`).join("")}
         </div>
@@ -144,7 +144,7 @@ export function openSplash(): void {
     if (second) return dismiss();
     second = true;
     splash.innerHTML = storePage(isTouchDevice());
-    splash.setAttribute("aria-label", "Janus-POSの最小構成と並び順シールの置き方");
+    splash.setAttribute("aria-label", "Janus-POSの最小構成と床面誘導シールの設置と運用");
     splash.scrollTop = 0;
   };
   splash.addEventListener("click", advance);

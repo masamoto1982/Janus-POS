@@ -44,7 +44,9 @@ export function storeFigure(): string {
       lane(117) + lane(243) +
       text(180, 102, "床面誘導シール") +
       // セルフレジは防犯上、店舗入り口から遠ざける（user 2026-12-31）。入り口は有人レジの側に描く
-      `<rect x="16" y="92" width="76" height="46" fill="var(--grey-1)" stroke="${LINE}"/>` + text(54, 111, "🚪") + text(54, 129, "店舗入り口", true) +
+      // 間取り図のように左右の壁を描き、左の壁の切れ目に入る向きの矢印を置く
+      `<path d="M16 -8V90M16 138V156M344 -8V156" stroke="${LINE}" stroke-width="2" fill="none"/>` +
+      `<path d="M2 114H28M22 108L28 114L22 120" stroke="${LINE}" stroke-width="2" fill="none"/>` + text(64, 118, "店舗入り口", true) +
       `<rect x="16" y="156" width="328" height="52" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
       [117, 243].map((x) => `<rect x="${x - 57}" y="162" width="114" height="40" rx="6" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>`).join("") +
       text(117, 186, "有人レジ", true) + text(243, 179, "セルフレジ", true) + text(243, 194, "（キャッシュレス専用）", false, 10) +

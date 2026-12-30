@@ -1037,7 +1037,7 @@ function welcomeBand(r: RegisterView, side: Side, emoney: Gate, emoneyRo: boolea
     `<button type="button" class="band-btn neg ${cls}${ro ? " mirror-only" : ""}"${cls === "lang-btn" ? " data-i18n-skip" : ""}${ro ? mirror : attrs}><b>${main}</b><small>${sub}</small></button>`;
   const langRo = r.kind === "self_service" && side === "counter";
   const cmd = { type: "start_emoney", register: r.id, side, kind: selfService(r) ? "inquiry" : "menu" };
-  const lang = big("lang-btn", "Language", "言語", langRo, ` data-lang="${r.id}:${side}" title="この画面の言語を切り替える／Switch this screen's language"`);
+  const lang = big("lang-btn", "Language", "言語", langRo, ` data-lang="${r.id}:${side}" data-hint="操作した側の画面のみ言語を切り替えます"`);
   const money = big("emoney-btn", "電子マネー", selfService(r) ? "残高照会" : "チャージ・残高照会", emoneyRo, ` data-cmd="${esc(JSON.stringify(cmd))}"${emoney.allowed ? "" : ` disabled title="${esc(emoney.reason ?? "")}"`}`);
   // 呼び鈴のない側（スタッフがいる有人レジの売り場側）は空きを作らず、両ボタンを中央に詰める
   const bell = bellBtn(r, side);
@@ -1604,7 +1604,7 @@ function bellBtn(r: RegisterView, side: Side): string {
   const bell =
     !sos && staffed(r)
       ? ""
-      : `<button type="button" class="bell-btn" data-hold="${esc(JSON.stringify(cmd))}" aria-label="${tip}" title="${esc(title)}"${ok ? "" : " disabled"}>${BELL_SVG}</button>`;
+      : `<button type="button" class="bell-btn" data-hold="${esc(JSON.stringify(cmd))}" aria-label="${tip}" data-hint="${esc(title)}"${ok ? "" : " disabled"}>${BELL_SVG}</button>`;
   return bell;
 }
 

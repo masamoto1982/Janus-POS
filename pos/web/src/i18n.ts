@@ -58,6 +58,7 @@ const DICT: Record<string, string> = {
   非常事態モード: "Emergency Mode",
   呼び出し中: "Calling staff",
   "仲間のスタッフを呼ぶ（押している間鳴ります）": "Call a colleague (rings while pressed)",
+  "操作した側の画面のみ言語を切り替えます": "Switches the language only on the screen you use",
   "スタッフを呼ぶ（押している間鳴ります）": "Call staff (rings while pressed)",
 
   // 有人レジとセルフレジ

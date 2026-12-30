@@ -577,11 +577,8 @@ function render(): void {
       head.classList.toggle("calling", r.lamp && !r.emergency);
       const lang = langOf(r.id, side);
       app.querySelector(`[data-screen="${r.id}:${side}"]`)?.setAttribute("lang", lang);
-      if (r.lamp) {
-        head.title = lang === "en" ? trText("呼び出し中") : "呼び出し中";
-      } else {
-        head.removeAttribute("title");
-      }
+      if (r.lamp) head.dataset.hint = "呼び出し中";
+      else delete head.dataset.hint;
     }
     // 第一待ち受け：取引のない待ち受けで、レジ前に人がいない（カーソルが重なっていない・取引を終えて離れた）状態が FIRST_WAIT_AFTER_MS 続いたとき
     let counterMain = sharedScreen(r, snap, "counter");
@@ -738,6 +735,8 @@ function frame(): void {
     snap.registers.some((r) => r.emergency),
   );
   render();
+  // 説明を出している部品が描き直しで消えたら、説明も消す
+  if (hintFor && !hintFor.isConnected) hideHint();
   promptResetOnFfExpiry();
   if (performance.now() - lastSave >= SAVE_EVERY_MS) save();
   app.querySelectorAll<HTMLElement>("[data-hold]").forEach((b) => b.classList.toggle("pressing", b.dataset.hold === held?.cmd));
@@ -1026,7 +1025,9 @@ document.addEventListener("pointerover", (e) => {
   hintFor = el;
   hintTimer = window.setTimeout(() => {
     if (!el.isConnected) return;
-    hoverTip.textContent = el.dataset.hint ?? "";
+    // 英語の画面の部品なら説明も英語で出す
+    const hint = el.dataset.hint ?? "";
+    hoverTip.textContent = el.closest('[data-screen][lang="en"]') ? trText(hint) : hint;
     hoverTip.hidden = false;
     const r = el.getBoundingClientRect();
     const w = hoverTip.offsetWidth;

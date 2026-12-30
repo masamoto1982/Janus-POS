@@ -55,25 +55,26 @@ export function storeFigure(): string {
 type Pattern = { title: string; note: string; figure: string };
 
 const G = 22; // 島ゴンドラの幅
-const panel = (label: string, body: string): string => svg(128, 154, label, body, -4);
+const panel = (label: string, body: string, h = 174): string => svg(128, h, label, body, -4);
 const B = 19; // 先頭から枝の先までの横の距離。どの枝も同じにして、矢印の傾きをそろえる（user 2026-12-31）
-const counter = `<rect x="-3" y="112" width="126" height="38" fill="var(--white)" stroke="${LINE}"/>`;
+const counter = (y = 132): string => `<rect x="-3" y="${y}" width="126" height="38" fill="var(--white)" stroke="${LINE}"/>`;
 
 /** 禁じる運用：有人レジを待つお客様とセルフレジでもよいお客様を一本の列に混ぜる */
 export function mixedFigure(): string {
   return panel(
     "禁止する運用。一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並び、セルフレジが空いている",
     shelves([25, 73], G) + person(60, 14, "セ") + person(60, 37, "セ") + person(60, 60, "有") +
-      person(38, 98, "有") + text(82, 102, "空き") + counter + register(38, 117, 40, "有人") + register(82, 117, 40, "セルフ", true),
+      person(38, 98, "有") + text(82, 102, "空き") + counter(112) + register(38, 117, 40, "有人") + register(82, 117, 40, "セルフ", true),
+    154,
   );
 }
 
 /** 最小構成の二本の列にお客様が並ぶ図。役割を交代しても、変わるのはレジの名前と並ぶお客様だけで、シールは同じ */
 const twoLanes = (left: [string, string], right: [string, string]): string =>
   shelves([5, 49, 93], G) +
-  [38, 82].map((x) => line([x, 8], [x, 60]) + arrow([x, 60], [x, 87]) + head(x, 60, 13)).join("") +
-  [38, 82].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 98, [left, right][i][0])).join("") +
-  counter + register(38, 117, 40, left[1]) + register(82, 117, 40, right[1]);
+  [38, 82].map((x) => line([x, 8], [x, 60]) + arrow([x, 60], [x, 107]) + head(x, 60, 13)).join("") +
+  [38, 82].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 118, [left, right][i][0])).join("") +
+  counter() + register(38, 137, 40, left[1]) + register(82, 137, 40, right[1]);
 
 /** 床面誘導シールの運用：理想・台数が増えたとき・有人レジのトラブルで役割を交代したとき（user 2026-12-31） */
 export function queuePatterns(): Pattern[] {
@@ -89,9 +90,9 @@ export function queuePatterns(): Pattern[] {
       figure: panel(
         "三台の例。有人レジの列は先頭の大きな丸から二台の有人レジへ矢印が分かれ、セルフレジの列は一台に続く",
         shelves([5, 49, 93], G) +
-          line([38, 8], [38, 62]) + arrow([38, 62], [38 - B, 109]) + arrow([38, 62], [38 + B, 109]) + head(38, 62, 10) +
-          line([82, 8], [82, 62]) + arrow([82, 62], [82 + B, 109]) + head(82, 62, 10) +
-          counter + register(38 - B, 117, 34, "有人") + register(38 + B, 117, 34, "有人") + register(82 + B, 117, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
+          line([38, 8], [38, 62]) + arrow([38, 62], [38 - B, 129]) + arrow([38, 62], [38 + B, 129]) + head(38, 62, 10) +
+          line([82, 8], [82, 62]) + arrow([82, 62], [82 + B, 129]) + head(82, 62, 10) +
+          counter() + register(38 - B, 137, 34, "有人") + register(38 + B, 137, 34, "有人") + register(82 + B, 137, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
       ),
     },
     {
@@ -100,7 +101,7 @@ export function queuePatterns(): Pattern[] {
       figure: panel(
         "有人レジのトラブルで役割を交代した図。シールはそのままで、左がセルフレジ、右が有人レジに入れ替わり、並ぶお客様も入れ替わる",
         twoLanes(["セ", "セルフ"], ["有", "有人"]) +
-          `<path d="M52 98H68M56 94L52 98L56 102M64 94L68 98L64 102" stroke="${LINE}" stroke-width="1.8" fill="none"/>`,
+          `<path d="M52 118H68M56 114L52 118L56 122M64 114L68 118L64 122" stroke="${LINE}" stroke-width="1.8" fill="none"/>`,
       ),
     },
   ];

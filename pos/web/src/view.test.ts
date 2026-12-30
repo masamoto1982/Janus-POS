@@ -39,7 +39,7 @@ describe("view helpers", () => {
   it("disables a button with the core's reason", () => {
     const html = btn("会計", { type: "checkout", register: 1, side: "counter" }, { allowed: false, reason: "明細がありません" });
     expect(html).toContain("disabled");
-    expect(html).toContain('title="明細がありません"');
+    expect(html).toContain('data-why="明細がありません"');
   });
 
   it("routes notices to the side that acted", () => {

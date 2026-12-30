@@ -68,7 +68,7 @@ const counter = (y = 132): string => `<rect x="-3" y="${y}" width="126" height="
 export function mixedFigure(): string {
   return panel(
     "禁止する運用。一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並び、セルフレジが空いている",
-    shelves([25, 73], G) + person(60, 14, "セ") + person(60, 37, "セ") + person(60, 60, "有") +
+    shelves([14, 84], G) + person(60, 14, "セ") + person(60, 40, "セ") + person(60, 66, "有") +
       person(38, 98, "有") + text(82, 102, "空き") + counter(112) + register(38, 117, 40, "有人") + register(82, 117, 40, "セルフ", true),
     154,
   );

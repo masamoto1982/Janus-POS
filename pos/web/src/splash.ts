@@ -80,7 +80,7 @@ function howToPage(touch: boolean): string {
         </ol>
       </section>
       <p class="splash-caution"><strong>${esc(EMERGENCY_CAUTION[0])}</strong><span>${esc(EMERGENCY_CAUTION[1])}</span></p>
-      <p class="splash-hint">${touch ? "タップ" : "クリック"}で店の構成の説明へ進みます</p>
+      <p class="splash-hint">${touch ? "タップ" : "クリック"}で最小構成の説明へ進みます</p>
     </div>`;
 }
 
@@ -89,7 +89,7 @@ export function storePage(touch: boolean): string {
   return `
     <div class="splash-content splash-store">
       <section>
-        <h2 class="splash-howto-head">店の最小構成</h2>
+        <h2 class="splash-howto-head">Janus-POSの最小構成</h2>
         <div class="splash-figure">${storeFigure()}</div>
         <p class="splash-note">レジの呼び鈴ボタンの操作に応じて呼び鈴が鳴動します</p>
       </section>
@@ -144,7 +144,7 @@ export function openSplash(): void {
     if (second) return dismiss();
     second = true;
     splash.innerHTML = storePage(isTouchDevice());
-    splash.setAttribute("aria-label", "店の最小構成と並び順シールの置き方");
+    splash.setAttribute("aria-label", "Janus-POSの最小構成と並び順シールの置き方");
     splash.scrollTop = 0;
   };
   splash.addEventListener("click", advance);

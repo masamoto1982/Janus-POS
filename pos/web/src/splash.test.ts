@@ -34,7 +34,13 @@ describe("二枚目のスプラッシュ画面", () => {
 
   it("床面誘導シールはどの列も同じオレンジで、レジの役割を色で示さない", () => {
     const svg = storeFigure() + queuePatterns().map((p) => p.figure).join("");
-    const fills = [...svg.matchAll(/<circle [^>]*fill="([^"]+)"/g)].map((m) => m[1]).filter((f) => f !== "var(--white)");
+    const fills = [...svg.matchAll(/<(?:circle|polygon) [^>]*fill="([^"]+)"/g)].map((m) => m[1]).filter((f) => f !== "var(--white)");
     expect([...new Set(fills)]).toEqual(["var(--orange-3)"]);
+  });
+
+  it("先頭からどのレジへも一本の矢印が伸びる", () => {
+    const arrows = (f: string) => f.match(/data-lane-arrow/g)?.length ?? 0;
+    expect(arrows(storeFigure())).toBe(2);
+    expect(queuePatterns().map((p) => arrows(p.figure))).toEqual([2, 3, 2]);
   });
 });

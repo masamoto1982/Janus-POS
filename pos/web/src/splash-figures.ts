@@ -7,10 +7,19 @@ const STICKER = "var(--orange-3)";
 
 const text = (x: number, y: number, s: string, bold = false, size = 12): string =>
   `<text x="${x}" y="${y}" font-size="${size}"${bold ? ' font-weight="700"' : ""} text-anchor="middle">${s}</text>`;
-const dot = (x: number, y: number, r = 4): string =>
-  `<circle cx="${x}" cy="${y}" r="${r}" fill="${STICKER}" stroke="${LINE}" stroke-width="1.2"${r > 4 ? ' data-lane-head=""' : ""}/>`;
-const dots = (from: [number, number], to: [number, number], n = 3): string =>
-  Array.from({ length: n }, (_, i) => dot(from[0] + ((to[0] - from[0]) * i) / (n - 1), from[1] + ((to[1] - from[1]) * i) / (n - 1))).join("");
+type Point = [number, number];
+/** 先頭：次のお客様が待つ大きな丸 */
+const head = (x: number, y: number, r: number): string => `<circle cx="${x}" cy="${y}" r="${r}" fill="${STICKER}" stroke="${LINE}" stroke-width="1.2" data-lane-head=""/>`;
+/** 一本線（tip が 0）と矢印。丸の点線ではなく一本線で道筋を示す（user 2026-12-31） */
+const line = ([x1, y1]: Point, [x2, y2]: Point, tip = 0): string => {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  const neck = len - tip;
+  const outline: Point[] = tip ? [[0, -2.5], [neck, -2.5], [neck, -6], [len, 0], [neck, 6], [neck, 2.5], [0, 2.5]] : [[0, -2.5], [len, -2.5], [len, 2.5], [0, 2.5]];
+  const [ux, uy] = [(x2 - x1) / len, (y2 - y1) / len];
+  const points = outline.map(([a, b]) => `${+(x1 + a * ux - b * uy).toFixed(1)},${+(y1 + a * uy + b * ux).toFixed(1)}`).join(" ");
+  return `<polygon points="${points}" fill="${STICKER}" stroke="${LINE}" stroke-width="1.2" stroke-linejoin="round"${tip ? ' data-lane-arrow=""' : ""}/>`;
+};
+const arrow = (from: Point, to: Point): string => line(from, to, 9);
 /** 島ゴンドラ（売り場の棚）。一つの図の中でも、並べて見せる図どうしでも幅をそろえる（user 2026-12-31） */
 const shelves = (xs: number[], w: number): string => xs.map((x) => `<rect x="${x}" y="4" width="${w}" height="42" fill="var(--grey-1)" stroke="${LINE}"/>`).join("");
 const register = (cx: number, y: number, w: number, name: string, off = false): string =>
@@ -22,7 +31,7 @@ const svg = (w: number, h: number, label: string, body: string): string =>
 
 /** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には床面誘導シール */
 export function storeFigure(): string {
-  const lane = (x: number) => dots([x, 14], [x, 42]) + dot(x, 64, 11) + dots([x, 86], [x, 110]);
+  const lane = (x: number) => line([x, 8], [x, 64]) + arrow([x, 64], [x, 118]) + head(x, 64, 11);
   return svg(
     360,
     282,
@@ -62,7 +71,7 @@ export function mixedFigure(): string {
 /** 最小構成の二本の列にお客様が並ぶ図。役割を交代しても、変わるのはレジの名前と並ぶお客様だけで、シールは同じ */
 const twoLanes = (left: [string, string], right: [string, string]): string =>
   shelves([2, 49, 96], G) +
-  [36.5, 83.5].map((x) => dots([x, 14], [x, 34], 2) + dot(x, 60, 13) + dot(x, 80)).join("") +
+  [36.5, 83.5].map((x) => line([x, 8], [x, 60]) + arrow([x, 60], [x, 87]) + head(x, 60, 13)).join("") +
   [36.5, 83.5].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 98, [left, right][i][0])).join("") +
   counter + register(36.5, 117, 42, left[1]) + register(83.5, 117, 42, right[1]);
 
@@ -76,14 +85,14 @@ export function queuePatterns(): Pattern[] {
     },
     {
       title: "台数が増えたら",
-      note: "先頭の大きな丸から、同じ種類のレジへ枝を分けます",
+      note: "先頭の大きな丸から、同じ種類のレジへ矢印を分けます",
       figure: svg(
         120,
         154,
-        "三台の例。有人レジの列は先頭の大きな丸から二台の有人レジへ枝が分かれ、セルフレジの列は一台に続く",
+        "三台の例。有人レジの列は先頭の大きな丸から二台の有人レジへ矢印が分かれ、セルフレジの列は一台に続く",
         shelves([2, 49, 96], G) +
-          dots([36.5, 10], [36.5, 40]) + dot(36.5, 62, 10) + dots([30, 78], [22, 104]) + dots([43, 78], [58, 104]) +
-          dots([83.5, 10], [83.5, 40]) + dot(83.5, 62, 10) + dots([88, 78], [98, 104]) +
+          line([36.5, 8], [36.5, 62]) + arrow([36.5, 62], [22, 109]) + arrow([36.5, 62], [59, 109]) + head(36.5, 62, 10) +
+          line([83.5, 8], [83.5, 62]) + arrow([83.5, 62], [98, 109]) + head(83.5, 62, 10) +
           counter + register(22, 117, 34, "有人") + register(60, 117, 34, "有人") + register(98, 117, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
       ),
     },

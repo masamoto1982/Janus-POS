@@ -14,6 +14,7 @@ describe("二枚目のスプラッシュ画面", () => {
 
   it("列を混ぜる運用は×で禁じ、運用例の三つはどれも二本の列にする", () => {
     expect(storePage(false)).toContain("列を混ぜる運用は禁止");
+    expect(storePage(false)).toContain("有人レジに続くシールとセルフレジに続くシールを共有したり、シールを未設置にするとセルフレジの活用度が低下します");
     expect(heads(mixedFigure())).toBe(0);
     expect(queuePatterns().map((p) => p.title)).toEqual(["理想的な運用", "台数が増えたら", "役割交代のとき"]);
     expect(queuePatterns().map((p) => heads(p.figure))).toEqual([2, 2, 2]);

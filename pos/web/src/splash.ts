@@ -99,7 +99,7 @@ export function storePage(touch: boolean): string {
           <div class="splash-ng-figure">${mixedFigure()}</div>
           <div>
             <h3><span class="splash-ng-mark" aria-hidden="true">×</span>列を混ぜる運用は禁止</h3>
-            <p>先頭が有人レジ待ちだと、後ろのお客様は空いたセルフレジへ進めません</p>
+            <p>有人レジに続くシールとセルフレジに続くシールを共有したり、シールを未設置にするとセルフレジの活用度が低下します</p>
             <p class="splash-legend">有＝有人レジを使いたいお客様<br />セ＝セルフレジでもよいお客様</p>
           </div>
         </div>

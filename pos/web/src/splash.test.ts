@@ -8,7 +8,7 @@ const heads = (svg: string) => svg.match(/data-lane-head/g)?.length ?? 0;
 describe("二枚目のスプラッシュ画面", () => {
   it("最小構成の機器をすべて図に示し、列を二本に分ける", () => {
     const svg = storeFigure();
-    for (const t of ["有人レジ", "セルフレジ", "据え付け端末", "可搬性端末", "ストアコンピューター", "並び順シール"]) expect(svg).toContain(`>${t}</text>`);
+    for (const t of ["有人レジ", "セルフレジ", "🔔 据え付け端末", "可搬性端末", "ストアコンピューター", "並び順シール"]) expect(svg).toContain(`>${t}</text>`);
     expect(heads(svg)).toBe(2);
   });
 

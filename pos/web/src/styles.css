@@ -1125,6 +1125,8 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .splash-ng h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--text-lg); color: var(--red-4); white-space: nowrap; }
 .splash-ng-mark { font-size: 36px; line-height: 1; color: var(--red-3); }
 .splash-ng p { margin: 4px 0 0; font-size: var(--text-sm); text-wrap: pretty; }
+/* 理由の文と記号の説明は別の話なので離す（user 2026-12-31） */
+.splash-ng .splash-legend { margin-top: 16px; }
 .splash-patterns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; }
 .splash-patterns figure { margin: 0; }
 .splash-patterns h3 { margin: 0 0 6px; font-size: var(--text-lg); white-space: nowrap; }

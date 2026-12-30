@@ -92,6 +92,7 @@ export function storePage(touch: boolean): string {
         <h2 class="splash-howto-head">Janus-POSの最小構成</h2>
         <div class="splash-figure">${storeFigure()}</div>
         <p class="splash-note">レジの呼び鈴ボタンの操作に応じて呼び鈴が鳴動します</p>
+        <p class="splash-note">セルフレジは防犯上の観点から<span class="splash-phrase">店舗入り口から遠ざけて設置します</span></p>
       </section>
       <section>
         <h2 class="splash-howto-head">床面誘導シールの設置と運用</h2>

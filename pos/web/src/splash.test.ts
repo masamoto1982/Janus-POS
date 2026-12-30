@@ -8,8 +8,11 @@ const heads = (svg: string) => svg.match(/data-lane-head/g)?.length ?? 0;
 describe("二枚目のスプラッシュ画面", () => {
   it("最小構成の機器をすべて図に示し、列を二本に分ける", () => {
     const svg = storeFigure();
-    for (const t of ["有人レジ", "セルフレジ", "（キャッシュレス専用）", "🔔 据え付け端末", "可搬性端末", "ストアコンピューター", "床面誘導シール"]) expect(svg).toContain(`>${t}</text>`);
+    for (const t of ["有人レジ", "セルフレジ", "（キャッシュレス専用）", "🔔 据え付け端末", "可搬性端末", "ストアコンピューター", "床面誘導シール", "店舗入り口"]) expect(svg).toContain(`>${t}</text>`);
     expect(heads(svg)).toBe(2);
+    // セルフレジは有人レジより店舗入り口から遠い
+    const x = (t: string) => Number(svg.match(new RegExp(`<text x="([\\d.]+)"[^>]*>${t}</text>`))![1]);
+    expect(x("セルフレジ") - x("店舗入り口")).toBeGreaterThan(x("有人レジ") - x("店舗入り口"));
   });
 
   it("列を混ぜる運用は×で禁じ、運用例の三つはどれも二本の列にする", () => {

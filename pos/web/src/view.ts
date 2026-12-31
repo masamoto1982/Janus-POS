@@ -872,15 +872,10 @@ export function callScreen(r: RegisterView): string {
     </div>`;
 }
 
-/** セルフレジの店舗メニューの「役割の交代」：有人レジのトラブルのときだけ交代する（仕様 4.6） */
-function swapScreen(r: RegisterView, snap?: Snapshot): string {
-  const swaps = (snap?.registers ?? [])
-    .filter((o) => o.kind === "attended")
-    .map((o) => btn(`レジ${o.id}と交代する`, { type: "swap_roles", register: r.id, with: o.id }, undefined, "menu-item"))
-    .join("");
-  return `${msg("有人レジと役割を交代しますか？", "有人レジのトラブルのときだけ交代してください")}
-      <div class="menu-list">${swaps}</div>`;
-}
+/** セルフレジの店舗メニューの「役割の交代」：有人レジのトラブルのときだけ、全レジの役割を反転する（仕様 4.6） */
+const swapScreen = (r: RegisterView): string =>
+  `${msg("すべてのレジの役割を反転しますか？", "有人レジのトラブルのときだけ交代してください<br>有人レジの途中のお取引は中止します")}
+      <div class="menu-list">${btn("交代する", { type: "swap_roles", register: r.id }, undefined, "menu-item")}</div>`;
 
 /** 売り場側の年齢確認（有人レジで「する」を選んだとき、セルフレジでたばこを買うとき）。お客様がマイナンバーカードを決済端末にかざす */
 const myNumberNote = (v: CounterView, extra = ""): string =>
@@ -2038,7 +2033,7 @@ export function storeMenu(r: RegisterView, snap?: Snapshot): string {
     case "exchange_plan":
       return screen(exchangePlanScreen(r, snap));
     case "swap":
-      return screen(swapScreen(r, snap));
+      return screen(swapScreen(r));
   }
 }
 

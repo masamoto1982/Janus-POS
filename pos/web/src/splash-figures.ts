@@ -33,10 +33,10 @@ const SHELF_X = [56, 128, 200, 272];
 
 /** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には床面誘導シール */
 export function storeFigure(): string {
-  const lane = (x: number) => line([x, 8], [x, 98]) + arrow([x, 98], [x, 152]) + head(x, 98, 11);
+  const lane = (x: number) => line([x, 8], [x, 98]) + arrow([x, 98], [x, 149]) + head(x, 98, 11);
   return svg(
     360,
-    346,
+    359,
     "店を上から見た図。棚のあいだから二本の床面誘導シールの列が伸び、一本は有人レジ、もう一本はキャッシュレス専用のセルフレジに続く。据え付け端末はレジカウンターではなく、バックヤードなどレジから離れた箇所にある。店舗入り口は有人レジの側にあり、セルフレジは入り口から遠い。スタッフの手に可搬性端末、事務所にストアコンピューターがある",
     // 据え付け端末はレジから離れた場所に置いてこそ意味がある（user 2026-12-31）。カウンターには描かない
     `<rect x="16" y="4" width="328" height="44" fill="var(--grey-1)" stroke="${LINE}"/>` +
@@ -50,13 +50,13 @@ export function storeFigure(): string {
       // 間取り図のように左右の壁を描き、左の壁の切れ目に入る向きの矢印を置く
       `<path d="M16 -8V90M16 138V156M344 -8V156" stroke="${LINE}" stroke-width="2" fill="none"/>` +
       `<path d="M2 114H25M19 108L25 114L19 120" stroke="${LINE}" stroke-width="2" fill="none"/>` + text(60, 118, "店舗入り口", true) +
-      `<rect x="16" y="156" width="328" height="72" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
-      [108, 252].map((x) => `<rect x="${x - 57}" y="162" width="114" height="40" rx="6" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>`).join("") +
-      text(108, 186, "有人レジ", true) + text(252, 179, "セルフレジ", true) + text(252, 194, "（キャッシュレス専用）", false, 10) +
-      text(180, 219, "セルフレジは防犯上の観点から店舗入り口から遠ざけて設置します", false, 10) +
-      text(97, 256, "📱 スタッフの手元") + text(97, 276, "可搬性端末", true) +
-      `<rect x="196" y="238" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
-      text(270, 256, "🖥️ 事務所") + text(270, 276, "ストアコンピューター", true) +
+      `<rect x="16" y="156" width="328" height="85" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
+      [108, 252].map((x) => `<rect x="${x - 57}" y="168" width="114" height="40" rx="6" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>`).join("") +
+      text(108, 192, "有人レジ", true) + text(252, 185, "セルフレジ", true) + text(252, 200, "（キャッシュレス専用）", false, 10) +
+      text(180, 229, "セルフレジは防犯上の観点から店舗入り口から遠ざけて設置します", false, 10) +
+      text(97, 269, "📱 スタッフの手元") + text(97, 289, "可搬性端末", true) +
+      `<rect x="196" y="251" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
+      text(270, 269, "🖥️ 事務所") + text(270, 289, "ストアコンピューター", true) +
       "</g>",
   );
 }

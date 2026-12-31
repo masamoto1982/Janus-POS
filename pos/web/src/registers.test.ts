@@ -84,7 +84,7 @@ describe("有人レジとセルフレジ", () => {
     expect(main(2, "floor")).toContain("休止中");
     expect(snap().registers.map((r) => r.kind)).toEqual(["attended", "self_service"]);
     act({ type: "open_menu", register: 2, screen: "swap" });
-    expect(main(2, "counter")).toContain("レジ1と交代する");
+    expect(main(2, "counter")).toContain(">交代する<");
     act({ type: "open_menu", register: 2, screen: null });
     expect(main(2, "floor")).not.toContain("休止中");
     act({ type: "scan", register: 1, side: "counter", code: "ST001" }, { type: "open_menu", register: 1, screen: "top" });

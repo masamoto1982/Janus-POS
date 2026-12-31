@@ -524,8 +524,8 @@ pub enum Command {
     ReadMyNumber { register: u8, age: u8 },
     /// セルフレジ：呼び出しに対応した（レジカウンター側のボタン）
     AnswerCall { register: u8 },
-    /// セルフレジ：有人レジ `with` のトラブルのとき、役割を交代する（店舗メニューの「役割の交代」から）
-    SwapRoles { register: u8, with: u8 },
+    /// セルフレジ：有人レジのトラブルのとき、全レジの役割を反転する（店舗メニューの「役割の交代」から）
+    SwapRoles { register: u8 },
     /// 呼び出しボタンから指を離す
     ReleaseCall { register: u8 },
     /// 非常事態モードを解除する（レジカウンター側の解除ボタンで。ログインは要らない）
@@ -3179,7 +3179,7 @@ impl Store {
                 done("スタッフをお呼びしました")
             }
             C::AnswerCall { register } => self.answer_call(register),
-            C::SwapRoles { register, with } => self.swap_roles(register, with),
+            C::SwapRoles { register } => self.swap_roles(register),
             C::UsePoints {
                 register,
                 side,
@@ -4340,9 +4340,10 @@ impl Store {
         done("呼び出しに対応しました")
     }
 
-    /// 仕様 4.6：有人レジのトラブルのときだけ、セルフレジ `register` と有人レジ `with` の役割を交代する。
-    /// 有人レジの途中の取引は中止し、セルフレジにログインしていたスタッフがそのまま新しい有人レジの担当になる
-    fn swap_roles(&mut self, register: u8, with: u8) -> Result<Outcome, String> {
+    /// 仕様 4.6：有人レジのトラブルのときだけ、セルフレジ `register` から全レジの役割を反転する。
+    /// 有人レジの途中の取引は中止し、操作したスタッフがそのまま `register` の担当になる。
+    /// ほかのセルフレジでお客様がお買い物の途中なら、済むまで反転しない
+    fn swap_roles(&mut self, register: u8) -> Result<Outcome, String> {
         let now = self.now;
         let r = self.reg_mut(register)?;
         let staff = r
@@ -4350,45 +4351,73 @@ impl Store {
             .filter(|_| r.menu.is_some_and(|m| m.screen == MenuScreen::Swap))
             .ok_or(SWAP_FROM_MENU)?
             .account;
-        if self.reg_mut(with)?.kind != RegisterKind::Attended {
-            return Err(format!("レジ{with}は有人レジではありません"));
+        if let Some(r) = self.registers.iter().find(|r| {
+            r.id != register
+                && r.kind == RegisterKind::SelfService
+                && (r.busy() || r.emoney.is_some())
+        }) {
+            return Err(format!(
+                "レジ{}はお買い物の途中です\n役割の交代は、お会計が済んでから行ってください",
+                r.id
+            ));
         }
-        self.reset_register(with, now);
-        self.ticket_queue.retain(|&id| id != with);
+        let (to_self, to_attended): (Vec<_>, Vec<_>) = self
+            .registers
+            .iter()
+            .map(|r| (r.id, r.kind))
+            .partition(|&(_, kind)| kind == RegisterKind::Attended);
+        for &(id, _) in &to_self {
+            self.reset_register(id, now);
+        }
+        self.ticket_queue
+            .retain(|id| !to_self.iter().any(|(old, _)| old == id));
         self.issue_next_tickets();
-        let old = self.reg_mut(with)?;
-        old.ticket_handover.clear();
-        old.tickets_issued = false;
-        old.tickets_received = None;
-        old.tickets_handed = None;
-        let held = std::mem::take(&mut old.held_change);
-        old.outlet.merge(&held);
-        old.paused = false;
-        old.kind = RegisterKind::SelfService;
-        old.clear_last_txn();
-        let r = self.reg_mut(register)?;
-        r.kind = RegisterKind::Attended;
-        r.menu = None;
-        r.clear_last_txn();
-        r.press_log.clear();
-        r.touch = None;
-        r.last_op = now;
-        r.last_counter_op = now;
-        for id in [register, with] {
+        for &(id, _) in &to_self {
+            let old = self.reg_mut(id)?;
+            old.ticket_handover.clear();
+            old.tickets_issued = false;
+            old.tickets_received = None;
+            old.tickets_handed = None;
+            let held = std::mem::take(&mut old.held_change);
+            old.outlet.merge(&held);
+            old.paused = false;
+            old.kind = RegisterKind::SelfService;
+            old.clear_last_txn();
+        }
+        for &(id, _) in &to_attended {
+            let r = self.reg_mut(id)?;
+            r.kind = RegisterKind::Attended;
+            if r.menu.is_some_and(|m| m.screen == MenuScreen::Swap) {
+                r.menu = None;
+            }
+            r.clear_last_txn();
+            r.press_log.clear();
+            r.touch = None;
+            r.last_op = now;
+            r.last_counter_op = now;
+        }
+        for &(id, _) in to_self.iter().chain(&to_attended) {
             self.calls.resolve(id, CallKind::CustomerHelp, now);
         }
         self.release_empty_registers(register, staff.id, now);
+        let names = |ids: &[(u8, RegisterKind)]| {
+            let ids: Vec<_> = ids.iter().map(|(id, _)| format!("レジ{id}")).collect();
+            ids.join("・")
+        };
+        let result = format!(
+            "{}を有人レジ、{}をセルフレジにしました",
+            names(&to_attended),
+            names(&to_self)
+        );
         self.audit.push(AuditEntry {
             at: now,
             register,
             staff: staff.name,
             operation: "役割の交代",
             amount: 0,
-            result: format!("レジ{register}を有人レジ、レジ{with}をセルフレジにしました"),
+            result: result.clone(),
         });
-        done(format!(
-            "レジ{register}を有人レジ、レジ{with}をセルフレジにしました"
-        ))
+        done(result)
     }
 
     fn cancel_parcel(&mut self, register: u8, side: Side, no: &str) -> Result<Outcome, String> {

@@ -90,12 +90,12 @@ const twoRegisters = (): string =>
   counter + register(38, 137, 40, "有人") + register(82, 137, 40, "セルフ");
 
 /** 三台の図。左の列は二台、右の列は一台へ矢印を伸ばす。役割を交代しても、変わるのはレジの名前だけで、シールは同じ */
-const threeRegisters = (names: [string, string, string], stopped = -1): string =>
+const threeRegisters = (names: [string, string, string]): string =>
   shelves([8.5, 52.5, 96.5], G) +
   line([38, 8], [38, 62]) + arrow([38, 62], [38 - B, 129]) + arrow([38, 62], [38 + B, 129]) + head(38, 62, 13) +
   line([82, 8], [82, 62]) + arrow([82, 62], [82 + B, 129]) + head(82, 62, 13) +
   counter +
-  [38 - B, 38 + B, 82 + B].map((x, i) => register(x, 137, 34, names[i], i === stopped).replace('font-size="12"', names[i] === "セルフ" ? 'font-size="10"' : 'font-size="12"')).join("");
+  [38 - B, 38 + B, 82 + B].map((x, i) => register(x, 137, 34, names[i]).replace('font-size="12"', names[i] === "セルフ" ? 'font-size="10"' : 'font-size="12"')).join("");
 
 /** 床面誘導シールの運用：理想・台数が増えたとき・有人レジのトラブルで役割を交代したとき（user 2026-12-31） */
 export function queuePatterns(): Pattern[] {
@@ -115,12 +115,10 @@ export function queuePatterns(): Pattern[] {
     },
     {
       title: "役割交代のとき",
-      note: "中央と右が交代しても、シールはそのままです",
+      note: "役割がすべて反転しても、シールはそのままです",
       figure: panel(
-        "三台のうち中央の有人レジのトラブルで、右のセルフレジと役割を交代した図。シールはそのままで、左の列は左の有人レジへ、右の列は有人レジになった右のレジへ進む。中央のレジは直るまで使わない",
-        threeRegisters(["有人", "セルフ", "有人"], 1) +
-          person(38, 62, "有") + person(82, 62, "有") + cross(48, 97) +
-          `<path d="M66 122H90M70 118L66 122L70 126M86 118L90 122L86 126" stroke="${LINE}" stroke-width="1.8" fill="none"/>`,
+        "有人レジ二台とセルフレジ一台の役割をすべて反転した図。シールはそのままで、左の列は二台のセルフレジへ、右の列は一台の有人レジへ進む",
+        threeRegisters(["セルフ", "セルフ", "有人"]) + person(38, 62, "セ") + person(82, 62, "有"),
       ),
     },
   ];

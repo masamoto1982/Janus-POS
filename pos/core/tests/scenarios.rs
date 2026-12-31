@@ -5435,10 +5435,10 @@ fn register_roles_stay_fixed_in_normal_operation() {
     assert_eq!(kinds(&s), NORMAL);
     ok(&mut s, json!({"type":"logout","register":1}));
     assert_eq!(kinds(&s), NORMAL);
-    let swap = json!({"type":"swap_roles","register":2,"with":1});
+    let swap = json!({"type":"swap_roles","register":2});
     assert!(run(&mut s, swap).is_err(), "ログインするまで交代できない");
     badge(&mut s, 2);
-    let swap = json!({"type":"swap_roles","register":2,"with":1});
+    let swap = json!({"type":"swap_roles","register":2});
     assert!(
         run(&mut s, swap).is_err(),
         "ログインしただけでは交代できない"
@@ -5899,7 +5899,7 @@ fn a_self_register_takes_over_when_the_attended_register_fails() {
     );
     badge(&mut s, 2);
     open_menu_screen(&mut s, 2, "swap");
-    ok(&mut s, json!({"type":"swap_roles","register":2,"with":1}));
+    ok(&mut s, json!({"type":"swap_roles","register":2}));
     assert!(reg(&s, 2).menu.is_none());
     assert_eq!(kinds(&s), SWAPPED);
     let old = reg(&s, 1);
@@ -5933,30 +5933,39 @@ fn a_self_register_takes_over_when_the_attended_register_fails() {
 
     badge(&mut s, 1);
     open_menu_screen(&mut s, 1, "swap");
-    ok(&mut s, json!({"type":"swap_roles","register":1,"with":2}));
+    ok(&mut s, json!({"type":"swap_roles","register":1}));
     assert_eq!(kinds(&s), NORMAL, "直ったら同じ手順で戻す");
 }
 
-/// 仕様 4.6：台数の多い店では、ログインしたセルフレジが、選んだ有人レジの代わりになる
+/// 仕様 4.6：役割の交代は全レジの反転で、有人・有人・セルフはセルフ・セルフ・有人になる
 #[test]
-fn staff_choose_which_registers_swap_in_a_larger_store() {
+fn swapping_roles_inverts_every_register() {
     use RegisterKind::{Attended, SelfService};
-    let mut s = Store::new(1, 2, 3, 1);
-    assert_eq!(
-        kinds(&s),
-        [Attended, Attended, SelfService, SelfService, SelfService]
+    let mut s = Store::new(1, 2, 1, 1);
+    login(&mut s, 1);
+    scan(&mut s, 1, "counter", BREAD);
+    badge(&mut s, 3);
+    open_menu_screen(&mut s, 3, "swap");
+    ok(&mut s, json!({"type":"swap_roles","register":3}));
+    assert_eq!(kinds(&s), [SelfService, SelfService, Attended]);
+    assert!(
+        reg(&s, 1).counter.lines.is_empty(),
+        "有人レジの途中の取引は中止する"
     );
-    badge(&mut s, 4);
-    open_menu_screen(&mut s, 4, "swap");
-    let not_attended = json!({"type":"swap_roles","register":4,"with":3});
-    assert!(run(&mut s, not_attended).is_err());
-    ok(&mut s, json!({"type":"swap_roles","register":4,"with":2}));
-    assert_eq!(
-        kinds(&s),
-        [Attended, SelfService, SelfService, Attended, SelfService],
-        "選んだ二台だけが入れ替わる"
+    assert_eq!(reg(&s, 1).counter.state, StaffState::Absent);
+    assert_eq!(reg(&s, 3).counter.state, StaffState::Ready);
+    same_after_reload(&s);
+
+    badge(&mut s, 1);
+    open_menu_screen(&mut s, 1, "swap");
+    scan(&mut s, 2, "floor", BREAD);
+    let swap = json!({"type":"swap_roles","register":1});
+    assert!(
+        run(&mut s, swap).unwrap_err().contains("レジ2"),
+        "ほかのセルフレジのお買い物を中断しない"
     );
-    assert_eq!(reg(&s, 4).counter.state, StaffState::Ready);
+    assert_eq!(kinds(&s), [SelfService, SelfService, Attended]);
+    assert_eq!(reg(&s, 2).floor.lines.len(), 1);
 }
 
 /// 仕様 4.2：有人レジはスタッフがログインしているあいだだけ、レジカウンター側でも売り場側でも商品を登録できる

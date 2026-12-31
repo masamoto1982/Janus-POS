@@ -18,7 +18,9 @@ describe("二枚目のスプラッシュ画面", () => {
   it("列を混ぜる運用は×で禁じ、運用例の三つはどれも二本の列にする", () => {
     expect(storePage(false)).toContain("列を混ぜる運用は禁止");
     expect(storePage(false)).toContain("有人レジに続くシールとセルフレジに続くシールを共有したり、シールを未設置にするとセルフレジの活用度が低下します");
+    expect(storePage(false)).toContain("三番目のお客様は、二番目のお客様がどちらのレジを待っているのかわからず、順番を飛ばせません");
     expect(heads(mixedFigure())).toBe(0);
+    expect(mixedFigure()).not.toContain('y="4"'); // この図だけ棚を描かない
     expect(queuePatterns().map((p) => p.title)).toEqual(["理想的な運用", "台数が増えたら", "役割交代のとき"]);
     expect(queuePatterns().map((p) => heads(p.figure))).toEqual([2, 2, 2]);
   });
@@ -26,7 +28,7 @@ describe("二枚目のスプラッシュ画面", () => {
   it("島ゴンドラは縦長で、幅は図の中でも三つの図のあいだでもそろえる", () => {
     // 据え付け端末の帯（height="44"）を除いた、図の上端に並ぶ四角
     const sizes = (svg: string) => [...new Set([...svg.matchAll(/y="4" (width="[\d.]+" height="(?!44")[\d.]+")/g)].map((m) => m[1]))].map((s) => s.match(/[\d.]+/g)!.map(Number));
-    for (const svg of [storeFigure(), mixedFigure() + queuePatterns().map((p) => p.figure).join("")]) {
+    for (const svg of [storeFigure(), queuePatterns().map((p) => p.figure).join("")]) {
       const found = sizes(svg);
       expect(found).toHaveLength(1);
       expect(found[0][1]).toBeGreaterThan(found[0][0]);

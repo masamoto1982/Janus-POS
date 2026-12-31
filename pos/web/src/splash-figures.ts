@@ -60,17 +60,18 @@ export function storeFigure(): string {
 type Pattern = { title: string; note: string; figure: string };
 
 const G = 22; // 島ゴンドラの幅
-const panel = (label: string, body: string, h = 174): string => svg(128, h, label, body, -4);
+const panel = (label: string, body: string): string => svg(128, 174, label, body, -4);
 const B = 19; // 先頭から枝の先までの横の距離。どの枝も同じにして、矢印の傾きをそろえる（user 2026-12-31）
-const counter = (y = 132): string => `<rect x="-3" y="${y}" width="126" height="38" fill="var(--white)" stroke="${LINE}"/>`;
+const counter = `<rect x="-3" y="132" width="126" height="38" fill="var(--white)" stroke="${LINE}"/>`;
 
 /** 禁じる運用：有人レジを待つお客様とセルフレジでもよいお客様を一本の列に混ぜる */
 export function mixedFigure(): string {
   return panel(
-    "禁止する運用。一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並び、セルフレジが空いている",
-    shelves([14, 84], G) + person(60, 14, "セ") + person(60, 40, "セ") + person(60, 66, "有") +
-      person(38, 98, "有") + text(82, 102, "空き") + counter(112) + register(38, 117, 40, "有人") + register(82, 117, 40, "セルフ", true),
-    154,
+    "禁止する運用。一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並ぶ。セルフレジが空いていても、三番目のお客様は二番目のお客様を飛ばして進めない",
+    // 棚は描かない（user 2026-12-31：この図だけ）。三番目のお客様が空いたセルフレジへ進めない様子を、×で止めた矢印で示す
+    person(60, 14, "セ") + person(60, 46, "セ") + person(60, 78, "有") + text(28, 50, "三番目", false, 11) + text(28, 82, "二番目", false, 11) +
+      `<path d="M73 46H82V108M77 103L82 108L87 103" stroke="${LINE}" stroke-width="1.8" fill="none"/><path d="M76 72L88 84M88 72L76 84" stroke="var(--red-3)" stroke-width="3.5"/>` +
+      person(38, 118, "有") + text(82, 122, "空き") + counter + register(38, 137, 40, "有人") + register(82, 137, 40, "セルフ", true),
   );
 }
 
@@ -79,7 +80,7 @@ const twoLanes = (left: [string, string], right: [string, string]): string =>
   shelves([5, 49, 93], G) +
   [38, 82].map((x) => line([x, 8], [x, 60]) + arrow([x, 60], [x, 107]) + head(x, 60, 13)).join("") +
   [38, 82].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 118, [left, right][i][0])).join("") +
-  counter() + register(38, 137, 40, left[1]) + register(82, 137, 40, right[1]);
+  counter + register(38, 137, 40, left[1]) + register(82, 137, 40, right[1]);
 
 /** 床面誘導シールの運用：理想・台数が増えたとき・有人レジのトラブルで役割を交代したとき（user 2026-12-31） */
 export function queuePatterns(): Pattern[] {
@@ -97,7 +98,7 @@ export function queuePatterns(): Pattern[] {
         shelves([5, 49, 93], G) +
           line([38, 8], [38, 62]) + arrow([38, 62], [38 - B, 129]) + arrow([38, 62], [38 + B, 129]) + head(38, 62, 10) +
           line([82, 8], [82, 62]) + arrow([82, 62], [82 + B, 129]) + head(82, 62, 10) +
-          counter() + register(38 - B, 137, 34, "有人") + register(38 + B, 137, 34, "有人") + register(82 + B, 137, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
+          counter + register(38 - B, 137, 34, "有人") + register(38 + B, 137, 34, "有人") + register(82 + B, 137, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
       ),
     },
     {

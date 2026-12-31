@@ -58,7 +58,7 @@ describe("二枚目のスプラッシュ画面", () => {
   it("先頭からどのレジへも一本の矢印が伸びる", () => {
     const arrows = (f: string) => f.match(/data-lane-arrow/g)?.length ?? 0;
     expect(arrows(storeFigure())).toBe(2);
-    expect(queuePatterns().map((p) => arrows(p.figure))).toEqual([2, 3, 2]);
+    expect(queuePatterns().map((p) => arrows(p.figure))).toEqual([2, 3, 3]);
   });
 
   it("枝分かれした矢印の傾きはどれも同じ（左右は対称）", () => {

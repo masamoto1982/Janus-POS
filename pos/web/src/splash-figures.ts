@@ -26,6 +26,9 @@ const register = (cx: number, y: number, w: number, name: string, off = false): 
   `<rect x="${cx - w / 2}" y="${y}" width="${w}" height="28" rx="6" fill="${off ? "var(--grey-1)" : "var(--white)"}" stroke="${LINE}" stroke-width="1.5"/>${text(cx, y + 18, name, true)}`;
 const person = (x: number, y: number, want: string): string =>
   `<circle cx="${x}" cy="${y}" r="10" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>${text(x, y + 4, want, true)}`;
+/** 進めないことを示す否定の赤の「×」 */
+const cross = (x: number, y: number): string =>
+  `<path d="M${x - 6} ${y - 6}L${x + 6} ${y + 6}M${x + 6} ${y - 6}L${x - 6} ${y + 6}" stroke="var(--red-3)" stroke-width="3.5"/>`;
 const svg = (w: number, h: number, label: string, body: string, x = 0): string =>
   `<svg viewBox="${x} 0 ${w} ${h}" role="img" aria-label="${label}" fill="var(--ink)">${body}</svg>`;
 
@@ -74,17 +77,25 @@ export function mixedFigure(): string {
     "禁止する運用。一本の列の先頭に有人レジを待つお客様、後ろにセルフレジでもよいお客様が並ぶ。セルフレジが空いていても、三番目のお客様は二番目のお客様を飛ばして進めない",
     // 棚は描かない（user 2026-12-31：この図だけ）。三番目のお客様が空いたセルフレジへ進めない様子を、×で止めた矢印で示す
     person(60, 14, "セ") + person(60, 46, "セ") + person(60, 78, "有") + text(28, 50, "三番目", false, 11) + text(28, 82, "二番目", false, 11) +
-      `<path d="M73 46H82V108M77 103L82 108L87 103" stroke="${LINE}" stroke-width="1.8" fill="none"/><path d="M76 72L88 84M88 72L76 84" stroke="var(--red-3)" stroke-width="3.5"/>` +
+      `<path d="M73 46H82V108M77 103L82 108L87 103" stroke="${LINE}" stroke-width="1.8" fill="none"/>` + cross(82, 78) +
       person(38, 118, "有") + text(82, 122, "空き") + counter + register(38, 137, 40, "有人") + register(82, 137, 40, "セルフ", true),
   );
 }
 
-/** 最小構成の二本の列にお客様が並ぶ図。役割を交代しても、変わるのはレジの名前と並ぶお客様だけで、シールは同じ */
-const twoLanes = (left: [string, string], right: [string, string]): string =>
+/** 最小構成の二本の列にお客様が並ぶ図 */
+const twoRegisters = (): string =>
   shelves([8.5, 52.5, 96.5], G) +
   [38, 82].map((x) => line([x, 8], [x, 60]) + arrow([x, 60], [x, 107]) + head(x, 60, 13)).join("") +
-  [38, 82].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 118, [left, right][i][0])).join("") +
-  counter + register(38, 137, 40, left[1]) + register(82, 137, 40, right[1]);
+  ["有", "セ"].map((want, i) => person([38, 82][i], 60, want) + person([38, 82][i], 118, want)).join("") +
+  counter + register(38, 137, 40, "有人") + register(82, 137, 40, "セルフ");
+
+/** 三台の図。左の列は二台、右の列は一台へ矢印を伸ばす。役割を交代しても、変わるのはレジの名前だけで、シールは同じ */
+const threeRegisters = (names: [string, string, string], stopped = -1): string =>
+  shelves([8.5, 52.5, 96.5], G) +
+  line([38, 8], [38, 62]) + arrow([38, 62], [38 - B, 129]) + arrow([38, 62], [38 + B, 129]) + head(38, 62, 13) +
+  line([82, 8], [82, 62]) + arrow([82, 62], [82 + B, 129]) + head(82, 62, 13) +
+  counter +
+  [38 - B, 38 + B, 82 + B].map((x, i) => register(x, 137, 34, names[i], i === stopped).replace('font-size="12"', names[i] === "セルフ" ? 'font-size="10"' : 'font-size="12"')).join("");
 
 /** 床面誘導シールの運用：理想・台数が増えたとき・有人レジのトラブルで役割を交代したとき（user 2026-12-31） */
 export function queuePatterns(): Pattern[] {
@@ -92,26 +103,24 @@ export function queuePatterns(): Pattern[] {
     {
       title: "理想的な運用",
       note: "列を分ければ、どちらの列も自分のレジへ進めます",
-      figure: panel("有人レジとセルフレジに一本ずつ列があり、どちらのレジも使われている", twoLanes(["有", "有人"], ["セ", "セルフ"])),
+      figure: panel("有人レジとセルフレジに一本ずつ列があり、どちらのレジも使われている", twoRegisters()),
     },
     {
       title: "台数が増えたら",
       note: "先頭の丸から、同じ種類のレジへ矢印を分けます",
       figure: panel(
         "三台の例。有人レジの列は先頭の大きな丸から二台の有人レジへ矢印が分かれ、セルフレジの列は一台に続く",
-        shelves([8.5, 52.5, 96.5], G) +
-          line([38, 8], [38, 62]) + arrow([38, 62], [38 - B, 129]) + arrow([38, 62], [38 + B, 129]) + head(38, 62, 10) +
-          line([82, 8], [82, 62]) + arrow([82, 62], [82 + B, 129]) + head(82, 62, 10) +
-          counter + register(38 - B, 137, 34, "有人") + register(38 + B, 137, 34, "有人") + register(82 + B, 137, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),
+        threeRegisters(["有人", "有人", "セルフ"]),
       ),
     },
     {
       title: "役割交代のとき",
-      note: "有人レジのトラブル時も、シールはそのままです",
+      note: "中央と右が交代しても、シールはそのままです",
       figure: panel(
-        "有人レジのトラブルで役割を交代した図。シールはそのままで、左がセルフレジ、右が有人レジに入れ替わり、並ぶお客様も入れ替わる",
-        twoLanes(["セ", "セルフ"], ["有", "有人"]) +
-          `<path d="M52 118H68M56 114L52 118L56 122M64 114L68 118L64 122" stroke="${LINE}" stroke-width="1.8" fill="none"/>`,
+        "三台のうち中央の有人レジのトラブルで、右のセルフレジと役割を交代した図。シールはそのままで、左の列は左の有人レジへ、右の列は有人レジになった右のレジへ進む。中央のレジは直るまで使わない",
+        threeRegisters(["有人", "セルフ", "有人"], 1) +
+          person(38, 62, "有") + person(82, 62, "有") + cross(48, 97) +
+          `<path d="M66 122H90M70 118L66 122L70 126M86 118L90 122L86 126" stroke="${LINE}" stroke-width="1.8" fill="none"/>`,
       ),
     },
   ];

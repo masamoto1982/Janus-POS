@@ -4,9 +4,9 @@
 <g transform="translate(10 10)">
 <text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">最小構成（2 台）</text>
 <rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
-<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="36" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="138" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="240" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
 <rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
 <polygon points="101,52 101,170 95,170 95,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
 <polygon points="205,52 205,170 199,170 199,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
@@ -22,9 +22,9 @@
 <g transform="translate(330 10)">
 <text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：有人 2・セルフ 1</text>
 <rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
-<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="36" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="138" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="240" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
 <rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
 <polygon points="101,52 101,170 95,170 95,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
 <polygon points="205,52 205,170 199,170 199,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
@@ -43,9 +43,9 @@
 <g transform="translate(650 10)">
 <text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：セルフ 2・有人 1</text>
 <rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
-<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="36" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="138" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="240" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
 <rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
 <polygon points="101,52 101,170 95,170 95,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
 <polygon points="205,52 205,170 199,170 199,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
@@ -64,9 +64,9 @@
 <g transform="translate(10 360)">
 <text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：すべて有人</text>
 <rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
-<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="36" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="138" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="240" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
 <rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
 <polygon points="101,52 101,170 95,170 95,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
 <polygon points="205,52 205,170 199,170 199,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
@@ -85,9 +85,9 @@
 <g transform="translate(330 360)">
 <text x="150" y="18" font-size="14" font-weight="700" text-anchor="middle" fill="#4a4a4a">3 台：すべてセルフ</text>
 <rect x="4" y="30" width="292" height="290" fill="none" stroke="#4a4a4a" stroke-dasharray="4 4"/>
-<rect x="30" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="132" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
-<rect x="234" y="44" width="36" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="36" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="138" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
+<rect x="240" y="44" width="24" height="104" fill="#f2f2f2" stroke="#4a4a4a"/>
 <rect x="20" y="256" width="260" height="52" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
 <polygon points="101,52 101,170 95,170 95,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>
 <polygon points="205,52 205,170 199,170 199,52" fill="#f6aa00" stroke="#4a4a4a" stroke-width="1.5" stroke-linejoin="round"/>

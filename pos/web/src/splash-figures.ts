@@ -29,37 +29,41 @@ const person = (x: number, y: number, want: string): string =>
 const svg = (w: number, h: number, label: string, body: string, x = 0): string =>
   `<svg viewBox="${x} 0 ${w} ${h}" role="img" aria-label="${label}" fill="var(--ink)">${body}</svg>`;
 
+const SHELF_X = [56, 128, 200, 272];
+
 /** 店の最小構成：有人レジ・セルフレジ・呼び鈴の三つの端末。床には床面誘導シール */
 export function storeFigure(): string {
   const lane = (x: number) => line([x, 8], [x, 98]) + arrow([x, 98], [x, 152]) + head(x, 98, 11);
   return svg(
     360,
-    326,
+    346,
     "店を上から見た図。棚のあいだから二本の床面誘導シールの列が伸び、一本は有人レジ、もう一本はキャッシュレス専用のセルフレジに続く。据え付け端末はレジカウンターではなく、バックヤードなどレジから離れた箇所にある。店舗入り口は有人レジの側にあり、セルフレジは入り口から遠い。スタッフの手に可搬性端末、事務所にストアコンピューターがある",
     // 据え付け端末はレジから離れた場所に置いてこそ意味がある（user 2026-12-31）。カウンターには描かない
     `<rect x="16" y="4" width="328" height="44" fill="var(--grey-1)" stroke="${LINE}"/>` +
       text(180, 22, "🔔 据え付け端末", true) + text(180, 39, "（バックヤードなどレジから離れた箇所への設置が効果的）", false, 11) +
       '<g transform="translate(0 56)">' +
-      shelves([30, 156, 282], 48, 76) + text(180, 38, "売り場") + text(180, 54, "の棚") +
-      lane(117) + lane(243) +
+      // 壁（16・344）と棚、棚と棚のあいだはどこも 40（user 2026-12-31）
+      shelves(SHELF_X, 32, 76) + SHELF_X.flatMap((x) => [..."商品棚"].map((c, i) => text(x + 16, 31 + i * 15, c))).join("") +
+      lane(108) + lane(252) +
       text(180, 102, "床面誘導シール") +
       // セルフレジは防犯上、店舗入り口から遠ざける（user 2026-12-31）。入り口は有人レジの側に描く
       // 間取り図のように左右の壁を描き、左の壁の切れ目に入る向きの矢印を置く
       `<path d="M16 -8V90M16 138V156M344 -8V156" stroke="${LINE}" stroke-width="2" fill="none"/>` +
-      `<path d="M2 114H28M22 108L28 114L22 120" stroke="${LINE}" stroke-width="2" fill="none"/>` + text(64, 118, "店舗入り口", true) +
-      `<rect x="16" y="156" width="328" height="52" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
-      [117, 243].map((x) => `<rect x="${x - 57}" y="162" width="114" height="40" rx="6" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>`).join("") +
-      text(117, 186, "有人レジ", true) + text(243, 179, "セルフレジ", true) + text(243, 194, "（キャッシュレス専用）", false, 10) +
-      text(97, 236, "📱 スタッフの手元") + text(97, 256, "可搬性端末", true) +
-      `<rect x="196" y="218" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
-      text(270, 236, "🖥️ 事務所") + text(270, 256, "ストアコンピューター", true) +
+      `<path d="M2 114H25M19 108L25 114L19 120" stroke="${LINE}" stroke-width="2" fill="none"/>` + text(60, 118, "店舗入り口", true) +
+      `<rect x="16" y="156" width="328" height="72" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>` +
+      [108, 252].map((x) => `<rect x="${x - 57}" y="162" width="114" height="40" rx="6" fill="var(--white)" stroke="${LINE}" stroke-width="1.5"/>`).join("") +
+      text(108, 186, "有人レジ", true) + text(252, 179, "セルフレジ", true) + text(252, 194, "（キャッシュレス専用）", false, 10) +
+      text(180, 219, "セルフレジは防犯上の観点から店舗入り口から遠ざけて設置します", false, 10) +
+      text(97, 256, "📱 スタッフの手元") + text(97, 276, "可搬性端末", true) +
+      `<rect x="196" y="238" width="148" height="48" fill="var(--grey-1)" stroke="${LINE}"/>` +
+      text(270, 256, "🖥️ 事務所") + text(270, 276, "ストアコンピューター", true) +
       "</g>",
   );
 }
 
 type Pattern = { title: string; note: string; figure: string };
 
-const G = 22; // 島ゴンドラの幅
+const G = 15; // 島ゴンドラの幅
 const panel = (label: string, body: string): string => svg(128, 174, label, body, -4);
 const B = 19; // 先頭から枝の先までの横の距離。どの枝も同じにして、矢印の傾きをそろえる（user 2026-12-31）
 const counter = `<rect x="-3" y="132" width="126" height="38" fill="var(--white)" stroke="${LINE}"/>`;
@@ -77,7 +81,7 @@ export function mixedFigure(): string {
 
 /** 最小構成の二本の列にお客様が並ぶ図。役割を交代しても、変わるのはレジの名前と並ぶお客様だけで、シールは同じ */
 const twoLanes = (left: [string, string], right: [string, string]): string =>
-  shelves([5, 49, 93], G) +
+  shelves([8.5, 52.5, 96.5], G) +
   [38, 82].map((x) => line([x, 8], [x, 60]) + arrow([x, 60], [x, 107]) + head(x, 60, 13)).join("") +
   [38, 82].map((x, i) => person(x, 60, [left, right][i][0]) + person(x, 118, [left, right][i][0])).join("") +
   counter + register(38, 137, 40, left[1]) + register(82, 137, 40, right[1]);
@@ -95,7 +99,7 @@ export function queuePatterns(): Pattern[] {
       note: "先頭の丸から、同じ種類のレジへ矢印を分けます",
       figure: panel(
         "三台の例。有人レジの列は先頭の大きな丸から二台の有人レジへ矢印が分かれ、セルフレジの列は一台に続く",
-        shelves([5, 49, 93], G) +
+        shelves([8.5, 52.5, 96.5], G) +
           line([38, 8], [38, 62]) + arrow([38, 62], [38 - B, 129]) + arrow([38, 62], [38 + B, 129]) + head(38, 62, 10) +
           line([82, 8], [82, 62]) + arrow([82, 62], [82 + B, 129]) + head(82, 62, 10) +
           counter + register(38 - B, 137, 34, "有人") + register(38 + B, 137, 34, "有人") + register(82 + B, 137, 34, "セルフ").replace('font-size="12"', 'font-size="10"'),

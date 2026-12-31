@@ -1127,9 +1127,9 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
 .splash-ng h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--text-lg); color: var(--red-4); white-space: nowrap; }
 .splash-ng-mark { font-size: 36px; line-height: 1; color: var(--red-3); }
 .splash-ng p { margin: 4px 0 0; font-size: var(--text-sm); text-wrap: pretty; }
-/* 理由の文と記号の説明は別の話なので離す。記号の二行は、左の図のレジカウンターの上端と下端に高さをそろえる（user 2026-12-31）。
-   行の高さと下の余白は、図の幅で決まるカウンターの位置（下から 4〜42／図の幅 128）から出した値 */
-.splash-ng .splash-legend { margin: auto 0 -2.2px; padding-top: 10px; line-height: 25.6px; }
+/* 理由の文と記号の説明は別の話なので離す。記号の二行は一つのまとまりなので行間を詰め、
+   左の図のレジカウンター（下から 4〜42／図の幅 128）の高さの真ん中に置く（user 2026-12-31） */
+.splash-ng .splash-legend { margin: auto 0 4.5px; padding-top: 12px; line-height: 19px; }
 .splash-patterns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; }
 .splash-patterns figure { margin: 0; }
 .splash-patterns h3 { margin: 0 0 6px; font-size: var(--text-lg); white-space: nowrap; }
@@ -1157,7 +1157,7 @@ button.back-btn { box-sizing: border-box; width: calc(var(--btn-md-w) * 2); heig
   .splash-patterns h3 { font-size: 14px; }
   .splash-ng { gap: 10px; margin-bottom: 22px; padding: 6px 10px; }
   .splash-ng-figure { width: 116px; }
-  .splash-ng .splash-legend { margin-bottom: -0.6px; line-height: 21.4px; }
+  .splash-ng .splash-legend { margin-bottom: 3px; line-height: 18px; }
   .splash-ng h3 { font-size: 16px; }
   .splash-ng-mark { font-size: 28px; }
 }

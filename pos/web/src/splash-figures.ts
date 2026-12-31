@@ -118,7 +118,7 @@ export function queuePatterns(): Pattern[] {
       note: "役割がすべて反転しても、シールはそのままです",
       figure: panel(
         "有人レジ二台とセルフレジ一台の役割をすべて反転した図。シールはそのままで、左の列は二台のセルフレジへ、右の列は一台の有人レジへ進む",
-        threeRegisters(["セルフ", "セルフ", "有人"]) + person(38, 62, "セ") + person(82, 62, "有"),
+        threeRegisters(["セルフ", "セルフ", "有人"]),
       ),
     },
   ];
